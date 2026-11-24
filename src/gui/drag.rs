@@ -246,6 +246,10 @@ impl State {
         if self.held() || self.paused.is_some() {
             return false;
         }
+        if self.pressed_reads != self.reads() {
+            self.say(Level::Warn, "The repository changed: drag again");
+            return false;
+        }
         let rows = match self.is_selected(row) {
             true => self.selection(),
             false => vec![row],

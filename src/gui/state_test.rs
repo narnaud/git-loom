@@ -8,7 +8,9 @@ use crate::core::shortid::IdAllocator;
 use crate::core::test_helpers::{TestRepo, base_info, branch, commit};
 use crate::core::ui::{self, Answer, Cancelled, PromptKind};
 use crate::gui::board::{LineKind, PieceKind};
+use crate::gui::commands::Cmd;
 use crate::session::paused::test_support::repo_with_a_paused_drop;
+use crate::session::watch::repo_stamp;
 
 fn file(path: &str, index: char, worktree: char) -> FileChange {
     FileChange {
@@ -65,7 +67,10 @@ pub(crate) fn state_of(info: RepoInfo) -> State {
 /// [`state_of`], the window started in the directory `cwd_prefix` of the
 /// repository.
 pub(crate) fn state_in(info: RepoInfo, cwd_prefix: &str) -> State {
-    State::new(snapshot_in(info, cwd_prefix), None, 1, 4)
+    let snapshot = snapshot_in(info, cwd_prefix);
+    // What the fixture's repository reads as, so a check finds it unchanged.
+    let stamp = repo_stamp(&snapshot.git_dir);
+    State::new(snapshot, None, 1, 4, stamp)
 }
 
 fn snapshot_in(info: RepoInfo, cwd_prefix: &str) -> Snapshot {
@@ -1043,14 +1048,14 @@ fn a_command_that_ended_shows_the_repository_as_it_left_it() {
 fn a_selection_goes_to_the_cursor_row_after_a_command_else_to_its_place() {
     let mut state = state();
     select(&mut state, "feature-a", &[]);
-    state.apply(snapshot_in(info(), ""));
+    state.apply(snapshot_in(info(), ""), Read::Command);
     assert_eq!(selected(&state), ["feature-a"], "the same row");
 
     select(&mut state, "On a", &[]);
     let mut reworded = info();
     reworded.commits[2] = commit(0xA2, "On a, reworded", Some(0xAA));
     reworded.branches[1] = branch("feature-a", 0xA2, Some(RemoteStatus::Synced));
-    state.apply(snapshot_in(reworded, ""));
+    state.apply(snapshot_in(reworded, ""), Read::Command);
     assert_eq!(selected(&state), ["On a, reworded"], "what is in its place");
 
     select(&mut state, "a.rs", &["b.rs"]);
@@ -1058,7 +1063,7 @@ fn a_selection_goes_to_the_cursor_row_after_a_command_else_to_its_place() {
     committed
         .working_changes
         .retain(|change| change.path == "new.rs");
-    state.apply(snapshot_in(committed, ""));
+    state.apply(snapshot_in(committed, ""), Read::Command);
     assert_eq!(selected(&state), ["new.rs"], "the nearest above its place");
 }
 
@@ -1068,9 +1073,40 @@ fn nothing_is_selected_after_a_command_run_with_nothing_selected() {
     select(&mut state, "feature-a", &[]);
     state.clear_selection();
 
-    state.apply(snapshot_in(info(), ""));
+    state.apply(snapshot_in(info(), ""), Read::Command);
 
     assert!(selected(&state).is_empty());
+}
+
+#[test]
+fn the_window_reads_the_repository_again_once_it_changed() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    let mut later = Instant::now();
+    let mut check = |state: &mut State| {
+        later += Duration::from_secs(3);
+        repo.in_dir(|| state.watch_repo(later))
+    };
+    assert!(!check(&mut state), "nothing changed");
+
+    repo.write_file("new.txt", "new\n");
+    repo.stage_files(&["new.txt"]);
+    repo.commit_staged("Add new");
+    state.open_log();
+    let reads = state.reads();
+    assert!(!check(&mut state), "not under the log");
+    state.close_log();
+    assert!(check(&mut state), "at the first check after it");
+
+    assert_eq!(state.reads(), reads + 1);
+    assert_eq!(
+        state.status(),
+        (Level::Plain, "Reloaded: the repository changed".to_string())
+    );
+    assert!(!check(&mut state), "its own read taken as the last");
+    repo.in_dir(|| state.reload_asked());
+    assert_eq!(state.reads(), reads + 2);
+    assert_eq!(state.status(), (Level::Plain, "Reloaded".to_string()));
 }
 
 #[test]
@@ -1090,7 +1126,7 @@ fn a_branch_a_command_created_or_renamed_is_selected_once_it_is_read() {
     let mut state = state();
     state.next_cursor = Some(tree::branch_key("feature-a"));
 
-    state.apply(snapshot_in(info(), ""));
+    state.apply(snapshot_in(info(), ""), Read::Command);
 
     assert_eq!(selected(&state), ["feature-a"]);
     assert!(state.next_cursor.is_none());
@@ -1101,7 +1137,140 @@ fn each_read_of_the_repository_is_counted() {
     let mut state = state();
     let before = state.reads();
 
-    state.apply(snapshot_in(info(), ""));
+    state.apply(snapshot_in(info(), ""), Read::Command);
 
     assert_eq!(state.reads(), before + 1);
+}
+
+#[test]
+fn a_read_of_the_windows_own_keeps_what_is_selected_and_still_shown() {
+    let mut state = state();
+    select(&mut state, "a.rs", &["b.rs"]);
+    state.apply(snapshot_in(info(), ""), Read::Watched);
+    assert_eq!(selected(&state), ["a.rs", "b.rs"]);
+
+    let mut committed = info();
+    committed
+        .working_changes
+        .retain(|change| change.path != "a.rs");
+    state.apply(snapshot_in(committed.clone(), ""), Read::Asked);
+    assert_eq!(selected(&state), ["b.rs"], "what is left of it");
+    assert_eq!(inspected_title(&mut state).as_deref(), Some("b.rs"));
+
+    committed
+        .working_changes
+        .retain(|change| change.path == "new.rs");
+    state.apply(snapshot_in(committed, ""), Read::Asked);
+    assert!(selected(&state).is_empty(), "nothing else");
+}
+
+#[test]
+fn a_read_of_the_windows_own_leaves_the_cursor_on_its_row() {
+    let mut state = state();
+    // Control-clicked twice, b.rs keeps the cursor but not the selection.
+    select(&mut state, "new.rs", &["b.rs", "b.rs"]);
+
+    state.apply(snapshot_in(info(), ""), Read::Watched);
+
+    assert_eq!(selected(&state), ["new.rs"]);
+    assert_eq!(state.cursor_index(), Some(row(&state, "b.rs")));
+    let mut gone = info();
+    gone.working_changes.retain(|change| change.path != "b.rs");
+    state.apply(snapshot_in(gone, ""), Read::Watched);
+    let to_new = Some(row(&state, "new.rs"));
+    assert_eq!(state.cursor_index(), to_new, "once its row is gone");
+}
+
+/// The read may have put another piece under the menu.
+#[test]
+fn a_menu_picked_after_the_repository_was_read_again_runs_nothing() {
+    let mut state = state();
+    assert!(state.row_menu(row(&state, "feature-a")));
+    state.apply(snapshot_in(info(), ""), Read::Watched);
+
+    state.menu_picked(Cmd::Reword);
+
+    assert!(state.form().is_none());
+    assert_eq!(
+        state.status(),
+        (
+            Level::Warn,
+            "The repository changed: open the menu again".to_string()
+        )
+    );
+    assert!(state.row_menu(row(&state, "feature-a")));
+    state.menu_picked(Cmd::Reword);
+    assert!(state.form().is_some());
+}
+
+#[test]
+fn a_file_saved_is_read_again_without_a_word() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    let reads = state.reads();
+
+    repo.write_file("saved.txt", "saved\n");
+    // The OS tells the change on a thread of its own.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.reads() == reads && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        repo.in_dir(|| state.watch_repo(Instant::now() + Duration::from_millis(300)));
+    }
+
+    assert!(listed(&state).contains(&"saved.txt".to_string()));
+    assert_ne!(state.status().1, "Reloaded: the repository changed");
+}
+
+#[test]
+fn a_failure_auto_reload_meets_again_is_said_once_in_the_status_bar() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    repo.create_branch("side");
+    repo.switch_branch("side");
+
+    repo.in_dir(|| {
+        assert!(!state.reload_as(Read::Watched));
+        assert!(state.form().is_none(), "not over the window");
+        assert_eq!(state.status().0, Level::Error);
+        state.say(Level::Plain, "Done");
+        assert!(!state.reload_as(Read::Watched));
+        assert_eq!(state.status().1, "Done", "the same failure");
+        state.reload_asked();
+        assert!(state.form().is_some(), "asked for, it is shown");
+    });
+}
+
+#[test]
+fn the_watch_waits_for_a_dialog_and_a_command_running() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    let mut later = Instant::now();
+    let mut check = |state: &mut State| {
+        later += Duration::from_secs(3);
+        repo.in_dir(|| state.watch_repo(later))
+    };
+    let commit = |path: &str| {
+        repo.write_file(path, "new\n");
+        repo.stage_files(&[path]);
+        repo.commit_staged(path);
+    };
+
+    commit("one.txt");
+    state.open_form(Form::notice("", "over the panes"));
+    assert!(!check(&mut state), "under a dialog");
+    state.form_cancelled();
+    assert!(check(&mut state), "at the first check after it");
+
+    commit("two.txt");
+    let (go, wait) = channel::<()>();
+    state.worker.run("loom update".to_string(), move || {
+        let _ = wait.recv();
+        Err(Cancelled.into())
+    });
+    assert!(!check(&mut state), "while a command runs");
+    assert!(!shows(&state, "two.txt"));
+    go.send(()).unwrap();
+    repo.in_dir(|| tick_until(&mut state, |state| !state.busy()));
+    check(&mut state);
+    assert!(shows(&state, "two.txt"), "by a check after it");
 }

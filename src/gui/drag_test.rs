@@ -12,6 +12,21 @@ fn drag(state: &mut State, text: &str) -> bool {
     state.drag_started(index)
 }
 
+/// The read may have put another piece under the pointer.
+#[test]
+fn a_drag_lifted_after_the_repository_was_read_again_carries_nothing() {
+    let mut state = state();
+    let loose = row(&state, "Loose");
+    state.row_pressed(loose, false, false);
+    state.reads += 1;
+
+    assert!(!state.drag_started(loose));
+
+    assert!(state.drag().is_none());
+    assert_eq!(state.status().1, "The repository changed: drag again");
+    assert!(drag(&mut state, "Loose"), "pressed again");
+}
+
 /// Where the piece reading `text` is, the pointer `down` its own line.
 fn spot(state: &State, text: &str, down: f32) -> Spot {
     let index = row(state, text);

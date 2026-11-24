@@ -40,6 +40,16 @@ impl State {
         self.select_paused(0);
     }
 
+    /// The pause read again: the file selected stays so while it is listed,
+    /// and none is once it is not; a pause shown `anew` selects its first.
+    pub(super) fn keep_paused_selection(&mut self, anew: bool) {
+        if anew {
+            self.select_first_paused();
+        } else if self.paused_file().is_none() {
+            self.paused_path = None;
+        }
+    }
+
     /// `↓` and `↑` among the files.
     pub(super) fn move_paused(&mut self, down: bool) {
         let Some(last) = self.paused_files().len().checked_sub(1) else {
@@ -54,12 +64,21 @@ impl State {
         self.select_paused(next);
     }
 
-    /// A double click on the file at `index`: it is staged.
+    /// A double click on the file at `index`: it is staged, once both its
+    /// clicks landed on it.
     pub(crate) fn paused_file_activated(&mut self, index: usize) {
-        if self.paused.is_some() && !self.held() {
-            self.select_paused(index);
-            self.stage_paused();
+        if self.paused.is_none() || self.held() {
+            return;
         }
+        let Some(aimed) = self.paused_files().get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        let on_it = |press: &Option<String>| press.as_ref() == Some(&aimed);
+        if !self.paused_presses.iter().all(on_it) {
+            return self.say(Level::Warn, "The repository changed: double click again");
+        }
+        self.select_paused(index);
+        self.stage_paused();
     }
 
     /// `Stage`: `git add` the file selected, a deletion too, then select the
