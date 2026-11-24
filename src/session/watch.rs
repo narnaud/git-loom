@@ -9,35 +9,22 @@ use crate::session::tree_watch::TreeWatch;
 
 const INTERVAL: Duration = Duration::from_secs(2);
 
-/// Polls a fingerprint at a fixed interval while on, so a reload is due at most once per interval.
+/// Polls a fingerprint at a fixed interval, so a reload is due at most once per interval.
 pub(crate) struct Watch<T> {
     loaded: T,
-    on: bool,
     next_poll: Instant,
 }
 
 impl<T: PartialEq> Watch<T> {
-    pub(crate) fn new(loaded: T, on: bool, now: Instant) -> Self {
+    pub(crate) fn new(loaded: T, now: Instant) -> Self {
         Watch {
             loaded,
-            on,
             next_poll: now + INTERVAL,
         }
     }
 
-    pub(crate) fn is_on(&self) -> bool {
-        self.on
-    }
-
-    /// Flip on/off and return the new state; the fingerprint kept meanwhile is still compared.
-    pub(crate) fn toggle(&mut self, now: Instant) -> bool {
-        self.on = !self.on;
-        self.next_poll = now + INTERVAL;
-        self.on
-    }
-
     pub(crate) fn due(&mut self, now: Instant, read: impl FnOnce() -> T) -> bool {
-        if !self.on || now < self.next_poll {
+        if now < self.next_poll {
             return false;
         }
         self.next_poll = now + INTERVAL;
@@ -151,9 +138,9 @@ pub(crate) struct AutoReload {
 impl AutoReload {
     /// Auto-reload of the repo at `git_dir`, last read at `stamp`; its
     /// working tree is watched once [`AutoReload::watch_tree`] says where.
-    pub(crate) fn new(stamp: RepoStamp, git_dir: &Path, on: bool, now: Instant) -> Self {
+    pub(crate) fn new(stamp: RepoStamp, git_dir: &Path, now: Instant) -> Self {
         AutoReload {
-            watch: Watch::new(stamp, on, now),
+            watch: Watch::new(stamp, now),
             tree: None,
             next_tree: now,
             git_dir: git_dir.to_path_buf(),
@@ -168,21 +155,10 @@ impl AutoReload {
         self.tree.is_some()
     }
 
-    pub(crate) fn is_on(&self) -> bool {
-        self.watch.is_on()
-    }
-
-    pub(crate) fn toggle(&mut self, now: Instant) -> bool {
-        self.watch.toggle(now)
-    }
-
     /// Whether a read is due at `now`, and why: the fingerprint every
     /// interval, the working tree once it holds still, at most once an
     /// interval.
     pub(crate) fn due(&mut self, now: Instant) -> Option<Due> {
-        if !self.is_on() {
-            return None;
-        }
         let tree =
             now >= self.next_tree && self.tree.as_mut().is_some_and(|tree| tree.settled(now));
         if tree {

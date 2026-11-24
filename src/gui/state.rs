@@ -164,7 +164,7 @@ impl State {
         tab_width: usize,
         stamp: RepoStamp,
     ) -> State {
-        let auto = AutoReload::new(stamp, &snapshot.git_dir, true, Instant::now());
+        let auto = AutoReload::new(stamp, &snapshot.git_dir, Instant::now());
         let mut state = State {
             snapshot,
             paused,

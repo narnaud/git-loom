@@ -41,7 +41,6 @@ The TUI reloads by itself when the repository changes from another terminal, or 
 | `Space` | Select the row (`✓`) and move down |
 | `+` (or `=`) / `-` | One more / one fewer context commit before the base |
 | `R` / `F5` | Reload |
-| `A` | Toggle auto-reload: reload when the repo changes from another terminal. Starts on unless `loom.tuiAutoReload` is `false` ([configuration](../configuration.md)). |
 | `L` | Show the action log |
 | `T` | Show the latest [trace](trace.md) |
 | `?` | Show every key |

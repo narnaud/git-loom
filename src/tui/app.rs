@@ -25,7 +25,7 @@ use ratatui::{
 
 use crate::core::graph;
 use crate::core::hunks::FileEntry;
-use crate::core::repo::{self, BranchInfo, FileChange, RemoteStatus};
+use crate::core::repo::{BranchInfo, FileChange, RemoteStatus};
 use crate::core::staging;
 use crate::core::trace_log;
 use crate::core::transaction;
@@ -300,7 +300,6 @@ const HELP: &[popup::HelpSection] = &[
             ("L", "action log"),
             ("T", "latest trace: the git commands an action ran"),
             ("R / F5", "reload"),
-            ("A", "toggle auto-reload on changes from other terminals"),
             ("?", "this help"),
             ("q / Ctrl-C", "quit"),
         ],
@@ -342,13 +341,7 @@ pub fn run(theme: graph::Theme) -> Result<()> {
     let mut expanded: HashSet<String> = HashSet::new();
     expanded.insert(LOCAL_CHANGES_KEY.to_string());
 
-    let mut app = App::new(snapshot, &tui_theme, theme, expanded, context);
-    app.auto = AutoReload::new(
-        stamp,
-        &git_dir,
-        repo::tui_auto_reload(&repo),
-        Instant::now(),
-    );
+    let mut app = App::new(snapshot, stamp, &tui_theme, theme, expanded, context);
     if !app.auto.watch_tree(&app.snapshot.workdir) {
         app.notice = Some("the working tree is not watched: R reloads it".to_string());
     }
@@ -370,18 +363,6 @@ pub fn run(theme: graph::Theme) -> Result<()> {
 }
 
 // ── App state ────────────────────────────────────────────────────────────
-
-/// Marks the tree and paused panes while auto-reload is on.
-fn auto_reload_badge(
-    block: ratatui::widgets::Block<'static>,
-    on: bool,
-) -> ratatui::widgets::Block<'static> {
-    if on {
-        block.title_top(Line::from(" ⟳ auto-reload ").right_aligned())
-    } else {
-        block
-    }
-}
 
 struct App<'a> {
     snapshot: Snapshot,
@@ -424,20 +405,21 @@ struct App<'a> {
     popup: Option<Popup>,
     /// Set while an operation is paused: the view replacing the tree.
     paused: Option<Paused>,
-    /// Auto-reload (`A`), holding the fingerprint taken before the last load.
+    /// Auto-reload, holding the fingerprint taken before the last load.
     auto: AutoReload,
 }
 
 impl<'a> App<'a> {
+    /// The app on `snapshot`, read once the fingerprint `stamp` was taken.
     fn new(
         snapshot: Snapshot,
+        stamp: RepoStamp,
         theme: &'a TuiTheme,
         graph_theme: graph::Theme,
         expanded: HashSet<String>,
         context: usize,
     ) -> Self {
-        // `run` replaces it with one stamped before the first load.
-        let auto = AutoReload::new(Default::default(), &snapshot.git_dir, false, Instant::now());
+        let auto = AutoReload::new(stamp, &snapshot.git_dir, Instant::now());
         let mut app = App {
             snapshot,
             theme,
@@ -744,25 +726,13 @@ impl<'a> App<'a> {
         }
     }
 
-    /// Auto-reload is on and its check finds the repo or its working tree
-    /// changed; never while a modal is open.
+    /// Auto-reload's check finds the repo or its working tree changed;
+    /// never while a modal is open.
     fn auto_reload_due(&mut self) -> Option<Due> {
         if self.modal_active() || !matches!(self.mode, Mode::Normal) {
             return None;
         }
         self.auto.due(Instant::now())
-    }
-
-    fn toggle_auto_reload(&mut self) {
-        let on = self.auto.toggle(Instant::now());
-        self.notice = Some(
-            if on {
-                "auto-reload on"
-            } else {
-                "auto-reload off"
-            }
-            .to_string(),
-        );
     }
 
     /// Replace the tree, or the previous paused view, with `paused`, keeping
@@ -1005,10 +975,6 @@ impl<'a> App<'a> {
                 self.open_trace();
                 None
             }
-            KeyCode::Char('A') => {
-                self.toggle_auto_reload();
-                None
-            }
             KeyCode::Char(' ') => {
                 self.toggle_selection();
                 None
@@ -1117,10 +1083,6 @@ impl<'a> App<'a> {
             }
             KeyCode::Char('T') => {
                 self.open_trace();
-                None
-            }
-            KeyCode::Char('A') => {
-                self.toggle_auto_reload();
                 None
             }
             KeyCode::Char('R') | KeyCode::F(5) => {
@@ -2271,7 +2233,7 @@ impl<'a> App<'a> {
             Mode::RenameBranch { .. } => " Rename branch ".to_string(),
             Mode::NewBranch { .. } => " New branch ".to_string(),
         };
-        let block = auto_reload_badge(pane_block(&title, self.theme, focused), self.auto.is_on());
+        let block = pane_block(&title, self.theme, focused);
         self.tree
             .render(frame, area, items, block, self.theme.file_selected);
     }
@@ -2281,7 +2243,6 @@ impl<'a> App<'a> {
             return;
         };
         let theme = self.theme;
-        let auto_reload = self.auto.is_on();
         let mut items = vec![
             ListItem::new(Line::from(highlight_backticks(
                 paused.headline,
@@ -2309,10 +2270,7 @@ impl<'a> App<'a> {
         } else {
             theme.file_selected
         };
-        let block = auto_reload_badge(
-            pane_block(&format!(" {} ", paused.op.title()), theme, focused),
-            auto_reload,
-        );
+        let block = pane_block(&format!(" {} ", paused.op.title()), theme, focused);
         paused.list.render(frame, area, items, block, highlight);
     }
 
@@ -2612,7 +2570,7 @@ impl ShellApp for App<'_> {
         if let Some(due) = self.auto_reload_due() {
             // A file saved shows in the tree it changes, saying nothing.
             if self.refresh_as(true) && due == Due::Repo {
-                self.notice = Some("reloaded: the repo changed (A to disable)".to_string());
+                self.notice = Some("reloaded: the repo changed".to_string());
             }
             changed = true;
         }
