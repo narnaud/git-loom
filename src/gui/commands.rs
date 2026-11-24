@@ -259,10 +259,16 @@ impl State {
             .collect()
     }
 
-    /// The buttons of the bar.
+    /// The buttons of the bar, greyed out while something lies over the
+    /// panes and leaves it bare.
     pub(crate) fn bar(&self) -> Vec<Entry> {
+        let covered = self.covered();
         BAR.iter()
-            .map(|&(cmd, title)| self.entry(cmd, title))
+            .map(|&(cmd, title)| {
+                let mut entry = self.entry(cmd, title);
+                entry.enabled &= !covered;
+                entry
+            })
             .collect()
     }
 

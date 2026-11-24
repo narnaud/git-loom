@@ -50,7 +50,9 @@ terminal_size = "0.4"
 notify = "8.2"
 # Slint 1.19 needs Rust 1.95, above `rust-version`: only `--features gui`
 # builds it, so the CLI keeps its own minimum.
-slint = { version = "1.19", optional = true }
+slint = { version = "1.19", optional = true, features = [ "raw-window-handle-06" ] }
+# The window's HWND, whose corners Windows 11 rounds.
+raw-window-handle = { version = "0.6", optional = true }
 
 [build-dependencies]
 slint-build = { version = "1.19", optional = true }
@@ -63,4 +65,4 @@ strip = true
 vendored-openssl = [ "git2/vendored-openssl" ]
 # The window and its executable, `git-loom-gui`: off by default, so that a
 # plain build needs no GUI toolchain.
-gui = [ "dep:slint", "dep:slint-build" ]
+gui = [ "dep:slint", "dep:slint-build", "dep:raw-window-handle" ]

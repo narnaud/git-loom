@@ -8,6 +8,7 @@ import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
 import { ToolButton } from "controls.slint";
 import { DialogView, ReaderView } from "dialogs.slint";
+import { Caption } from "frame.slint";
 import { HunkPicker } from "hunks.slint";
 
 export { Theme, Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
@@ -59,18 +60,18 @@ export component AppWindow inherits Window {
     // The context menu, filled in before it opens.
     in property <[MenuEntry]> menu;
 
-    // The question asked over everything else.
+    // The question asked over the panes.
     in property <bool> dialog-open;
     in property <Dialog> dialog;
 
-    // The log, the trace or the help, read over everything else.
+    // The log, the trace or the help, read over the panes.
     in property <bool> reader-open;
     in property <string> reader-title;
     in property <[TextRow]> reader-lines;
     in property <int> reader-columns;
 
-    // The hunk picker over everything else: the files picked from, the one
-    // whose hunks show and its lines.
+    // The hunk picker over the panes: the files picked from, the one whose
+    // hunks show and its lines.
     in property <bool> picker-open;
     in property <Picking> picking;
     in property <[HunkFile]> hunk-files;
@@ -202,14 +203,30 @@ export component AppWindow inherits Window {
     background: Theme.board;
     forward-focus: keys;
 
+    // The bar is the title bar on Windows only (Spec 024).
+    property <bool> frameless: Platform.os == OperatingSystemType.windows;
+    // Windows 11 rounds the frameless window and draws its edge and shadow.
+    in property <bool> system-edge;
+    no-frame: root.frameless;
+    resize-border-width: root.frameless && !root.maximized ? 4px : 0px;
+
     VerticalLayout {
-        Rectangle {
+        title-bar := Rectangle {
             height: 44px;
             background: Theme.panel;
 
+            // Under the buttons: the rest of the bar moves the window.
+            if root.frameless: WindowMoveArea {
+                TouchArea {
+                    double-clicked => {
+                        root.maximized = !root.maximized;
+                    }
+                }
+            }
+
             HorizontalLayout {
                 padding-left: 16px;
-                padding-right: 10px;
+                padding-right: root.frameless ? 0px : 10px;
                 spacing: 6px;
 
                 Text {
@@ -232,6 +249,19 @@ export component AppWindow inherits Window {
                         clicked => {
                             root.command(entry.id);
                         }
+                    }
+                }
+
+                if root.frameless: Caption {
+                    maximized: root.maximized;
+                    minimize => {
+                        root.minimized = true;
+                    }
+                    toggle-maximized => {
+                        root.maximized = !root.maximized;
+                    }
+                    close => {
+                        root.close();
                     }
                 }
             }
@@ -480,10 +510,19 @@ export component AppWindow inherits Window {
     }
 
     // Over the panes while a click is awaited: nothing under it takes the
-    // pointer, which says where the pieces go.
+    // pointer, which says where the pieces go. What is over the panes
+    // leaves the title bar bare.
     if root.aiming: TouchArea {
+        y: title-bar.height + 1px;
+        height: root.height - self.y;
         init => {
             keys.focus();
+        }
+        // Gone onto the bar, which answers nothing.
+        changed has-hover => {
+            if !self.has-hover {
+                root.drag-moved(0, 0, false, false);
+            }
         }
         pointer-event(event) => {
             if event.kind == PointerEventKind.move {
@@ -525,6 +564,8 @@ export component AppWindow inherits Window {
     }
 
     reader := ReaderView {
+        y: title-bar.height + 1px;
+        height: root.height - self.y;
         visible: root.reader-open;
         title: root.reader-title;
         lines: root.reader-lines;
@@ -535,6 +576,8 @@ export component AppWindow inherits Window {
     }
 
     picker := HunkPicker {
+        y: title-bar.height + 1px;
+        height: root.height - self.y;
         visible: root.picker-open;
         picking: root.picking;
         files: root.hunk-files;
@@ -562,6 +605,8 @@ export component AppWindow inherits Window {
     }
 
     dialog-view := DialogView {
+        y: title-bar.height + 1px;
+        height: root.height - self.y;
         visible: root.dialog-open;
         dialog: root.dialog;
         accepted(text, choice, destination) => {
@@ -573,6 +618,12 @@ export component AppWindow inherits Window {
         toggled(index) => {
             root.dialog-toggled(index);
         }
+    }
+
+    // The edge Windows 10 does not draw.
+    if root.frameless && !root.maximized && !root.system-edge: Rectangle {
+        border-width: 1px;
+        border-color: Theme.border;
     }
 
     menu-popup := PopupWindow {

@@ -1,0 +1,61 @@
+import { Theme } from "theme.slint";
+import { Icon, IconKind } from "icons.slint";
+
+component CaptionButton inherits Rectangle {
+    in property <IconKind> kind;
+    // The one that closes: red under the pointer, as the system's is.
+    in property <bool> closes;
+
+    callback clicked();
+
+    width: 46px;
+    background: !area.has-hover ? transparent
+        : root.closes ? (area.pressed ? Theme.close.darker(0.1) : Theme.close)
+        : area.pressed ? Theme.selection : Theme.hover;
+
+    Icon {
+        kind: root.kind;
+        ink: root.closes && area.has-hover ? white : Theme.text;
+        stroke-width: 1px;
+    }
+
+    area := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Minimize, maximize or restore, close, as Windows draws them: the end of a
+// title bar the system does not draw.
+export component Caption inherits HorizontalLayout {
+    in property <bool> maximized;
+
+    callback minimize();
+    callback toggle-maximized();
+    callback close();
+
+    padding-left: 4px;
+
+    CaptionButton {
+        kind: IconKind.minimize;
+        clicked => {
+            root.minimize();
+        }
+    }
+
+    CaptionButton {
+        kind: root.maximized ? IconKind.restore : IconKind.maximize;
+        clicked => {
+            root.toggle-maximized();
+        }
+    }
+
+    CaptionButton {
+        kind: IconKind.close;
+        closes: true;
+        clicked => {
+            root.close();
+        }
+    }
+}

@@ -266,6 +266,29 @@ fn the_bar_makes_and_merges_a_branch_whatever_is_selected() {
 }
 
 #[test]
+fn the_bar_is_greyed_out_while_something_is_over_the_panes() {
+    let mut state = state();
+    state.open_help();
+
+    assert!(state.bar().iter().all(|entry| !entry.enabled));
+    state.close_reader();
+    select(&mut state, "Loose", &[]);
+    state.prepare(Cmd::Move);
+    assert!(
+        state.bar().iter().all(|entry| !entry.enabled),
+        "a pick by click"
+    );
+    state.drag_cancelled();
+    let loose = row(&state, "Loose");
+    state.row_pressed(loose, false, false);
+    assert!(state.drag_started(loose));
+    assert!(
+        state.bar().iter().all(|entry| entry.enabled),
+        "a drag, which no click on it outlives"
+    );
+}
+
+#[test]
 fn the_bar_runs_nothing_while_an_operation_is_paused() {
     let (repo, _) = repo_with_a_paused_drop();
     let mut state = repo.in_dir(State::load).unwrap();

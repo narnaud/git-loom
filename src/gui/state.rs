@@ -102,10 +102,10 @@ pub(crate) struct State {
     pub(super) worker: Worker,
     /// How the last command went, or what was refused since one started.
     notice: Option<Notice>,
-    /// The question asked over everything else.
+    /// The question asked over the panes.
     pub(super) form: Option<Form>,
     pub(super) forms_opened: u64,
-    /// What is read over everything else, if anything.
+    /// What is read over the panes, if anything.
     reader: Option<Reader>,
     readers_opened: u64,
     /// Says when the repository or its working tree changed since the
@@ -586,8 +586,14 @@ impl State {
     /// or the hunk picker is over them, whose widgets `Tab` still reaches,
     /// and while pieces are dragged.
     pub(super) fn held(&self) -> bool {
+        self.busy() || self.covered() || self.drag.as_ref().is_some_and(Drag::held)
+    }
+
+    /// Whether a dialog, a reader, the hunk picker or a pick by click lies
+    /// over the panes, leaving the bar bare.
+    pub(super) fn covered(&self) -> bool {
         let over = self.form.is_some() || self.reader.is_some() || self.pick.is_some();
-        self.busy() || over || self.drag.is_some()
+        over || self.drag.as_ref().is_some_and(|drag| !drag.held())
     }
 
     /// What the status bar says: what was refused since the last command

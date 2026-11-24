@@ -650,6 +650,11 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Scroll the log, the trace or the help",
             ),
             ("Drag a divider", "Widen one pane and narrow the other"),
+            (
+                "Drag the title bar",
+                "Move the window; a double click maximizes or restores it",
+            ),
+            ("Drag an edge", "Resize the window"),
         ],
     ),
 ];
