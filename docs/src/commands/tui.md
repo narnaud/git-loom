@@ -26,6 +26,8 @@ No arguments. The global `--theme` and `--no-color` options apply.
 
 The tree is the one `git loom status -f` shows, with the same short IDs. Commits start collapsed; open one to see its files.
 
+The TUI reloads by itself when the repository changes from another terminal, or a file of the working tree is saved.
+
 ## Navigation
 
 | Key | Effect |

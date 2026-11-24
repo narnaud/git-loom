@@ -13,6 +13,7 @@ pub(crate) mod pick;
 pub(crate) mod snapshot;
 pub(crate) mod targets;
 pub(crate) mod tree;
+pub(crate) mod tree_watch;
 pub(crate) mod watch;
 pub(crate) mod worker;
 

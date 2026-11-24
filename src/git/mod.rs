@@ -171,10 +171,18 @@ fn run_git_captured(workdir: &Path, args: &[&str]) -> Result<std::process::Outpu
     trace_log::log_command("git", &cmd, duration_ms, output.status.success(), &stderr);
 
     if !output.status.success() {
-        bail!("git {} failed", args[0]);
+        bail!("git {} failed", subcommand(args));
     }
 
     Ok(output)
+}
+
+/// The subcommand `args` run, past the `-c <name>=<value>` pairs before it.
+fn subcommand<'a>(mut args: &[&'a str]) -> &'a str {
+    while let ["-c", _, rest @ ..] = args {
+        args = rest;
+    }
+    args.first().copied().unwrap_or_default()
 }
 
 /// Run a git command in the given working directory.

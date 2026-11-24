@@ -1,4 +1,6 @@
 use super::*;
+use crate::core::test_helpers::TestRepo;
+use crate::session::tree_watch::QUIET;
 
 #[test]
 fn a_changed_fingerprint_is_due_at_the_next_poll_only() {
@@ -93,4 +95,134 @@ fn fs_stamp_changes_with_head_refs_and_the_common_dir() {
     std::fs::write(&index, "b").unwrap();
     set_mtime(&index, 2_000);
     assert_ne!(before_index, fs_stamp(&git), "same length, other mtime");
+}
+
+#[test]
+fn a_pause_a_check_finds_shows_once_the_repo_holds_still_at_it() {
+    let t0 = Instant::now();
+    let mut auto = AutoReload::new(Default::default(), Path::new("nowhere"), true, t0);
+    let first = (vec![(PathBuf::from("HEAD"), None)], None);
+    let moved = (Vec::new(), None);
+
+    assert!(!auto.steady_pause(&first, t0), "first seen");
+    assert!(
+        !auto.steady_pause(&moved, t0 + INTERVAL / 2),
+        "the repo moved since"
+    );
+    assert!(
+        !auto.steady_pause(&moved, t0 + INTERVAL),
+        "still, but not for an interval"
+    );
+    assert_eq!(auto.due(t0 + INTERVAL), None, "a whole interval after it");
+    assert_eq!(auto.due(t0 + INTERVAL * 3 / 2), Some(Due::Repo));
+    assert!(auto.steady_pause(&moved, t0 + INTERVAL * 3 / 2));
+}
+
+#[test]
+fn a_read_that_failed_is_due_again_once_the_tree_holds_still() {
+    let repo = TestRepo::new_with_remote();
+    let git_dir = repo.repo.path().to_path_buf();
+    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, true, Instant::now());
+    assert!(auto.watch_tree(&repo.workdir()));
+
+    let _ = auto.reading();
+    assert!(auto.failed("cannot read"));
+
+    assert_eq!(auto.due(Instant::now() + QUIET), Some(Due::Tree));
+}
+
+#[test]
+fn a_read_that_failed_as_the_repo_moved_is_left_to_the_poll() {
+    let repo = TestRepo::new_with_remote();
+    let git_dir = repo.repo.path().to_path_buf();
+    let stale = (vec![(PathBuf::from("x"), None)], None);
+    let mut auto = AutoReload::new(stale, &git_dir, true, Instant::now());
+    assert!(auto.watch_tree(&repo.workdir()));
+
+    let _ = auto.reading();
+    assert!(auto.failed("cannot read"));
+
+    let tree = auto.tree.as_mut().unwrap();
+    assert!(!tree.settled(Instant::now() + QUIET));
+}
+
+#[test]
+fn a_failure_a_check_meets_again_is_told_once() {
+    let mut auto = AutoReload::new(
+        Default::default(),
+        Path::new("nowhere"),
+        true,
+        Instant::now(),
+    );
+
+    assert!(auto.failed("not an integration branch"));
+    assert!(!auto.failed("not an integration branch"));
+    assert!(auto.failed("another"));
+    auto.loaded(Default::default(), Instant::now());
+    assert!(auto.failed("another"), "a read landed since");
+}
+
+#[test]
+fn the_working_tree_alone_changed_is_due_quietly_and_the_repo_aloud() {
+    let repo = crate::core::test_helpers::TestRepo::new_with_remote();
+    let git_dir = repo.repo.path().to_path_buf();
+    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, true, Instant::now());
+    assert!(auto.watch_tree(&repo.workdir()));
+    // Before the poll is due: the tree alone can say so.
+    let soon = || Instant::now() + Duration::from_secs(1);
+    let told = |auto: &mut AutoReload| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(due) = auto.due(soon()) {
+                return Some(due);
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    repo.write_file("a.txt", "a\n");
+    assert_eq!(told(&mut auto), Some(Due::Tree));
+    repo.write_file("b.txt", "b\n");
+    repo.stage_files(&["b.txt"]);
+    assert_eq!(told(&mut auto), Some(Due::Repo), "the index moved");
+}
+
+/// A read of the working tree at most once an interval, the first one
+/// after a quiet one at once.
+#[test]
+fn a_file_written_on_and_on_reads_the_tree_once_an_interval() {
+    let repo = TestRepo::new_with_remote();
+    let git_dir = repo.repo.path().to_path_buf();
+    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, true, Instant::now());
+    assert!(auto.watch_tree(&repo.workdir()));
+    // The OS tells a change on a thread of its own.
+    let told = |auto: &mut AutoReload, from: Instant| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let now = Instant::now().max(from) + QUIET;
+            if auto.due(now) == Some(Due::Tree) {
+                return Some(now);
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    repo.write_file("a.txt", "a\n");
+    let first = told(&mut auto, Instant::now()).expect("told");
+
+    repo.write_file("a.txt", "b\n");
+    std::thread::sleep(Duration::from_millis(500));
+    let soon = Instant::now() + QUIET;
+    assert!(
+        soon < first + INTERVAL,
+        "the machine is too slow for this test"
+    );
+    assert_eq!(auto.due(soon), None, "within the interval");
+
+    assert!(told(&mut auto, first + INTERVAL).is_some());
 }

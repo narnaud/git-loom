@@ -60,8 +60,10 @@ fn restore_stdout(workdir: &Path, args: &[&str]) -> Result<String> {
     diff_stdout(workdir, &full)
 }
 
+/// Run `command` for display. `diff.autoRefreshIndex=false`: a stat refresh
+/// would rewrite the index, which auto-reload takes for a change (Spec 020).
 fn patch_stdout(workdir: &Path, command: &str, flags: &[&str], args: &[&str]) -> Result<String> {
-    let mut full = vec![command];
+    let mut full = vec!["-c", "diff.autoRefreshIndex=false", command];
     full.extend(flags);
     full.extend(args);
     run_git_stdout(workdir, &full)
