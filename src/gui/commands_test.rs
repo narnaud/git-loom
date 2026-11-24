@@ -601,7 +601,7 @@ fn nothing_starts_under_a_dialog_or_the_log() {
     state.open_log();
     assert_eq!(drop(&mut state), None);
     assert!(!state.row_menu(row(&state, "Loose")));
-    state.close_log();
+    state.close_reader();
     assert_eq!(state.prepare(Cmd::Reword), None, "its dialog opens");
     assert_eq!(drop(&mut state), None);
     state.form_cancelled();

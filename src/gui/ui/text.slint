@@ -2,8 +2,8 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TextRow, TextKind } from "types.slint";
 
-// Read-only monospace lines, each colored for what it is in a diff or the
-// log.
+// Read-only monospace lines, each colored for what it is in a diff, the
+// log, the trace or the help.
 export component TextView inherits Rectangle {
     in property <[TextRow]> lines;
     // How many characters the longest line has.
@@ -20,6 +20,20 @@ export component TextView inherits Rectangle {
         list.content-y = Math.min(0, list.visible-height - list.content-height);
     }
 
+    // `lines` lines on, or back when negative, within the text.
+    public function scroll-lines(lines: int) {
+        root.scroll-by(lines * 18px);
+    }
+
+    // `pages` pages on, or back when negative, within the text.
+    public function scroll-pages(pages: int) {
+        root.scroll-by(pages * list.visible-height);
+    }
+
+    function scroll-by(distance: length) {
+        list.content-y = Math.max(Math.min(0, list.visible-height - list.content-height), Math.min(0, list.content-y - distance));
+    }
+
     // Ten characters of the font, to measure one by.
     probe := Text {
         visible: false;
@@ -34,7 +48,7 @@ export component TextView inherits Rectangle {
         // as the longest line, shown or not.
         for line in root.lines: HorizontalLayout {
             Rectangle {
-                min-width: Math.max(text.preferred-width, root.columns * probe.preferred-width / 10) + 24px;
+                min-width: Math.max(text.preferred-width + (line.kind == TextKind.failed-command ? failed.preferred-width : 0), root.columns * probe.preferred-width / 10) + 24px;
                 height: 18px;
                 background: line.kind == TextKind.added ? Theme.added-bg
                     : line.kind == TextKind.removed ? Theme.removed-bg
@@ -50,9 +64,21 @@ export component TextView inherits Rectangle {
                     color: line.kind == TextKind.added || line.kind == TextKind.success ? Theme.added
                         : line.kind == TextKind.removed || line.kind == TextKind.failure ? Theme.removed
                         : line.kind == TextKind.warning ? Theme.warn
-                        : line.kind == TextKind.hunk-header ? Theme.hunk
+                        : line.kind == TextKind.hunk-header || line.kind == TextKind.failed-command ? Theme.hunk
                         : line.kind == TextKind.index || line.kind == TextKind.commit-line ? Theme.dim
                         : Theme.text;
+                }
+
+                // As `loom trace` marks it; `model::columns` counts it.
+                failed := Text {
+                    visible: line.kind == TextKind.failed-command;
+                    x: text.x + text.preferred-width;
+                    text: " FAILED";
+                    font-family: Theme.mono-family;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    color: Theme.removed;
                 }
             }
         }

@@ -8,6 +8,7 @@ use anyhow::Result;
 
 use crate::core::graph;
 use crate::core::repo;
+use crate::core::trace_log;
 use crate::core::ui::{Hint, Level};
 use crate::gui::board::{Board, Rect};
 use crate::gui::drag::Drag;
@@ -42,6 +43,18 @@ pub(super) enum Read {
     /// Auto-reload: as `F5`, but a new pause waits for the repository to hold
     /// still at it, and a failure is said once, in the status bar.
     Watched,
+}
+
+/// What is read over the window, apart from the panes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reader {
+    Log,
+    /// The latest trace, as read when it opened, and where it is.
+    Trace {
+        path: String,
+        content: String,
+    },
+    Help,
 }
 
 /// A line of the status bar.
@@ -92,8 +105,9 @@ pub(crate) struct State {
     /// The question asked over everything else.
     pub(super) form: Option<Form>,
     pub(super) forms_opened: u64,
-    /// Whether the log is shown over everything else.
-    log_open: bool,
+    /// What is read over everything else, if anything.
+    reader: Option<Reader>,
+    readers_opened: u64,
     /// Says when the repository or its working tree changed since the
     /// window last read it.
     pub(super) auto: AutoReload,
@@ -170,7 +184,8 @@ impl State {
             notice: None,
             form: None,
             forms_opened: 0,
-            log_open: false,
+            reader: None,
+            readers_opened: 0,
             auto,
             menu_reads: None,
             draft: Draft::new(),
@@ -567,11 +582,11 @@ impl State {
         self.worker.running().is_some() || self.reading().is_some()
     }
 
-    /// Whether the panes start nothing: while busy, while a dialog, the log
+    /// Whether the panes start nothing: while busy, while a dialog, a reader
     /// or the hunk picker is over them, whose widgets `Tab` still reaches,
     /// and while pieces are dragged.
     pub(super) fn held(&self) -> bool {
-        let over = self.form.is_some() || self.log_open || self.pick.is_some();
+        let over = self.form.is_some() || self.reader.is_some() || self.pick.is_some();
         self.busy() || over || self.drag.is_some()
     }
 
@@ -714,7 +729,7 @@ impl State {
             Ended::Failed(text) => {
                 self.say(Level::Error, text.lines().next().unwrap_or_default());
                 // An open log already shows it, under what is being read.
-                if !self.log_open {
+                if self.reader != Some(Reader::Log) {
                     let entry = self.worker.log.last();
                     let command = entry.map_or("", |entry| entry.command.as_str());
                     self.open_form(Form::notice(command, &text));
@@ -838,16 +853,46 @@ impl State {
         &self.worker.log
     }
 
-    pub(crate) fn log_open(&self) -> bool {
-        self.log_open
+    pub(crate) fn reader(&self) -> Option<&Reader> {
+        self.reader.as_ref()
+    }
+
+    /// How many times a reader opened: the window builds its rows once each.
+    pub(crate) fn readers_opened(&self) -> u64 {
+        self.readers_opened
+    }
+
+    fn open_reader(&mut self, reader: Reader) {
+        self.reader = Some(reader);
+        self.readers_opened += 1;
     }
 
     pub(crate) fn open_log(&mut self) {
-        self.log_open = true;
+        self.open_reader(Reader::Log);
     }
 
-    pub(crate) fn close_log(&mut self) {
-        self.log_open = false;
+    /// The latest trace, as `loom trace` prints it; a notice when there is
+    /// none yet.
+    pub(crate) fn open_trace(&mut self) {
+        let Some(path) = trace_log::latest_log_path(&self.snapshot.git_dir) else {
+            return self.say(Level::Plain, "No trace yet: run a command first");
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(content) => self.open_reader(Reader::Trace {
+                // As `loom trace` prints it.
+                path: path.display().to_string().replace('\\', "/"),
+                content,
+            }),
+            Err(e) => self.say(Level::Error, format!("The trace cannot be read: {e}")),
+        }
+    }
+
+    pub(crate) fn open_help(&mut self) {
+        self.open_reader(Reader::Help);
+    }
+
+    pub(crate) fn close_reader(&mut self) {
+        self.reader = None;
     }
 
     /// The window is asked to close: not while a command runs, whose git

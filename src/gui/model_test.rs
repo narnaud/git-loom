@@ -536,3 +536,68 @@ fn a_commit_dialog_names_where_a_commit_can_go() {
         ["integration (loose commit)", "feature-b", "feature-a"]
     );
 }
+
+fn texts(rows: &[TextRow]) -> Vec<(&str, TextKind)> {
+    rows.iter()
+        .map(|row| (row.text.as_str(), row.kind))
+        .collect()
+}
+
+#[test]
+fn the_trace_reads_as_loom_trace_prints_it() {
+    let rule = "=".repeat(80);
+    let content = format!(
+        "[10:00:00] loom fold\n{rule}\n  [1ms] git status\n  [2ms] git rebase FAILED\n    [stderr] could not apply\n"
+    );
+
+    let rows = trace_rows("repo/.git/loom/logs/1.log", &content);
+
+    assert_eq!(
+        texts(&rows),
+        [
+            ("[10:00:00] loom fold", TextKind::Command),
+            (rule.as_str(), TextKind::Index),
+            ("  [1ms] git status", TextKind::HunkHeader),
+            ("  [2ms] git rebase", TextKind::FailedCommand),
+            ("    [stderr] could not apply", TextKind::Failure),
+            ("", TextKind::Context),
+            ("Log path: repo/.git/loom/logs/1.log", TextKind::Context),
+        ]
+    );
+    assert_eq!(columns(&rows), 80, "the widest, its mark counted");
+    let marked = trace_rows("", "  [2ms] git rebase with a long command line FAILED\n");
+    assert_eq!(
+        columns(&marked) as usize,
+        "  [2ms] git rebase with a long command line FAILED".len()
+    );
+    let listed = trace_rows(
+        "",
+        "  [git] checkout  [1ms] FAILED\n    [stderr]\n\tsrc/x.rs\n",
+    );
+    assert_eq!(listed[2].text.as_str(), " ".repeat(8) + "src/x.rs");
+}
+
+#[test]
+fn the_help_heads_each_section_and_lines_its_inputs_up() {
+    let rows = help_rows();
+
+    let titles: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.kind == TextKind::Command)
+        .map(|row| row.text.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Selection", "Commands", "Dialogs", "Hunk picker", "Window"]
+    );
+    let at = |input: &str, does: &str| {
+        let lead = format!("  {input} ");
+        let row = rows.iter().find(|row| row.text.starts_with(&lead)).unwrap();
+        row.text.find(does).unwrap()
+    };
+    assert_eq!(
+        at("F5", "Read the repository again"),
+        at("Click a chevron", "Open or close"),
+        "one column"
+    );
+}

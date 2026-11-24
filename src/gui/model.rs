@@ -7,6 +7,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::core::graph::{self, FileGroup};
 use crate::core::repo::{self, RemoteStatus};
+use crate::core::trace_log::{self, TraceLine};
 use crate::core::ui::Level;
 use crate::git::raw_text;
 use crate::gui::board::{self, Board, LineKind, PieceKind, Zone};
@@ -164,9 +165,7 @@ pub(crate) fn headline(state: PausedState) -> &'static str {
             "No rebase is in progress — Continue wraps the operation up, Abort discards it."
         }
         PausedState::Resolved => "No conflicts left — review them, then continue.",
-        PausedState::Stopped => {
-            "Stopped part-way — `loom trace` says why. Continue once it is fixed."
-        }
+        PausedState::Stopped => "Stopped part-way — the trace says why. Continue once it is fixed.",
     }
 }
 
@@ -308,8 +307,16 @@ pub(crate) fn diff_rows(text: &str, tab_width: usize) -> Vec<TextRow> {
 
 /// How many characters the longest of `rows` has.
 pub(crate) fn columns(rows: &[TextRow]) -> i32 {
-    longest(rows.iter().map(|row| row.text.as_str()))
+    let failed = rows
+        .iter()
+        .filter(|row| row.kind == TextKind::FailedCommand);
+    let marked = failed.map(|row| row.text.chars().count() + FAILED.len());
+    let longest = longest(rows.iter().map(|row| row.text.as_str()));
+    marked.fold(longest, |most, count| most.max(count as i32))
 }
+
+/// What `text.slint` writes after a command of the trace that failed.
+const FAILED: &str = " FAILED";
 
 /// How many characters the longest of `lines` has.
 pub(crate) fn hunk_columns(lines: &[HunkLine]) -> i32 {
@@ -523,6 +530,151 @@ pub(crate) fn log_rows(log: &[LogEntry]) -> Vec<TextRow> {
     }
     if rows.is_empty() {
         rows.push(row("No command has run yet.".to_string(), TextKind::Index));
+    }
+    rows
+}
+
+/// The trace at `path`, holding `content`, as `loom trace` prints it.
+pub(crate) fn trace_rows(path: &str, content: &str) -> Vec<TextRow> {
+    let row = |text: &str, kind| TextRow {
+        text: expand_tabs(text, TRACE_TAB).into(),
+        kind,
+    };
+    let mut rows: Vec<TextRow> = trace_log::classify_log(content)
+        .into_iter()
+        .map(|line| match line {
+            TraceLine::Blank => row("", TextKind::Context),
+            TraceLine::Header(text) => row(text, TextKind::Command),
+            TraceLine::Rule(text) | TraceLine::Content(text) => row(text, TextKind::Index),
+            TraceLine::Command { text, failed: true } => row(text, TextKind::FailedCommand),
+            TraceLine::Command { text, .. } => row(text, TextKind::HunkHeader),
+            TraceLine::Stderr(text) => row(text, TextKind::Failure),
+            TraceLine::Label(text) => row(text, TextKind::Warning),
+        })
+        .collect();
+    rows.push(row("", TextKind::Context));
+    rows.push(row(&format!("Log path: {path}"), TextKind::Context));
+    rows
+}
+
+/// Spaces a tab of the trace shows as, as in the terminal `loom trace`
+/// prints to: git lists paths after one.
+const TRACE_TAB: usize = 8;
+
+/// The window's inputs, by what they act on.
+const HELP: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Selection",
+        &[
+            ("Click", "Select a piece alone"),
+            (
+                "Click a chevron",
+                "Open or close a card or a branch, selecting nothing",
+            ),
+            (
+                "Ctrl+click",
+                "Add a piece of the same class, or take it out",
+            ),
+            (
+                "Shift+click",
+                "Select from the piece last put on to this one",
+            ),
+            ("Up, Down", "Select the previous or next piece alone"),
+            (
+                "Left, Right",
+                "Close or open a card or a branch; Left on a file selects its commit",
+            ),
+            (
+                "Double click",
+                "Open or close a card or a branch; stage a paused file",
+            ),
+            ("Esc", "Select nothing"),
+        ],
+    ),
+    (
+        "Commands",
+        &[
+            ("Right click", "The menu of the selection"),
+            (
+                "Buttons",
+                "The bar's, the inspector's, and those under the local changes",
+            ),
+            (
+                "Drag",
+                "A piece onto another, as the one under the pointer says",
+            ),
+            (
+                "Esc, right click",
+                "Let a drag go, or end a pick by click, running nothing",
+            ),
+        ],
+    ),
+    (
+        "Dialogs",
+        &[
+            ("Enter", "Confirm; a message takes Ctrl+Enter"),
+            ("Esc", "Cancel"),
+            ("Up, Down", "Pick the previous or next item of a list"),
+            ("Double click", "Pick an item of a list and confirm"),
+        ],
+    ),
+    (
+        "Hunk picker",
+        &[
+            ("Click a file", "Show its hunks"),
+            ("Up, Down", "Show the previous or next file"),
+            (
+                "Space",
+                "Keep every hunk of the file shown, or none; as its box does",
+            ),
+            ("Click a hunk", "Keep it, or leave it out"),
+            ("Keep all, none", "Every hunk of every file"),
+            ("Enter", "Confirm the pick"),
+            ("Esc", "Cancel"),
+        ],
+    ),
+    (
+        "Window",
+        &[
+            ("F5", "Read the repository again"),
+            ("F1, ?", "This help"),
+            ("Log", "What each command run here said"),
+            ("Trace", "What the last command ran of git"),
+            (
+                "Esc, Enter",
+                "Close the log, the trace or the help, as a click outside does",
+            ),
+            ("Tab", "Move the keyboard to the next button or field"),
+            (
+                "Up, Down, PgUp, PgDn",
+                "Scroll the log, the trace or the help",
+            ),
+            ("Drag a divider", "Widen one pane and narrow the other"),
+        ],
+    ),
+];
+
+/// The help: each section's inputs under its name.
+pub(crate) fn help_rows() -> Vec<TextRow> {
+    let row = |text: String, kind| TextRow {
+        text: text.into(),
+        kind,
+    };
+    let inputs = HELP.iter().flat_map(|(_, inputs)| inputs.iter());
+    let width = inputs
+        .map(|(input, _)| input.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    let mut rows = Vec::new();
+    for (section, inputs) in HELP {
+        if !rows.is_empty() {
+            rows.push(row(String::new(), TextKind::Context));
+        }
+        rows.push(row(section.to_string(), TextKind::Command));
+        for (input, does) in *inputs {
+            rows.push(row(format!("  {input:<width$}{does}"), TextKind::Context));
+        }
     }
     rows
 }
