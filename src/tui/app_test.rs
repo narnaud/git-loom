@@ -109,7 +109,8 @@ fn make_theme() -> TuiTheme {
 fn make_app(snapshot: Snapshot, theme: &TuiTheme) -> App<'_> {
     let mut expanded = HashSet::new();
     expanded.insert(LOCAL_CHANGES_KEY.to_string());
-    App::new(snapshot, theme, graph::Theme::dark(), expanded, 1)
+    let stamp = repo_stamp(&snapshot.git_dir);
+    App::new(snapshot, stamp, theme, graph::Theme::dark(), expanded, 1)
 }
 
 fn cursor_key(app: &App) -> String {
@@ -5047,26 +5048,30 @@ fn a_failure_auto_reload_meets_again_is_shown_once() {
     });
 }
 
+/// Unstamped, a test app would reload from the cwd's repo once its test
+/// ran 2 s.
 #[test]
-fn a_toggles_auto_reload_and_it_waits_for_a_modal() {
+fn auto_reload_finds_a_test_app_unchanged() {
     let theme = make_theme();
     let mut app = make_app(make_snapshot(), &theme);
-    assert!(!app.auto.is_on());
-    press(&mut app, KeyCode::Char('A'));
-    assert!(app.auto.is_on());
-    assert_eq!(app.notice.as_deref(), Some("auto-reload on"));
+
+    assert_eq!(app.auto.due(Instant::now() + Duration::from_secs(3)), None);
+}
+
+#[test]
+fn auto_reload_waits_for_a_modal() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    let stale = (vec![(PathBuf::from("x"), None)], None);
+    let earlier = Instant::now() - Duration::from_secs(10);
+    app.auto = AutoReload::new(stale, &app.snapshot.git_dir, earlier);
 
     press(&mut app, KeyCode::Char('?'));
     assert!(app.popup.is_some());
-    let stale = (vec![(PathBuf::from("x"), None)], None);
-    app.auto
-        .loaded(stale, Instant::now() - Duration::from_secs(10));
     assert_eq!(app.auto_reload_due(), None);
 
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.auto_reload_due(), Some(Due::Repo));
-    press(&mut app, KeyCode::Char('A'));
-    assert!(!app.auto.is_on());
 }
 
 #[test]

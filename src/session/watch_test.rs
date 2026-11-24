@@ -5,7 +5,7 @@ use crate::session::tree_watch::QUIET;
 #[test]
 fn a_changed_fingerprint_is_due_at_the_next_poll_only() {
     let t0 = Instant::now();
-    let mut watch = Watch::new(1, true, t0);
+    let mut watch = Watch::new(1, t0);
     assert!(!watch.due(t0 + INTERVAL / 2, || 2), "before the first poll");
     assert!(!watch.due(t0 + INTERVAL, || 1), "unchanged");
     assert!(
@@ -18,7 +18,7 @@ fn a_changed_fingerprint_is_due_at_the_next_poll_only() {
 #[test]
 fn a_load_records_its_fingerprint_and_restarts_the_interval() {
     let t0 = Instant::now();
-    let mut watch = Watch::new(1, true, t0);
+    let mut watch = Watch::new(1, t0);
     watch.loaded(2, t0 + INTERVAL);
     assert!(
         !watch.due(t0 + INTERVAL * 3 / 2, || 3),
@@ -26,19 +26,6 @@ fn a_load_records_its_fingerprint_and_restarts_the_interval() {
     );
     assert!(!watch.due(t0 + INTERVAL * 2, || 2), "own change");
     assert!(watch.due(t0 + INTERVAL * 4, || 3));
-}
-
-#[test]
-fn an_off_watch_keeps_its_fingerprint_for_when_it_is_turned_on() {
-    let t0 = Instant::now();
-    let mut watch = Watch::new(1, false, t0);
-    assert!(!watch.due(t0 + INTERVAL * 2, || 2), "off never polls");
-    assert!(watch.toggle(t0 + INTERVAL * 2));
-    assert!(!watch.due(t0 + INTERVAL * 5 / 2, || 2), "interval restarts");
-    assert!(
-        watch.due(t0 + INTERVAL * 3, || 2),
-        "differs from the kept one"
-    );
 }
 
 #[test]
@@ -100,7 +87,7 @@ fn fs_stamp_changes_with_head_refs_and_the_common_dir() {
 #[test]
 fn a_pause_a_check_finds_shows_once_the_repo_holds_still_at_it() {
     let t0 = Instant::now();
-    let mut auto = AutoReload::new(Default::default(), Path::new("nowhere"), true, t0);
+    let mut auto = AutoReload::new(Default::default(), Path::new("nowhere"), t0);
     let first = (vec![(PathBuf::from("HEAD"), None)], None);
     let moved = (Vec::new(), None);
 
@@ -122,7 +109,7 @@ fn a_pause_a_check_finds_shows_once_the_repo_holds_still_at_it() {
 fn a_read_that_failed_is_due_again_once_the_tree_holds_still() {
     let repo = TestRepo::new_with_remote();
     let git_dir = repo.repo.path().to_path_buf();
-    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, true, Instant::now());
+    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, Instant::now());
     assert!(auto.watch_tree(&repo.workdir()));
 
     let _ = auto.reading();
@@ -136,7 +123,7 @@ fn a_read_that_failed_as_the_repo_moved_is_left_to_the_poll() {
     let repo = TestRepo::new_with_remote();
     let git_dir = repo.repo.path().to_path_buf();
     let stale = (vec![(PathBuf::from("x"), None)], None);
-    let mut auto = AutoReload::new(stale, &git_dir, true, Instant::now());
+    let mut auto = AutoReload::new(stale, &git_dir, Instant::now());
     assert!(auto.watch_tree(&repo.workdir()));
 
     let _ = auto.reading();
@@ -148,12 +135,7 @@ fn a_read_that_failed_as_the_repo_moved_is_left_to_the_poll() {
 
 #[test]
 fn a_failure_a_check_meets_again_is_told_once() {
-    let mut auto = AutoReload::new(
-        Default::default(),
-        Path::new("nowhere"),
-        true,
-        Instant::now(),
-    );
+    let mut auto = AutoReload::new(Default::default(), Path::new("nowhere"), Instant::now());
 
     assert!(auto.failed("not an integration branch"));
     assert!(!auto.failed("not an integration branch"));
@@ -166,7 +148,7 @@ fn a_failure_a_check_meets_again_is_told_once() {
 fn the_working_tree_alone_changed_is_due_quietly_and_the_repo_aloud() {
     let repo = crate::core::test_helpers::TestRepo::new_with_remote();
     let git_dir = repo.repo.path().to_path_buf();
-    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, true, Instant::now());
+    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, Instant::now());
     assert!(auto.watch_tree(&repo.workdir()));
     // Before the poll is due: the tree alone can say so.
     let soon = || Instant::now() + Duration::from_secs(1);
@@ -196,7 +178,7 @@ fn the_working_tree_alone_changed_is_due_quietly_and_the_repo_aloud() {
 fn a_file_written_on_and_on_reads_the_tree_once_an_interval() {
     let repo = TestRepo::new_with_remote();
     let git_dir = repo.repo.path().to_path_buf();
-    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, true, Instant::now());
+    let mut auto = AutoReload::new(repo_stamp(&git_dir), &git_dir, Instant::now());
     assert!(auto.watch_tree(&repo.workdir()));
     // The OS tells a change on a thread of its own.
     let told = |auto: &mut AutoReload, from: Instant| {
