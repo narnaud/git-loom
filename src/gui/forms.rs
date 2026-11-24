@@ -1,4 +1,4 @@
-//! The questions the window asks over everything else: the prompts of the
+//! The questions the window asks over its panes: the prompts of the
 //! command running, what a command of its own needs before it runs, and what
 //! went wrong.
 

@@ -54,7 +54,9 @@ notify = "8.2"
 # `About` shows the `AboutSlint` that license asks for (Spec 024).
 # Built in, Skia is the renderer the window opens with; FemtoVG stays
 # available through `SLINT_BACKEND=winit-femtovg`.
-slint = { version = "1.19", optional = true, features = [ "renderer-skia" ] }
+slint = { version = "1.19", optional = true, features = [ "renderer-skia", "raw-window-handle-06" ] }
+# The window's HWND, whose corners Windows 11 rounds.
+raw-window-handle = { version = "0.6", optional = true }
 
 [build-dependencies]
 slint-build = { version = "1.19", optional = true }
@@ -67,4 +69,4 @@ strip = true
 vendored-openssl = [ "git2/vendored-openssl" ]
 # The window and its executable, `git-loom-gui`: off by default, so that a
 # plain build needs no GUI toolchain.
-gui = [ "dep:slint", "dep:slint-build" ]
+gui = [ "dep:slint", "dep:slint-build", "dep:raw-window-handle" ]

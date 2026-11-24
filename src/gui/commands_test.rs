@@ -363,6 +363,26 @@ fn the_bar_counts_what_is_new_upstream() {
 }
 
 #[test]
+fn the_bar_is_greyed_out_while_something_is_over_the_panes() {
+    let mut state = state();
+    state.open_help();
+
+    assert!(!state.update_button().enabled);
+    state.close_reader();
+    select(&mut state, "Loose", &[]);
+    state.prepare(Cmd::Move);
+    assert!(!state.update_button().enabled, "a pick by click");
+    state.drag_cancelled();
+    let loose = row(&state, "Loose");
+    state.row_pressed(loose, false, false);
+    assert!(state.drag_started(loose));
+    assert!(
+        state.update_button().enabled,
+        "a drag, which no click on it outlives"
+    );
+}
+
+#[test]
 fn the_bar_runs_nothing_while_an_operation_is_paused() {
     let (repo, _) = repo_with_a_paused_drop();
     let mut state = repo.in_dir(State::load).unwrap();
