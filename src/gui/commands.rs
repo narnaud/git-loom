@@ -326,9 +326,12 @@ impl State {
         header.into_iter().collect()
     }
 
-    /// `Update`, in the bar whatever is selected.
+    /// `Update`, in the bar whatever is selected: greyed out while something
+    /// lies over the panes and leaves the bar bare.
     pub(crate) fn update_button(&self) -> Entry {
-        self.entry(Cmd::Update, "Update")
+        let mut entry = self.entry(Cmd::Update, "Update");
+        entry.enabled &= !self.covered();
+        entry
     }
 
     /// The buttons of the trunk, which take nothing of the selection: a

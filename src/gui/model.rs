@@ -896,6 +896,11 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Drag a divider", "Widen one pane and narrow the other"),
             (
+                "Drag the title bar",
+                "Move the window; a double click maximizes or restores it",
+            ),
+            ("Drag an edge", "Resize the window"),
+            (
                 "Click a file of a diff",
                 "Close it onto its header, or open it again",
             ),

@@ -55,8 +55,46 @@ pub(super) fn run(state: State) -> Result<()> {
             ticking.sync();
         }
     });
+    #[cfg(windows)]
+    round_corners(&window);
     window.run()?;
     Ok(())
+}
+
+/// Have Windows 11 round the corners of the window, which then has the
+/// system's edge and shadow (Spec 024); Windows 10 cannot, and the window
+/// draws its own edge.
+#[cfg(windows)]
+fn round_corners(window: &AppWindow) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const u32, size: u32) -> i32;
+    }
+    // Its HWND exists once the event loop runs.
+    let shown = window.as_weak();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(window) = shown.upgrade() else {
+            return;
+        };
+        let handle = window.window().window_handle();
+        let Ok(RawWindowHandle::Win32(win32)) = handle.window_handle().map(|h| h.as_raw()) else {
+            return;
+        };
+        // SAFETY: the window is this process's own and alive, and the
+        // attribute reads the one u32 it is given.
+        let status = unsafe {
+            DwmSetWindowAttribute(
+                win32.hwnd.get(),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &DWMWCP_ROUND,
+                size_of::<u32>() as u32,
+            )
+        };
+        window.set_system_edge(status == 0);
+    });
 }
 
 struct Gui {

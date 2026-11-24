@@ -1852,6 +1852,7 @@ dependencies = [
  "inquire",
  "notify",
  "ratatui",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "shell-escape",
@@ -4996,6 +4997,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]

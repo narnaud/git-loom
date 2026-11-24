@@ -1,0 +1,82 @@
+import { Theme } from "theme.slint";
+
+// What a caption button shows.
+enum Glyph { minimize, maximize, restore, close }
+
+component CaptionButton inherits Rectangle {
+    in property <Glyph> glyph;
+    // The one that closes: red under the pointer, as the system's is.
+    in property <bool> closes;
+
+    callback clicked();
+
+    width: 46px;
+    accessible-role: button;
+    accessible-label: root.glyph == Glyph.minimize ? "Minimize"
+        : root.glyph == Glyph.maximize ? "Maximize"
+        : root.glyph == Glyph.restore ? "Restore"
+        : "Close";
+    accessible-action-default => {
+        root.clicked();
+    }
+    background: !area.has-hover ? transparent
+        : root.closes ? (area.pressed ? Theme.close.darker(0.1) : Theme.close)
+        : area.pressed ? Theme.selection : Theme.hover;
+
+    // Thin and square, as Windows draws them.
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.closes && area.has-hover ? white : Theme.text;
+        stroke-width: 1px;
+        fill: transparent;
+        commands: root.glyph == Glyph.minimize ? "M 0.5 5.5 L 9.5 5.5"
+            : root.glyph == Glyph.maximize ? "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z"
+            : root.glyph == Glyph.restore ? "M 0.5 2.5 L 7.5 2.5 L 7.5 9.5 L 0.5 9.5 Z M 2.5 2.5 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 7.5 7.5"
+            : "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
+    }
+
+    area := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Minimize, maximize or restore, close, as Windows draws them: the end of a
+// title bar the system does not draw.
+export component Caption inherits HorizontalLayout {
+    in property <bool> maximized;
+
+    callback minimize();
+    callback toggle-maximized();
+    callback close();
+
+    padding-left: 4px;
+
+    CaptionButton {
+        glyph: Glyph.minimize;
+        clicked => {
+            root.minimize();
+        }
+    }
+
+    CaptionButton {
+        glyph: root.maximized ? Glyph.restore : Glyph.maximize;
+        clicked => {
+            root.toggle-maximized();
+        }
+    }
+
+    CaptionButton {
+        glyph: Glyph.close;
+        closes: true;
+        clicked => {
+            root.close();
+        }
+    }
+}
