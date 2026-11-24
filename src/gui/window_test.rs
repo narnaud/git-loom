@@ -40,6 +40,18 @@ fn a_key_that_is_not_the_selections_is_left_to_the_window() {
 }
 
 #[test]
+fn f5_reads_the_repository_again() {
+    let repo = crate::core::test_helpers::TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    let reads = state.reads();
+
+    assert!(repo.in_dir(|| press(&mut state, Key::F5)));
+
+    assert_eq!(state.reads(), reads + 1);
+    assert_eq!(state.status(), (Level::Plain, "Reloaded".to_string()));
+}
+
+#[test]
 fn escape_ends_a_pick_by_click() {
     let mut state = state();
     select(&mut state, "Loose", &[]);

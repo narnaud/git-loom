@@ -155,6 +155,12 @@ impl Gui {
             }
         });
         let gui = self.clone();
+        window.on_menu_picked(move |id| {
+            if let Some(cmd) = Cmd::from_id(id) {
+                gui.update(|state| state.menu_picked(cmd));
+            }
+        });
+        let gui = self.clone();
         window.on_dialog_accepted(move |text, choice, dest| {
             let choice = usize::try_from(choice).ok();
             // None picked is refused, as one out of the list.
@@ -309,10 +315,16 @@ impl Gui {
             let diff = inspected.as_ref().map_or("", |shown| shown.diff);
             let rows = model::diff_rows(diff, tab_width);
             window.set_diff_columns(model::columns(&rows));
-            window.set_diff(model_of(rows));
-            // A list keeps where it was scrolled to across its models.
-            window.invoke_diff_to_top();
-            self.shown_diff.replace(key);
+            let shown = self.shown_diff.replace(key.clone());
+            let same = |at: &Option<(u64, String)>| at.as_ref().map(|(_, row)| row.clone());
+            if same(&shown) == same(&key) {
+                // The repository read again: where it was scrolled stays.
+                update_model(&window.get_diff(), rows, |diff| window.set_diff(diff));
+            } else {
+                window.set_diff(model_of(rows));
+                // A list keeps where it was scrolled to across its models.
+                window.invoke_diff_to_top();
+            }
         }
     }
 
@@ -428,6 +440,8 @@ fn key_pressed(state: &mut State, text: &str) -> bool {
         state.collapse_cursor();
     } else if is(Key::Escape) {
         state.clear_selection();
+    } else if is(Key::F5) {
+        state.reload_asked();
     } else {
         return false;
     }

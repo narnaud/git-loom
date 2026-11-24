@@ -2,6 +2,7 @@
 //! drive this, and none opens a window.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use anyhow::Result;
 
@@ -18,6 +19,7 @@ use crate::session::diff_text::{self, diff_text};
 use crate::session::paused::PausedOp;
 use crate::session::snapshot::{Snapshot, load_snapshot};
 use crate::session::tree::{self, Row, RowKind, SelectionClass};
+use crate::session::watch::{AutoReload, Due, RepoStamp};
 use crate::session::worker::{Ended, Event, Worker};
 
 /// What the inspector shows of one row.
@@ -27,6 +29,19 @@ pub(crate) struct Inspected<'a> {
     pub key: &'a str,
     pub title: String,
     pub diff: &'a str,
+}
+
+/// What a read of the repository follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Read {
+    /// A command the window ran: a selection goes to the piece of the
+    /// cursor, a pause shows from its first file.
+    Command,
+    /// `F5`: what is selected and still shown stays so, the paused file too.
+    Asked,
+    /// Auto-reload: as `F5`, but a new pause waits for the repository to hold
+    /// still at it, and a failure is said once, in the status bar.
+    Watched,
 }
 
 /// A line of the status bar.
@@ -67,7 +82,7 @@ pub(crate) struct State {
     pub(super) diffs: HashMap<String, String>,
     /// How many times the repository was read: the diff of a row the
     /// inspector still shows may have changed with it.
-    reads: u64,
+    pub(super) reads: u64,
     /// Spaces each tab of a diff shows as.
     tab_width: usize,
     /// The command running, and the log of those that ran.
@@ -79,6 +94,11 @@ pub(crate) struct State {
     pub(super) forms_opened: u64,
     /// Whether the log is shown over everything else.
     log_open: bool,
+    /// Says when the repository or its working tree changed since the
+    /// window last read it.
+    pub(super) auto: AutoReload,
+    /// Which read of the repository the open menu was made at.
+    pub(super) menu_reads: Option<u64>,
     /// What the next commit's dialog starts from.
     pub(super) draft: Draft,
     /// The hunks being read for a command, then picked over the window.
@@ -90,9 +110,16 @@ pub(crate) struct State {
     /// Key of the row pressed in a selection of several, which it selects
     /// alone once let go undragged.
     pub(super) pressed: Option<String>,
+    /// Which read of the repository the last press was at: a drag lifted
+    /// after another may hold another piece.
+    pub(super) pressed_reads: u64,
     pub(super) drag: Option<Drag>,
     /// The file of the paused operation selected, by path.
     pub(super) paused_path: Option<String>,
+    /// The paused files the last two presses landed on, none for a press
+    /// out of a pause: a double click stages a file only if both its clicks
+    /// did, as a read between them may have put another under the second.
+    pub(super) paused_presses: [Option<String>; 2],
 }
 
 impl State {
@@ -100,12 +127,20 @@ impl State {
     pub(crate) fn load() -> Result<State> {
         let opened = session::open()?;
         let tab_width = diff_text::tab_width(&opened.repo);
-        Ok(State::new(
+        let mut state = State::new(
             opened.snapshot,
             opened.paused,
             opened.context,
             tab_width,
-        ))
+            opened.stamp,
+        );
+        if !state.auto.watch_tree(&state.snapshot.workdir) {
+            state.say(
+                Level::Warn,
+                "The working tree is not watched: F5 reads it again",
+            );
+        }
+        Ok(state)
     }
 
     fn new(
@@ -113,7 +148,9 @@ impl State {
         paused: Option<PausedOp>,
         context: usize,
         tab_width: usize,
+        stamp: RepoStamp,
     ) -> State {
+        let auto = AutoReload::new(stamp, &snapshot.git_dir, true, Instant::now());
         let mut state = State {
             snapshot,
             paused,
@@ -134,13 +171,17 @@ impl State {
             form: None,
             forms_opened: 0,
             log_open: false,
+            auto,
+            menu_reads: None,
             draft: Draft::new(),
             pick: None,
             picks_opened: 0,
             next_cursor: None,
             pressed: None,
+            pressed_reads: 0,
             drag: None,
             paused_path: None,
+            paused_presses: Default::default(),
         };
         state.select_first_paused();
         state.rebuild_rows();
@@ -326,7 +367,11 @@ impl State {
     /// its release, which another button's took: it ends, running nothing.
     pub(crate) fn row_pressed(&mut self, index: usize, control: bool, shift: bool) {
         self.pressed = None;
+        self.pressed_reads = self.reads;
         self.drag = None;
+        let landed = self.paused_files().get(index).map(|file| file.path.clone());
+        let [_, last] = std::mem::take(&mut self.paused_presses);
+        self.paused_presses = [last, landed];
         // A line of the local changes pane stands for a paused file then.
         if self.paused.is_some() {
             return self.select_paused(index);
@@ -621,7 +666,32 @@ impl State {
             }
             changed = true;
         }
-        changed
+        changed | self.watch_repo(Instant::now())
+    }
+
+    /// Read the repository again once it or its working tree changed since
+    /// the window last read it; not while anything is over the panes or a
+    /// command runs, the first check after them taking the change up.
+    pub(super) fn watch_repo(&mut self, now: Instant) -> bool {
+        if self.held() {
+            return false;
+        }
+        let Some(due) = self.auto.due(now) else {
+            return false;
+        };
+        // A file saved shows in the pane it changes, the last command's
+        // outcome staying in the status bar.
+        if self.reload_as(Read::Watched) && due == Due::Repo {
+            self.say(Level::Plain, "Reloaded: the repository changed");
+        }
+        true
+    }
+
+    /// `F5`: read the repository again, whatever changed.
+    pub(crate) fn reload_asked(&mut self) {
+        if !self.held() && self.reload_as(Read::Asked) {
+            self.say(Level::Plain, "Reloaded");
+        }
     }
 
     /// Say how the command ended: in the status bar, and over everything
@@ -653,30 +723,55 @@ impl State {
         }
     }
 
-    /// Read the repository again, as a command left it. What is open stays
-    /// open; a selection goes to the row of the cursor, else to the one now
-    /// in its place or the nearest above it, and a branch the command
-    /// created or renamed is selected. False when it could not be read, and
-    /// the window shows it as it was.
+    /// Read the repository again, as a command left it.
     pub(super) fn reload(&mut self) -> bool {
+        self.reload_as(Read::Command)
+    }
+
+    /// Read the repository again after `read`. What is open stays open; the
+    /// selection is as [`State::apply`] keeps it. False when the read was
+    /// not shown, the window showing the repository as it was.
+    pub(super) fn reload_as(&mut self, read: Read) -> bool {
         let workdir = self.snapshot.workdir.clone();
         let git_dir = self.snapshot.git_dir.clone();
+        // Taken first: what changes during the read is seen at the next check.
+        let stamp = self.auto.reading();
         if let Some(paused) = PausedOp::load(&workdir, &git_dir) {
+            let anew = self.paused.as_ref().map(|op| &op.id) != Some(&paused.id);
+            let now = Instant::now();
+            if read == Read::Watched && anew && !self.auto.steady_pause(&stamp, now) {
+                return false;
+            }
             self.paused = Some(paused);
-            self.select_first_paused();
-            self.apply(Snapshot::placeholder(workdir, git_dir));
+            match read {
+                Read::Command => self.select_first_paused(),
+                Read::Asked | Read::Watched => self.keep_paused_selection(anew),
+            }
+            self.apply(Snapshot::placeholder(workdir, git_dir), read);
+            self.auto.loaded(stamp, Instant::now());
             return true;
         }
         match load_snapshot(self.context) {
             Ok(snapshot) => {
                 self.paused = None;
                 self.paused_path = None;
-                self.apply(snapshot);
+                self.apply(snapshot, read);
+                self.auto.loaded(stamp, Instant::now());
                 true
             }
             Err(e) => {
                 self.next_cursor = None;
-                self.cannot_read(&e.to_string());
+                let text = e.to_string();
+                let told = self.auto.failed(&text);
+                match read {
+                    // Said once, and not over everything: the next check
+                    // meets it again until the repository is readable.
+                    Read::Watched if told => {
+                        self.say(Level::Error, text.lines().next().unwrap_or_default());
+                    }
+                    Read::Watched => {}
+                    Read::Command | Read::Asked => self.cannot_read(&text),
+                }
                 false
             }
         }
@@ -688,17 +783,40 @@ impl State {
         self.open_form(Form::notice("", text));
     }
 
-    /// Show `snapshot` in place of the one shown.
-    fn apply(&mut self, snapshot: Snapshot) {
+    /// Show `snapshot`, read after `read`. After a command, a selection goes
+    /// to the row of the cursor, else to the one now in its place or the
+    /// nearest above it, and a branch the command created or renamed is
+    /// selected. After a read of the window's own, what is selected and
+    /// still shown stays so, and nothing else is, the cursor moving only
+    /// once its row is gone: a click on its way acts on nothing it was not
+    /// aimed at.
+    fn apply(&mut self, snapshot: Snapshot, read: Read) {
         let followed = self.next_cursor.take();
         let selecting = followed.is_some() || !self.selected.is_empty();
         let key = followed.or_else(|| self.cursor.clone());
         let place = self.cursor_index();
+        let cursor = self.cursor.clone();
+        let kept = std::mem::take(&mut self.selected);
         self.snapshot = snapshot;
         self.diffs.clear();
-        self.selected.clear();
         self.reads += 1;
         self.rebuild_rows();
+        if read != Read::Command {
+            let shown: Vec<&String> = self.selectable().map(|i| &self.rows[i].key).collect();
+            // The rows rebuilt put the cursor above a row gone: the
+            // selection's first takes it then.
+            let gone = !cursor.as_ref().is_some_and(|key| shown.contains(&key));
+            let still: Vec<String> = shown
+                .into_iter()
+                .filter(|key| kept.contains(*key))
+                .cloned()
+                .collect();
+            if gone && let Some(first) = still.first() {
+                self.cursor = Some(first.clone());
+            }
+            self.selected = still.into_iter().collect();
+            return;
+        }
         if !selecting {
             return;
         }

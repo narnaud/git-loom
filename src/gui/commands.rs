@@ -293,6 +293,12 @@ impl State {
     /// alone first. False when it opens no menu, as while a command runs:
     /// the reload that ends it would move the selection from under it.
     pub(crate) fn row_menu(&mut self, index: usize) -> bool {
+        let opens = self.open_menu(index);
+        self.menu_reads = opens.then_some(self.reads());
+        opens
+    }
+
+    fn open_menu(&mut self, index: usize) -> bool {
         if self.held() {
             return false;
         }
@@ -309,6 +315,15 @@ impl State {
             self.select_only(index);
         }
         !self.menu().is_empty()
+    }
+
+    /// `cmd` picked in the menu: run, unless the window read the repository
+    /// since the menu opened, which may have put another piece under it.
+    pub(crate) fn menu_picked(&mut self, cmd: Cmd) {
+        if self.menu_reads.take() != Some(self.reads()) {
+            return self.say(Level::Warn, "The repository changed: open the menu again");
+        }
+        self.command(cmd);
     }
 
     /// Run `cmd` on the selection, at once or once a form asked what it
