@@ -45,7 +45,7 @@ use crate::session::tree::{
     self, LOCAL_CHANGES_KEY, PENDING_COMMIT_OID, Row, RowKind, RowMark, SelectionClass, branch_key,
     nearest_focusable, working_file_key,
 };
-use crate::session::watch::{RepoStamp, Watch, repo_stamp};
+use crate::session::watch::{AutoReload, Due, RepoStamp};
 use crate::session::worker::{Ask, Ended, Event, Job, Worker};
 use crate::session::{self, Refusal};
 use crate::tui::hunk_selector::run_hunk_selector_nested;
@@ -343,9 +343,17 @@ pub fn run(theme: graph::Theme) -> Result<()> {
     expanded.insert(LOCAL_CHANGES_KEY.to_string());
 
     let mut app = App::new(snapshot, &tui_theme, theme, expanded, context);
-    app.watch = Watch::new(stamp, repo::tui_auto_reload(&repo), Instant::now());
+    app.auto = AutoReload::new(
+        stamp,
+        &git_dir,
+        repo::tui_auto_reload(&repo),
+        Instant::now(),
+    );
+    if !app.auto.watch_tree(&app.snapshot.workdir) {
+        app.notice = Some("the working tree is not watched: R reloads it".to_string());
+    }
     if let Some(paused) = paused {
-        app.show_paused(Paused::new(paused));
+        app.show_paused(Paused::new(paused), false);
     }
     let (_, Outcome::Quit) = Shell::new(app).run()?;
 
@@ -417,7 +425,7 @@ struct App<'a> {
     /// Set while an operation is paused: the view replacing the tree.
     paused: Option<Paused>,
     /// Auto-reload (`A`), holding the fingerprint taken before the last load.
-    watch: Watch<RepoStamp>,
+    auto: AutoReload,
 }
 
 impl<'a> App<'a> {
@@ -429,7 +437,7 @@ impl<'a> App<'a> {
         context: usize,
     ) -> Self {
         // `run` replaces it with one stamped before the first load.
-        let watch = Watch::new((Vec::new(), None), false, Instant::now());
+        let auto = AutoReload::new(Default::default(), &snapshot.git_dir, false, Instant::now());
         let mut app = App {
             snapshot,
             theme,
@@ -453,7 +461,7 @@ impl<'a> App<'a> {
             ticks: 0,
             popup: None,
             paused: None,
-            watch,
+            auto,
         };
         app.rows = app.build_rows();
         let cursor = app.rows.iter().position(|r| r.focusable).unwrap_or(0);
@@ -513,44 +521,65 @@ impl<'a> App<'a> {
         self.rows.get(self.tree.cursor())
     }
 
-    /// Replace the repo state, keeping the cursor on the same row when it
-    /// still exists. Selection and the diff cache are tied to the old rows.
-    fn apply_snapshot(&mut self, snapshot: Snapshot) {
-        let key = self
-            .next_cursor
-            .take()
-            .or_else(|| self.current_row().map(|r| r.key.clone()));
+    /// Show `snapshot`, keeping the cursor on the same row when it still
+    /// exists; one auto-reload read also keeps the rows selected that it
+    /// still shows, and the diff where it was scrolled while the cursor stays
+    /// on its row.
+    fn apply_snapshot(&mut self, snapshot: Snapshot, watched: bool) {
+        let shown = self.current_row().map(|r| r.key.clone());
+        let key = self.next_cursor.take().or_else(|| shown.clone());
         let previous = self.tree.cursor();
+        let kept = std::mem::take(&mut self.selected);
+        let class = self.selected_class;
         self.snapshot = snapshot;
         self.clear_selection();
         self.diff_cache.clear();
         self.rows = self.build_rows();
+        if watched {
+            let still = self
+                .rows
+                .iter()
+                .filter(|r| r.focusable && kept.contains(&r.key));
+            self.selected = still.map(|r| r.key.clone()).collect();
+            if !self.selected.is_empty() {
+                self.selected_class = class;
+            }
+        }
         let cursor = key
             .and_then(|key| self.rows.iter().position(|r| r.focusable && r.key == key))
             .or_else(|| nearest_focusable(&self.rows, previous))
             .unwrap_or(0);
         self.tree.set_cursor(cursor);
-        self.diff.reset();
+        if !watched || self.current_row().map(|r| &r.key) != shown.as_ref() {
+            self.diff.reset();
+        }
         self.ensure_diff_cached();
     }
 
     /// Reload the tree from the repo; a failure is shown, the old tree kept.
     /// Reports whether the new snapshot was applied.
     fn reload(&mut self) -> bool {
-        self.reload_stamped(repo_stamp(&self.snapshot.git_dir))
+        let stamp = self.auto.reading();
+        self.reload_stamped(stamp, false)
     }
 
-    /// `reload` with a fingerprint taken before anything else was read from the repo.
-    fn reload_stamped(&mut self, stamp: RepoStamp) -> bool {
+    /// `reload` with a fingerprint taken before anything else was read from
+    /// the repo, `watched` when auto-reload asked for it: a failure it meets
+    /// again is not shown again.
+    fn reload_stamped(&mut self, stamp: RepoStamp, watched: bool) -> bool {
         match load_snapshot(self.context) {
             Ok(snapshot) => {
-                self.apply_snapshot(snapshot);
-                self.watch.loaded(stamp, Instant::now());
+                self.apply_snapshot(snapshot, watched);
+                self.auto.loaded(stamp, Instant::now());
                 true
             }
             Err(e) => {
                 self.next_cursor = None;
-                self.show_error(&e.to_string(), AfterNotice::Nothing);
+                let text = e.to_string();
+                let told = self.auto.failed(&text);
+                if !watched || told {
+                    self.show_error(&text, AfterNotice::Nothing);
+                }
                 false
             }
         }
@@ -681,36 +710,51 @@ impl<'a> App<'a> {
     /// Re-read the paused view while an operation is paused (every other command is
     /// blocked until it ends), otherwise the tree; false when a failed load kept the old one.
     fn refresh(&mut self) -> bool {
-        let stamp = repo_stamp(&self.snapshot.git_dir);
+        self.refresh_as(false)
+    }
+
+    /// [`App::refresh`], `watched` when auto-reload asked for it: a pause the
+    /// view does not show waits for the repo to hold still at it, the
+    /// selection stays, and a failure is shown once.
+    fn refresh_as(&mut self, watched: bool) -> bool {
+        let stamp = self.auto.reading();
         match Paused::load(&self.snapshot.workdir, &self.snapshot.git_dir) {
             Some(paused) => {
-                self.show_paused(paused);
-                self.watch.loaded(stamp, Instant::now());
+                let shown = self.paused.as_ref().map(|p| &p.op.id);
+                let now = Instant::now();
+                if watched && shown != Some(&paused.op.id) && !self.auto.steady_pause(&stamp, now) {
+                    return false;
+                }
+                self.show_paused(paused, watched);
+                self.auto.loaded(stamp, Instant::now());
                 true
             }
             None => {
                 // Out of the way for the new snapshot's diff, back if the load fails.
                 let old = self.paused.take();
-                let loaded = self.reload_stamped(stamp);
+                let loaded = self.reload_stamped(stamp, watched);
                 if !loaded {
                     self.paused = old;
+                } else if old.is_some() {
+                    // Where it was scrolled was the paused file's.
+                    self.diff.reset();
                 }
                 loaded
             }
         }
     }
 
-    /// Auto-reload is on and its check finds the repo changed; never while a modal is open.
-    fn auto_reload_due(&mut self) -> bool {
+    /// Auto-reload is on and its check finds the repo or its working tree
+    /// changed; never while a modal is open.
+    fn auto_reload_due(&mut self) -> Option<Due> {
         if self.modal_active() || !matches!(self.mode, Mode::Normal) {
-            return false;
+            return None;
         }
-        let git_dir = &self.snapshot.git_dir;
-        self.watch.due(Instant::now(), || repo_stamp(git_dir))
+        self.auto.due(Instant::now())
     }
 
     fn toggle_auto_reload(&mut self) {
-        let on = self.watch.toggle(Instant::now());
+        let on = self.auto.toggle(Instant::now());
         self.notice = Some(
             if on {
                 "auto-reload on"
@@ -722,21 +766,24 @@ impl<'a> App<'a> {
     }
 
     /// Replace the tree, or the previous paused view, with `paused`, keeping
-    /// the cursor on the same file when it is still listed.
-    fn show_paused(&mut self, mut paused: Paused) {
-        let path = self
-            .paused
-            .as_ref()
-            .and_then(Paused::current)
-            .map(|f| f.path.clone());
-        if let Some(i) = path.and_then(|p| paused.op.files.iter().position(|f| f.path == p)) {
+    /// the cursor on the same file when it is still listed; an auto-reload
+    /// read of the same pause, `watched`, also keeps the diff where it was
+    /// scrolled.
+    fn show_paused(&mut self, mut paused: Paused, watched: bool) {
+        let shown = self.paused.as_ref();
+        let same = shown.is_some_and(|p| p.op.id == paused.op.id);
+        let path = shown.and_then(Paused::current).map(|f| f.path.clone());
+        let kept = path.and_then(|p| paused.op.files.iter().position(|f| f.path == p));
+        if let Some(i) = kept {
             paused.cursor = i;
         }
         self.mode = Mode::Normal;
         self.clear_selection();
         self.paused = Some(paused);
         self.diff_cache.clear();
-        self.diff.reset();
+        if !(watched && same && kept.is_some()) {
+            self.diff.reset();
+        }
         self.ensure_diff_cached();
     }
 
@@ -2224,7 +2271,7 @@ impl<'a> App<'a> {
             Mode::RenameBranch { .. } => " Rename branch ".to_string(),
             Mode::NewBranch { .. } => " New branch ".to_string(),
         };
-        let block = auto_reload_badge(pane_block(&title, self.theme, focused), self.watch.is_on());
+        let block = auto_reload_badge(pane_block(&title, self.theme, focused), self.auto.is_on());
         self.tree
             .render(frame, area, items, block, self.theme.file_selected);
     }
@@ -2234,7 +2281,7 @@ impl<'a> App<'a> {
             return;
         };
         let theme = self.theme;
-        let auto_reload = self.watch.is_on();
+        let auto_reload = self.auto.is_on();
         let mut items = vec![
             ListItem::new(Line::from(highlight_backticks(
                 paused.headline,
@@ -2562,8 +2609,9 @@ impl ShellApp for App<'_> {
         if let Some(outcome) = self.outcome.take() {
             return Tick::Exit(outcome);
         }
-        if self.auto_reload_due() {
-            if self.refresh() {
+        if let Some(due) = self.auto_reload_due() {
+            // A file saved shows in the tree it changes, saying nothing.
+            if self.refresh_as(true) && due == Due::Repo {
                 self.notice = Some("reloaded: the repo changed (A to disable)".to_string());
             }
             changed = true;

@@ -20,6 +20,7 @@ use crate::session::paused::is_conflicted;
 use crate::session::paused::test_support::repo_with_a_paused_drop;
 use crate::session::snapshot::place_moved_commit;
 use crate::session::tree::commit_file_key;
+use crate::session::watch::repo_stamp;
 use crate::tui::widgets::common::diff_style;
 
 fn oid(hex_char: char) -> git2::Oid {
@@ -2662,7 +2663,7 @@ fn apply_snapshot_keeps_cursor_and_expansion_but_drops_selection() {
     app.toggle_selection();
     move_cursor_to(&mut app, &key);
 
-    app.apply_snapshot(make_snapshot());
+    app.apply_snapshot(make_snapshot(), false);
     assert_eq!(cursor_key(&app), key);
     assert!(
         app.rows
@@ -3412,7 +3413,7 @@ fn cursor_lands_next_to_a_row_that_disappeared() {
 
     let mut shallower = make_info();
     shallower.context_commits = vec![context_commit("1111111")];
-    app.apply_snapshot(snapshot_of(shallower));
+    app.apply_snapshot(snapshot_of(shallower), false);
 
     assert_eq!(cursor_key(&app), "ctx:1111111");
 }
@@ -5021,24 +5022,125 @@ fn capital_t_opens_the_latest_trace() {
     assert!(app.popup.is_none(), "T closes it too");
 }
 
+/// A branch checked out in another terminal fails every read: the same
+/// popup must not come back with each check.
+#[test]
+fn a_failure_auto_reload_meets_again_is_shown_once() {
+    let repo = crate::core::test_helpers::TestRepo::new_with_remote();
+    let theme = make_theme();
+    let snapshot = Snapshot::placeholder(repo.workdir(), repo.repo.path().to_path_buf());
+    let mut app = make_app(snapshot, &theme);
+    repo.create_branch("side");
+    repo.switch_branch("side");
+
+    repo.in_dir(|| {
+        assert!(!app.refresh_as(true));
+        assert!(app.popup.is_some());
+        app.popup = None;
+        assert!(!app.refresh_as(true));
+        assert!(app.popup.is_none(), "the same failure");
+        assert!(!app.refresh());
+        assert!(app.popup.is_some(), "asked for, it is shown");
+        app.popup = None;
+        assert!(!app.refresh_as(true));
+        assert!(app.popup.is_none(), "met by R last");
+    });
+}
+
 #[test]
 fn a_toggles_auto_reload_and_it_waits_for_a_modal() {
     let theme = make_theme();
     let mut app = make_app(make_snapshot(), &theme);
-    assert!(!app.watch.is_on());
+    assert!(!app.auto.is_on());
     press(&mut app, KeyCode::Char('A'));
-    assert!(app.watch.is_on());
+    assert!(app.auto.is_on());
     assert_eq!(app.notice.as_deref(), Some("auto-reload on"));
 
     press(&mut app, KeyCode::Char('?'));
     assert!(app.popup.is_some());
     let stale = (vec![(PathBuf::from("x"), None)], None);
-    app.watch
+    app.auto
         .loaded(stale, Instant::now() - Duration::from_secs(10));
-    assert!(!app.auto_reload_due());
+    assert_eq!(app.auto_reload_due(), None);
 
     press(&mut app, KeyCode::Esc);
-    assert!(app.auto_reload_due());
+    assert_eq!(app.auto_reload_due(), Some(Due::Repo));
     press(&mut app, KeyCode::Char('A'));
-    assert!(!app.watch.is_on());
+    assert!(!app.auto.is_on());
+}
+
+#[test]
+fn a_reload_auto_reload_asked_for_keeps_the_selection_and_the_diff_scroll() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    move_cursor_to(&mut app, "wf:a.rs");
+    app.toggle_selection();
+    move_cursor_to(&mut app, "wf:a.rs");
+    app.diff.set_scroll(3);
+
+    app.apply_snapshot(make_snapshot(), true);
+    assert_eq!(app.selected, HashSet::from(["wf:a.rs".to_string()]));
+    assert_eq!(app.diff.scroll(), 3);
+
+    app.apply_snapshot(make_snapshot(), false);
+    assert!(app.selected.is_empty());
+    assert_eq!(app.diff.scroll(), 0);
+}
+
+/// A rebase run in a terminal stops between its commits as a pause does.
+#[test]
+fn a_pause_auto_reload_finds_shows_once_the_repo_holds_still_at_it() {
+    let (repo, _) = repo_with_a_paused_drop();
+    let theme = make_theme();
+    let placeholder = || Snapshot::placeholder(repo.workdir(), repo.repo.path().to_path_buf());
+    let mut app = make_app(placeholder(), &theme);
+
+    repo.in_dir(|| {
+        assert!(!app.refresh_as(true));
+        assert!(!app.refresh_as(true), "still, but not for an interval");
+    });
+    assert!(app.paused.is_none());
+
+    let mut app = make_app(placeholder(), &theme);
+    let stamp = repo_stamp(&app.snapshot.git_dir);
+    let earlier = Instant::now() - Duration::from_secs(3);
+    assert!(
+        !app.auto.steady_pause(&stamp, earlier),
+        "found an interval ago"
+    );
+    repo.in_dir(|| assert!(app.refresh_as(true)));
+    assert!(app.paused.is_some());
+}
+
+#[test]
+fn a_reload_auto_reload_asked_for_keeps_the_paused_diff_scroll() {
+    let (repo, _) = repo_with_a_paused_drop();
+    let theme = make_theme();
+    let snapshot = Snapshot::placeholder(repo.workdir(), repo.repo.path().to_path_buf());
+    let mut app = make_app(snapshot, &theme);
+    repo.in_dir(|| assert!(app.refresh()));
+    app.diff.set_scroll(3);
+
+    repo.write_file("f.txt", "resolved\n");
+    repo.in_dir(|| assert!(app.refresh_as(true)));
+    assert_eq!(app.diff.scroll(), 3);
+
+    repo.in_dir(|| assert!(app.refresh()));
+    assert_eq!(app.diff.scroll(), 0);
+}
+
+#[test]
+fn a_pause_auto_reload_finds_ended_leaves_no_diff_scroll_behind() {
+    let (repo, _) = repo_with_a_paused_drop();
+    let theme = make_theme();
+    let paused = Paused::load(&repo.workdir(), repo.repo.path()).unwrap();
+    repo.in_dir(crate::resume::abort_run).unwrap();
+    let mut app = make_app(repo.in_dir(|| load_snapshot(1)).unwrap(), &theme);
+    app.show_paused(paused, false);
+    app.diff.set_scroll(3);
+
+    repo.in_dir(|| assert!(app.refresh_as(true)));
+
+    assert!(app.paused.is_none());
+    assert_eq!(app.diff.scroll(), 0);
 }

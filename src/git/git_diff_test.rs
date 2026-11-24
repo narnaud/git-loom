@@ -1,6 +1,36 @@
 use crate::core::test_helpers::TestRepo;
 use crate::git;
 
+/// Auto-reload takes a rewrite of the index for a change (Spec 020).
+#[test]
+fn a_display_diff_leaves_a_stale_index_alone() {
+    let test_repo = TestRepo::new();
+    test_repo.write_file("f.txt", "a\n");
+    test_repo.stage_files(&["f.txt"]);
+    test_repo.commit_staged("f");
+    let index = test_repo.repo.path().join("index");
+    let modified = |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+    let written = modified(&index);
+    let touched = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let path = test_repo.workdir().join("f.txt");
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(touched).unwrap();
+
+    let diff = git::diff_head_display(test_repo.workdir().as_path()).unwrap();
+
+    assert_eq!(diff, "");
+    assert_eq!(modified(&index), written);
+}
+
+#[test]
+fn a_display_diff_that_fails_is_named_by_its_subcommand() {
+    let test_repo = TestRepo::new();
+
+    let error = git::diff_range(test_repo.workdir().as_path(), "nowhere", "HEAD").unwrap_err();
+
+    assert_eq!(error.to_string(), "git diff failed");
+}
+
 /// A repo whose local config is built to reshape every patch git prints.
 fn hostile_repo() -> TestRepo {
     let test_repo = TestRepo::new();

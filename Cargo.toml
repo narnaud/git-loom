@@ -47,6 +47,7 @@ ratatui = "0.30.0"
 crossterm = "0.29.0"
 terminal-colorsaurus = "1"
 terminal_size = "0.4"
+notify = "8.2"
 # Slint 1.19 needs Rust 1.95, above `rust-version`: only `--features gui`
 # builds it, so the CLI keeps its own minimum.
 slint = { version = "1.19", optional = true }

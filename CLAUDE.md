@@ -19,7 +19,8 @@ integration branch and rewrites/manages them without leaving that branch.
   opens (`mod.rs`), snapshot and previews, row model (`tree.rs`), what each
   command takes of the picked rows (`commands.rs`), hunk picks (`pick.rs`),
   actions (`action.rs`) and the worker running them (`worker.rs`), fold/move
-  rules (`targets.rs`), diff text, paused operation, auto-reload watch.
+  rules (`targets.rs`), diff text, paused operation, auto-reload (`watch.rs`,
+  `tree_watch.rs` for the working tree).
 - `src/tui/`: status tree, shell, hunk selector, widgets, theme.
 - `src/gui/` (feature `gui`, Slint): the window. `state.rs` decides what it
   shows and `board.rs` where, with no window, `commands.rs` what its menus
