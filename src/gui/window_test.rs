@@ -76,3 +76,15 @@ fn escape_ends_a_drag_which_holds_the_other_keys() {
     assert!(state.drag().is_none());
     assert_eq!(selected(&state), ["b.rs"], "only the drag ends");
 }
+
+#[test]
+fn f1_and_the_question_mark_open_the_help() {
+    let mut state = state();
+    assert!(press(&mut state, Key::F1));
+    assert_eq!(state.reader(), Some(&Reader::Help));
+    state.close_reader();
+
+    assert!(key_pressed(&mut state, "?"));
+
+    assert_eq!(state.reader(), Some(&Reader::Help));
+}

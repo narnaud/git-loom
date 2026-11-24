@@ -274,17 +274,22 @@ export component DialogView inherits Rectangle {
     }
 }
 
-// The log of the commands run, over the window.
-export component LogView inherits Rectangle {
+// Text read over the window: the log, the trace or the help.
+export component ReaderView inherits Rectangle {
+    in property <string> title;
     in property <[TextRow]> lines;
     in property <int> columns;
 
     callback closed();
 
-    // Take the keyboard, and show the latest lines.
-    public function open() {
+    // Take the keyboard, and show the first column, of the last lines or the
+    // first: the text read before may have been scrolled sideways.
+    public function open(at-end: bool) {
         keys.focus();
-        text.to-end();
+        text.to-start();
+        if at-end {
+            text.to-end();
+        }
     }
 
     Backdrop {
@@ -301,6 +306,14 @@ export component LogView inherits Rectangle {
                 root.closed();
                 return accept;
             }
+            if event.text == Key.DownArrow || event.text == Key.UpArrow {
+                text.scroll-lines(event.text == Key.DownArrow ? 1 : -1);
+                return accept;
+            }
+            if event.text == Key.PageDown || event.text == Key.PageUp {
+                text.scroll-pages(event.text == Key.PageDown ? 1 : -1);
+                return accept;
+            }
             reject
         }
 
@@ -315,7 +328,7 @@ export component LogView inherits Rectangle {
                 spacing: 10px;
 
                 Text {
-                    text: "Log";
+                    text: root.title;
                     color: Theme.text;
                     font-size: 15px;
                     font-weight: 700;

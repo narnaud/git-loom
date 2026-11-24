@@ -1079,6 +1079,48 @@ fn nothing_is_selected_after_a_command_run_with_nothing_selected() {
 }
 
 #[test]
+fn the_log_or_the_help_opens_over_the_window_and_closes_again() {
+    let mut state = state();
+    assert_eq!(state.reader(), None);
+
+    state.open_log();
+    assert_eq!(state.reader(), Some(&Reader::Log));
+    assert!(state.held(), "nothing starts under it");
+    state.close_reader();
+    state.open_help();
+    assert_eq!(state.reader(), Some(&Reader::Help));
+    state.close_reader();
+
+    assert_eq!(state.reader(), None);
+}
+
+#[test]
+fn the_trace_opens_on_the_latest_one() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+
+    state.open_trace();
+    assert_eq!(state.reader(), None);
+    assert_eq!(
+        state.status(),
+        (
+            Level::Plain,
+            "No trace yet: run a command first".to_string()
+        )
+    );
+    let logs = repo.repo.path().join("loom").join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("1.log"), "older").unwrap();
+    std::fs::write(logs.join("2.log"), "latest").unwrap();
+    state.open_trace();
+    let Some(Reader::Trace { path, content }) = state.reader() else {
+        panic!("no trace");
+    };
+    assert_eq!(content, "latest");
+    assert!(path.ends_with("loom/logs/2.log"), "{path}");
+}
+
+#[test]
 fn the_window_reads_the_repository_again_once_it_changed() {
     let repo = TestRepo::new_with_remote();
     let mut state = repo.in_dir(State::load).unwrap();
@@ -1095,7 +1137,7 @@ fn the_window_reads_the_repository_again_once_it_changed() {
     state.open_log();
     let reads = state.reads();
     assert!(!check(&mut state), "not under the log");
-    state.close_log();
+    state.close_reader();
     assert!(check(&mut state), "at the first check after it");
 
     assert_eq!(state.reads(), reads + 1);
@@ -1107,18 +1149,6 @@ fn the_window_reads_the_repository_again_once_it_changed() {
     repo.in_dir(|| state.reload_asked());
     assert_eq!(state.reads(), reads + 2);
     assert_eq!(state.status(), (Level::Plain, "Reloaded".to_string()));
-}
-
-#[test]
-fn the_log_opens_over_the_window_and_closes_again() {
-    let mut state = state();
-    assert!(!state.log_open());
-
-    state.open_log();
-    assert!(state.log_open());
-    state.close_log();
-
-    assert!(!state.log_open());
 }
 
 #[test]

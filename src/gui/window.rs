@@ -13,7 +13,7 @@ use crate::gui::commands::Cmd;
 use crate::gui::drag::Spot;
 use crate::gui::hunks::HunkPick;
 use crate::gui::model::{self, model_of, update_model};
-use crate::gui::state::State;
+use crate::gui::state::{Reader, State};
 use crate::gui::ui::{AppWindow, Theme};
 
 /// How often what the running command sent is taken in.
@@ -42,9 +42,8 @@ pub(super) fn run(state: State) -> Result<()> {
         shown_diff: RefCell::new(None),
         shown_form: Cell::new(0),
         shown_hunks: Cell::new((0, 0)),
-        dialog_shown: Cell::new(false),
-        log_shown: Cell::new(false),
-        picker_shown: Cell::new(false),
+        shown_reader: Cell::new((0, 0, 0)),
+        top: Cell::new(Top::Panes),
     });
     gui.connect(&window);
     gui.sync();
@@ -73,11 +72,22 @@ struct Gui {
     /// Which picker, and which of its files, the window shows the hunks of:
     /// another starts at its top.
     shown_hunks: Cell<(u64, usize)>,
-    /// What was over the panes at the last sync, which the keyboard goes
-    /// back from as it closes.
-    dialog_shown: Cell<bool>,
-    log_shown: Cell<bool>,
-    picker_shown: Cell<bool>,
+    /// Which reader the window holds the rows of, and how many entries the
+    /// log had then and lines its last: they are built as it opens, and as
+    /// the log grows under it.
+    shown_reader: Cell<(u64, usize, usize)>,
+    /// What had the keyboard at the last sync: it goes to whatever is on top
+    /// once that is something else.
+    top: Cell<Top>,
+}
+
+/// What has the keyboard: the panes, or the topmost of what is over them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Top {
+    Panes,
+    Reader,
+    Picker,
+    Dialog,
 }
 
 impl Gui {
@@ -178,7 +188,9 @@ impl Gui {
         let gui = self.clone();
         window.on_log_opened(move || gui.update(State::open_log));
         let gui = self.clone();
-        window.on_log_closed(move || gui.update(State::close_log));
+        window.on_reader_closed(move || gui.update(State::close_reader));
+        let gui = self.clone();
+        window.on_trace_opened(move || gui.update(State::open_trace));
         let gui = self.clone();
         window.on_hunk_file_picked(move |index| {
             if let Ok(index) = usize::try_from(index) {
@@ -232,7 +244,7 @@ impl Gui {
         let dragging = self.state.borrow().drag().is_some();
         let over = {
             let state = self.state.borrow();
-            state.form().is_some() || state.log_open() || state.hunk_pick().is_some()
+            state.form().is_some() || state.reader().is_some() || state.hunk_pick().is_some()
         };
         let handled = !over && key_pressed(&mut self.state.borrow_mut(), text);
         if handled && let Some(window) = self.window.upgrade() {
@@ -328,16 +340,30 @@ impl Gui {
         }
     }
 
-    /// What is over the panes: the log, the hunk picker, then the dialog
+    /// What is over the panes: a reader, the hunk picker, then the dialog
     /// over them. Whichever opens takes the keyboard, and gives it back as it
     /// closes.
     fn sync_over(&self, window: &AppWindow, state: &State) {
-        let log_open = state.log_open();
-        window.set_log_open(log_open);
-        if log_open {
-            let rows = model::log_rows(state.log());
-            window.set_log_columns(model::columns(&rows));
-            update_model(&window.get_log(), rows, |log| window.set_log(log));
+        let reader = state.reader();
+        let reader_open = reader.is_some();
+        window.set_reader_open(reader_open);
+        let log = state.log();
+        let grown = (log.len(), log.last().map_or(0, |entry| entry.lines.len()));
+        let built = match reader {
+            Some(Reader::Log) => (state.readers_opened(), grown.0, grown.1),
+            _ => (state.readers_opened(), 0, 0),
+        };
+        if let Some(reader) = reader.filter(|_| self.shown_reader.replace(built) != built) {
+            let (title, rows) = match reader {
+                Reader::Log => ("Log", model::log_rows(log)),
+                Reader::Trace { path, content } => ("Trace", model::trace_rows(path, content)),
+                Reader::Help => ("Help", model::help_rows()),
+            };
+            window.set_reader_title(title.into());
+            window.set_reader_columns(model::columns(&rows));
+            update_model(&window.get_reader_lines(), rows, |lines| {
+                window.set_reader_lines(lines)
+            });
         }
         let pick = state.hunk_pick();
         window.set_picker_open(pick.is_some());
@@ -367,20 +393,22 @@ impl Gui {
                 update_model(&choices, model::choices(form), |_| {});
             }
         }
-        let was_open = self.dialog_shown.replace(form.is_some());
-        let was_shown = self.log_shown.replace(log_open);
-        let was_picking = self.picker_shown.replace(pick.is_some());
-        if form.is_some() {
+        let top = match (form, pick, reader) {
+            (Some(_), _, _) => Top::Dialog,
+            (None, Some(_), _) => Top::Picker,
+            (None, None, Some(_)) => Top::Reader,
+            (None, None, None) => Top::Panes,
+        };
+        if self.top.replace(top) == top {
             return;
         }
-        if pick.is_some() {
-            if was_open || !was_picking {
-                window.invoke_open_picker();
-            }
-        } else if log_open && (was_open || was_picking || !was_shown) {
-            window.invoke_open_log();
-        } else if !log_open && (was_open || was_picking || was_shown) {
-            window.invoke_focus_panes();
+        match top {
+            // It took the keyboard as it opened.
+            Top::Dialog => {}
+            Top::Picker => window.invoke_open_picker(),
+            // The help reads from its top, what was logged from its end.
+            Top::Reader => window.invoke_open_reader(reader != Some(&Reader::Help)),
+            Top::Panes => window.invoke_focus_panes(),
         }
     }
 
@@ -442,6 +470,8 @@ fn key_pressed(state: &mut State, text: &str) -> bool {
         state.clear_selection();
     } else if is(Key::F5) {
         state.reload_asked();
+    } else if is(Key::F1) || text == "?" {
+        state.open_help();
     } else {
         return false;
     }

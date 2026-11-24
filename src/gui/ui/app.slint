@@ -7,7 +7,7 @@ import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
 import { ToolButton } from "controls.slint";
-import { DialogView, LogView } from "dialogs.slint";
+import { DialogView, ReaderView } from "dialogs.slint";
 import { HunkPicker } from "hunks.slint";
 
 export { Theme, Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
@@ -63,9 +63,11 @@ export component AppWindow inherits Window {
     in property <bool> dialog-open;
     in property <Dialog> dialog;
 
-    in property <bool> log-open;
-    in property <[TextRow]> log;
-    in property <int> log-columns;
+    // The log, the trace or the help, read over everything else.
+    in property <bool> reader-open;
+    in property <string> reader-title;
+    in property <[TextRow]> reader-lines;
+    in property <int> reader-columns;
 
     // The hunk picker over everything else: the files picked from, the one
     // whose hunks show and its lines.
@@ -108,7 +110,8 @@ export component AppWindow inherits Window {
     callback dialog-cancelled();
     callback dialog-toggled(index: int);
     callback log-opened();
-    callback log-closed();
+    callback trace-opened();
+    callback reader-closed();
     callback hunk-file-picked(index: int);
     callback hunk-file-toggled(index: int);
     callback hunk-toggled(index: int);
@@ -140,8 +143,8 @@ export component AppWindow inherits Window {
         dialog-view.open(initial, choice, destination);
     }
 
-    public function open-log() {
-        log-view.open();
+    public function open-reader(at-end: bool) {
+        reader.open(at-end);
     }
 
     public function open-picker() {
@@ -241,7 +244,7 @@ export component AppWindow inherits Window {
 
         keys := FocusScope {
             // What is over the panes keeps the keyboard.
-            focus-on-tab-navigation: !root.dialog-open && !root.log-open && !root.picker-open;
+            focus-on-tab-navigation: !root.dialog-open && !root.reader-open && !root.picker-open;
 
             key-pressed(event) => {
                 root.key-pressed(event.text) ? accept : reject
@@ -454,6 +457,18 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 0;
 
                     ToolButton {
+                        text: "Trace";
+                        clicked => {
+                            root.trace-opened();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+
+                    ToolButton {
                         text: "Log";
                         clicked => {
                             root.log-opened();
@@ -509,12 +524,13 @@ export component AppWindow inherits Window {
         }
     }
 
-    log-view := LogView {
-        visible: root.log-open;
-        lines: root.log;
-        columns: root.log-columns;
+    reader := ReaderView {
+        visible: root.reader-open;
+        title: root.reader-title;
+        lines: root.reader-lines;
+        columns: root.reader-columns;
         closed => {
-            root.log-closed();
+            root.reader-closed();
         }
     }
 
