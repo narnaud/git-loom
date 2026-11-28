@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use crate::core::repo;
 use crate::core::ui::Level;
 use crate::gui::state::State;
 use crate::session::Refusal;
@@ -237,13 +238,19 @@ impl State {
         Ok(drag)
     }
 
-    /// What `rows` are, in a few words.
+    /// What `rows` are, in a few words: no short ID, which the inspector
+    /// shows.
     fn carried(&self, rows: &[&Row]) -> String {
         let [row] = rows else {
             let class = rows.first().and_then(|row| row.selection_class());
             return format!("{} {}", rows.len(), class.map_or("pieces", |c| c.label()));
         };
-        self.title(row)
+        match &row.kind {
+            RowKind::CommitFile { path, .. } => {
+                repo::cwd_relative_path(path, &self.snapshot.cwd_prefix)
+            }
+            _ => self.title(row),
+        }
     }
 
     /// The pointer left the piece standing for the row at `index` with the

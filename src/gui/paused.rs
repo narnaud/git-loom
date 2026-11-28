@@ -120,7 +120,13 @@ impl State {
         }
         let title = repo::cwd_relative_path(&file.path, &self.snapshot.cwd_prefix);
         let (key, diff) = self.diffs.get_key_value(&key)?;
-        Some(Inspected { key, title, diff })
+        let id = String::new();
+        Some(Inspected {
+            key,
+            title,
+            id,
+            diff,
+        })
     }
 }
 
