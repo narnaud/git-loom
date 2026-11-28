@@ -1392,6 +1392,36 @@ fn detect_remote_status(
     })
 }
 
+/// How many commits of its own the branch `name`, at `tip_oid`, has that its
+/// remote does not. Those `base_oid` reaches, where the integration branch
+/// stands on its upstream, are the upstream's: a branch rebased on a newer
+/// base has them over its remote too. `None` when it was never pushed, its
+/// remote is gone, or what the remote holds is not a commit known here.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub(crate) fn unpushed_commits(
+    repo: &Repository,
+    name: &str,
+    tip_oid: git2::Oid,
+    base_oid: git2::Oid,
+) -> Option<usize> {
+    let branch = repo.find_branch(name, git2::BranchType::Local).ok()?;
+    let published = match resolve_upstream(repo, &branch) {
+        Some(Upstream::Present(oid)) => oid?,
+        Some(Upstream::Gone) => return None,
+        // What Gerrit last held of it (Spec 001).
+        None => {
+            let revision = repo.config().ok()?.get_string(&gerrit::key(name)).ok()?;
+            git2::Oid::from_str(&revision).ok()?
+        }
+    };
+    let mut walk = repo.revwalk().ok()?;
+    walk.push(tip_oid).ok()?;
+    walk.hide(published).ok()?;
+    walk.hide(base_oid).ok()?;
+    // A walk that fails part-way counts nothing rather than too few.
+    walk.try_fold(0, |count, oid| oid.ok().map(|_| count + 1))
+}
+
 /// Where a branch's configured upstream stands.
 pub(crate) enum Upstream {
     /// The upstream ref exists; holds its target.

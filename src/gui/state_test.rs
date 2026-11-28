@@ -399,6 +399,27 @@ fn no_row_of_the_tree_is_listed_or_selected_while_an_operation_is_paused() {
 }
 
 #[test]
+fn a_branch_ahead_of_its_remote_counts_what_it_has_left_to_push() {
+    let repo = TestRepo::new_with_remote();
+    let published = repo.commit("A1", "a.txt");
+    repo.commit("A2", "a2.txt");
+    repo.create_branch("feat");
+    let remote = "refs/remotes/origin/feat";
+    repo.repo
+        .reference(remote, published, true, "test")
+        .unwrap();
+    let mut feat = (repo.repo)
+        .find_branch("feat", git2::BranchType::Local)
+        .unwrap();
+    feat.set_upstream(Some("origin/feat")).unwrap();
+
+    let state = repo.in_dir(State::load).unwrap();
+
+    assert_eq!(state.unpushed("feat"), Some(1));
+    assert_eq!(state.unpushed("integration"), None, "not a branch of it");
+}
+
+#[test]
 fn nothing_is_selected_when_the_window_opens() {
     let state = state();
 
