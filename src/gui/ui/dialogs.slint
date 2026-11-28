@@ -224,7 +224,7 @@ export component DialogView inherits Rectangle {
                             Text {
                                 text: choice.text;
                                 color: choice.heading ? Theme.dim : Theme.text;
-                                font-weight: choice.heading ? 700 : 400;
+                                font-weight: choice.heading ? 600 : 400;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
@@ -337,7 +337,7 @@ export component ReaderView inherits Rectangle {
                 Text {
                     text: root.title;
                     color: Theme.text;
-                    font-weight: 700;
+                    font-weight: 600;
                 }
 
                 Rectangle {
@@ -478,7 +478,7 @@ export component AboutView inherits Rectangle {
                     if line.kind != TextKind.link: Text {
                         text: line.text;
                         color: line.kind == TextKind.command ? Theme.text : Theme.dim;
-                        font-weight: line.kind == TextKind.command ? 700 : 400;
+                        font-weight: line.kind == TextKind.command ? 600 : 400;
                         horizontal-alignment: center;
                     }
                 }
