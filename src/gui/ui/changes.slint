@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ChangeRow, FileStatus, LocalChanges, DragRole, MenuEntry } from "types.slint";
-import { Button, Grip, Landing, Status } from "controls.slint";
+import { Button, Folder, Grip, Landing, Status } from "controls.slint";
 
 // The local changes pane: a header standing for all of them, the buttons
 // that take the files selected, else them all, or the paused operation's,
@@ -204,12 +204,29 @@ export component ChangesView inherits Rectangle {
                     }
 
                     Text {
-                        text: change.path;
+                        text: change.name;
                         color: change.status == FileStatus.conflicted ? Theme.removed : Theme.text;
-                        font-weight: change.status == FileStatus.conflicted ? 600 : 400;
+                        font-weight: change.status == FileStatus.conflicted ? 600 : 500;
                         vertical-alignment: center;
                         overflow: elide;
-                        horizontal-stretch: 1;
+                        horizontal-stretch: 0;
+                    }
+
+                    Folder {
+                        text: change.dir;
+                    }
+
+                    if change.added > 0: Text {
+                        text: "+" + change.added;
+                        color: Theme.added;
+                        font-family: Theme.mono-family;
+                        vertical-alignment: center;
+                    }
+                    if change.removed > 0: Text {
+                        text: "−" + change.removed;
+                        color: Theme.removed;
+                        font-family: Theme.mono-family;
+                        vertical-alignment: center;
                     }
                 }
             }

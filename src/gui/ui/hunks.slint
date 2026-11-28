@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { DiffRow, HunkFile, Picking } from "types.slint";
-import { Button, Status, Tick } from "controls.slint";
+import { Button, Folder, Status, Tick } from "controls.slint";
 import { DiffView } from "diff.slint";
 
 // The hunk picker, over the window: the files on the left, and on the right
@@ -183,11 +183,16 @@ export component HunkPicker inherits Rectangle {
                                 }
 
                                 Text {
-                                    text: file.path;
+                                    text: file.name;
                                     color: Theme.text;
+                                    font-weight: 500;
                                     vertical-alignment: center;
                                     overflow: elide;
-                                    horizontal-stretch: 1;
+                                    horizontal-stretch: 0;
+                                }
+
+                                Folder {
+                                    text: file.dir;
                                 }
 
                                 Text {

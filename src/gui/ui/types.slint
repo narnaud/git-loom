@@ -25,7 +25,13 @@ export struct ChangeRow {
     // file among the files it leaves.
     row: int,
     status: FileStatus,
-    path: string,
+    // Its name, then the folder it is in.
+    name: string,
+    dir: string,
+    // The lines its change adds and removes; none where they are not
+    // counted.
+    added: int,
+    removed: int,
     selected: bool,
     role: DragRole,
 }
@@ -47,9 +53,10 @@ export enum Zone { on, over, under }
 export struct Chip {
     // Index of its row in the tree.
     row: int,
-    // What its commit does to it, then its path.
+    // What its commit does to it, then its name and the folder it is in.
     status: FileStatus,
     text: string,
+    dir: string,
     selected: bool,
     role: DragRole,
 }
@@ -110,8 +117,10 @@ export enum DiffKind { text, prose, file, band, context, added, removed, note, g
 // A row of the diff viewer, one line high as every other.
 export struct DiffRow {
     kind: DiffKind,
-    // A line; of a file, its path; of a band, the function its hunk is in.
+    // A line; of a file, its name; of a band, the function its hunk is in.
     text: string,
+    // Of a file: the folder it is in.
+    dir: string,
     // Of a line: its number before the change, and after it. Of a band: the
     // lines its hunk covers, in `old`.
     old: string,
@@ -202,7 +211,9 @@ export struct Picking {
 // A file of the hunk picker.
 export struct HunkFile {
     status: FileStatus,
-    path: string,
+    // Its name, then the folder it is in.
+    name: string,
+    dir: string,
     // How many of its hunks the pick keeps, of how many.
     kept: string,
     // Whether the pick keeps all its hunks, or some.
