@@ -9,7 +9,7 @@ use crate::gui::commands::Cmd;
 use crate::gui::drag::{Hit, Role};
 use crate::gui::model;
 use crate::gui::state::tests::{on, row, select, state, tick_until};
-use crate::gui::ui::DiffKind;
+use crate::gui::ui::{DiffKind, FileStatus};
 use crate::session::action::LogEntry;
 use crate::session::snapshot::CommitDest;
 use crate::session::tree::RowKind;
@@ -125,13 +125,13 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
     );
     let headers: Vec<_> = (rows.iter())
         .filter(|r| r.kind == DiffKind::File)
-        .map(|r| (r.status.as_str(), r.tally.as_str(), r.kept, r.mixed))
+        .map(|r| (r.status, r.tally.as_str(), r.kept, r.mixed))
         .collect();
     assert_eq!(
         headers,
         [
-            ("M", "1 of 2 kept", false, true),
-            ("M", "0 of 1 kept", false, false)
+            (FileStatus::Modified, "1 of 2 kept", false, true),
+            (FileStatus::Modified, "0 of 1 kept", false, false)
         ]
     );
     let files = model::hunk_files(pick, "src");
@@ -139,7 +139,7 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
         .map(|f| {
             (
                 f.path.as_str(),
-                f.staged.as_str(),
+                f.status,
                 f.kept.as_str(),
                 f.checked,
                 f.mixed,
@@ -149,8 +149,8 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
     assert_eq!(
         read,
         [
-            ("a.rs", "M", "1/2", false, true),
-            ("../gone.rs", "M", "0/1", false, false)
+            ("a.rs", FileStatus::Modified, "1/2", false, true),
+            ("../gone.rs", FileStatus::Modified, "0/1", false, false)
         ]
     );
     let picking = model::picking(pick);

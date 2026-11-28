@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { DiffRow, DiffKind } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
-import { Tick } from "controls.slint";
+import { Status, Tick } from "controls.slint";
 
 // A diff read into files: a header per file, which a click closes onto
 // itself, a band per hunk, and its lines, numbered. Text that is no diff is
@@ -145,20 +145,8 @@ export component DiffView inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
 
-                            Rectangle {
-                                width: self.height;
-                                height: letter.preferred-height;
-                                border-radius: 4px;
-                                background: Theme.selection;
-
-                                letter := Text {
-                                    text: row.status;
-                                    color: Theme.dim;
-                                    font-family: Theme.mono-family;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: center;
-                                }
+                            Status {
+                                status: row.status;
                             }
                         }
 
