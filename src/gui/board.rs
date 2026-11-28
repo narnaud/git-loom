@@ -15,6 +15,9 @@ pub(crate) enum PieceKind {
     Card,
     /// The upstream, naming the base the line ends at.
     Base,
+    /// Where a branch is made or merged: a row of the trunk, standing for no
+    /// row of the tree, where a branch made at the base shows (Spec 001).
+    Slot,
 }
 
 /// What is across the top, or the bottom, of a piece.
@@ -32,7 +35,7 @@ pub(crate) enum Edge {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Piece {
     pub kind: PieceKind,
-    /// Index of its row in the tree, which has none for the tip.
+    /// Index of its row in the tree, which has none for the tip and the slot.
     pub row: Option<usize>,
     /// The files an open card lists, as tree rows.
     pub files: Vec<usize>,
@@ -167,11 +170,16 @@ fn read(rows: &[Row]) -> (Vec<Block>, Option<usize>) {
 }
 
 impl Board {
-    /// The pieces `rows` make: the tip, each block, then the base.
+    /// The pieces `rows` make: the tip, each block, then the base; the slot
+    /// over the first branch, else over the base.
     pub(crate) fn layout(rows: &[Row]) -> Board {
         let (blocks, upstream) = read(rows);
         let mut pieces = vec![Piece::alone(PieceKind::Tip, None)];
+        let mut slotted = false;
         for block in blocks {
+            if matches!(block, Block::Stack(_)) && !std::mem::replace(&mut slotted, true) {
+                pieces.push(Piece::alone(PieceKind::Slot, None));
+            }
             let start = pieces.len();
             match block {
                 Block::Loose(cards) => {
@@ -206,6 +214,9 @@ impl Board {
             }
             pieces[start].top = Edge::End;
             pieces.last_mut().expect("a block has a piece").bottom = Edge::End;
+        }
+        if !slotted {
+            pieces.push(Piece::alone(PieceKind::Slot, None));
         }
         if upstream.is_some() {
             pieces.push(Piece::alone(PieceKind::Base, upstream));

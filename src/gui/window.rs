@@ -156,6 +156,12 @@ impl Gui {
             }
         });
         let gui = self.clone();
+        window.on_trunk_command(move |id| {
+            if let Some(cmd) = Cmd::from_id(id) {
+                gui.update(|state| state.trunk_command(cmd));
+            }
+        });
+        let gui = self.clone();
         window.on_pane_command(move |id| {
             if let Some(cmd) = Cmd::from_id(id) {
                 gui.update(|state| state.pane_command(cmd));
@@ -288,8 +294,10 @@ impl Gui {
         window.set_repository(state.repository().into());
         window.set_heading(state.heading().into());
         window.set_upstream_ahead(i32::try_from(state.upstream_ahead()).unwrap_or(i32::MAX));
-        update_model(&window.get_bar(), model::buttons(&state.bar()), |bar| {
-            window.set_bar(bar)
+        window.set_update(model::button(&state.update_button()));
+        let trunk = model::buttons(&state.trunk());
+        update_model(&window.get_trunk_buttons(), trunk, |trunk| {
+            window.set_trunk_buttons(trunk)
         });
         let buttons = model::buttons(&state.pane_buttons());
         update_model(&window.get_pane_buttons(), buttons, |buttons| {

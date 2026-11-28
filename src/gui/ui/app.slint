@@ -17,10 +17,12 @@ export component AppWindow inherits Window {
     in property <string> repository;
     // The integration branch, or the operation paused on it.
     in property <string> heading;
-    // The commands of the bar: the first in its middle, with how many
-    // commits it would take from the upstream.
-    in property <[MenuEntry]> bar;
+    // `Update`, in the middle of the bar, with how many commits it would
+    // take from the upstream.
+    in property <MenuEntry> update;
     in property <int> upstream-ahead;
+    // What the trunk offers over its first branch.
+    in property <[MenuEntry]> trunk-buttons;
 
     // The local changes pane: the files of a paused operation while one is.
     in property <LocalChanges> local-changes;
@@ -108,6 +110,8 @@ export component AppWindow inherits Window {
     // One over the local changes was: it takes what is selected there, else
     // them all.
     callback pane-command(id: int);
+    // One of the trunk was: it takes nothing of the selection.
+    callback trunk-command(id: int);
     // The entry of the menu the keys go to from `from`, down or up.
     callback menu-step(from: int, down: bool) -> int;
     callback dialog-accepted(text: string, choice: int, destination: int);
@@ -304,33 +308,11 @@ export component AppWindow inherits Window {
                 width: self.min-width;
                 height: self.preferred-height;
                 icon: IconKind.pull;
-                text: root.bar[0].title;
+                text: root.update.title;
                 badge: root.upstream-ahead > 0 ? root.upstream-ahead : "";
-                enabled: root.bar[0].enabled && !root.busy;
+                enabled: root.update.enabled && !root.busy;
                 clicked => {
-                    root.command(root.bar[0].id);
-                }
-            }
-
-            HorizontalLayout {
-                x: update.x + update.width + 12px;
-                width: parent.width - self.x - 10px;
-                alignment: end;
-                spacing: 6px;
-
-                for entry[index] in root.bar: VerticalLayout {
-                    alignment: center;
-                    visible: index > 0;
-                    width: index > 0 ? self.preferred-width : 0;
-
-                    Button {
-                        quiet: true;
-                        text: entry.title;
-                        enabled: entry.enabled && !root.busy;
-                        clicked => {
-                            root.command(entry.id);
-                        }
-                    }
+                    root.command(root.update.id);
                 }
             }
         }
@@ -422,6 +404,11 @@ export component AppWindow inherits Window {
                 pointer-x: root.drag-x;
                 pointer-y: root.drag-y;
                 between: root.between;
+                trunk-buttons: root.trunk-buttons;
+                busy: root.busy;
+                command(id) => {
+                    root.trunk-command(id);
+                }
                 toggled(row) => {
                     root.board-toggled(row);
                 }
