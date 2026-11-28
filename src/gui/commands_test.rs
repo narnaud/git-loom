@@ -256,13 +256,32 @@ fn each_command_makes_the_action_the_tui_makes_of_the_same_rows() {
 }
 
 #[test]
-fn the_bar_makes_and_merges_a_branch_whatever_is_selected() {
+fn the_bar_updates_and_makes_and_merges_a_branch_whatever_is_selected() {
     let state = state();
 
     let bar: Vec<(&str, bool)> = state.bar().iter().map(|e| (e.title, e.enabled)).collect();
 
-    assert_eq!(bar, [("New branch…", true), ("Merge a branch…", true)]);
+    assert_eq!(
+        bar,
+        [
+            ("Update", true),
+            ("New branch…", true),
+            ("Merge a branch…", true)
+        ]
+    );
     assert_eq!(action(&state, Cmd::Merge), Ok(Action::Merge));
+}
+
+#[test]
+fn the_bar_counts_what_is_new_upstream() {
+    let behind = |commits_ahead| {
+        let mut info = info();
+        info.upstream.commits_ahead = commits_ahead;
+        state_of(info).upstream_ahead()
+    };
+
+    assert_eq!(behind(0), 0);
+    assert_eq!(behind(3), 3);
 }
 
 #[test]

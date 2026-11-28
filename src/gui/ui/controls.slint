@@ -43,10 +43,14 @@ export component Tick inherits Rectangle {
     }
 }
 
-// A button: plain, the one that confirms, or bare where it stands in a bar.
-// `Tab` reaches it, and `Space` or `Enter` press it.
+// A button: plain, the one that confirms, or bare where it stands in a bar;
+// an icon before its label and a count after it at need. `Tab` reaches it,
+// and `Space` or `Enter` press it.
 export component Button inherits Rectangle {
     in property <string> text;
+    in property <IconKind> icon;
+    // Counts what it would take: nothing for none.
+    in property <string> badge;
     in property <bool> enabled: true;
     // The one that confirms.
     in property <bool> primary;
@@ -57,8 +61,12 @@ export component Button inherits Rectangle {
 
     callback clicked();
 
+    // The room the icon and the count take, either side of the label.
+    property <length> lead: root.icon != IconKind.none ? 20px : 0px;
+    property <length> tail: root.badge != "" ? count.width + 4px : 0px;
+
     height: 28px;
-    min-width: label.preferred-width + 20px;
+    min-width: label.preferred-width + 20px + self.lead + self.tail;
     preferred-width: self.min-width;
     horizontal-stretch: root.fills ? 1 : 0;
     vertical-stretch: 0;
@@ -100,9 +108,35 @@ export component Button inherits Rectangle {
         border-color: Theme.accent;
     }
 
+    if root.icon != IconKind.none: Icon {
+        x: 9px;
+        height: parent.height;
+        kind: root.icon;
+        ink: label.color;
+    }
+
+    count := Rectangle {
+        x: parent.width - self.width - 7px;
+        y: (parent.height - self.height) / 2;
+        width: Math.max(18px, number.preferred-width + 10px);
+        height: 18px;
+        visible: root.badge != "";
+        border-radius: 9px;
+        background: Theme.accent;
+
+        number := Text {
+            text: root.badge;
+            color: Theme.on-accent;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
     label := Text {
-        x: 10px;
-        width: parent.width - 20px;
+        x: 10px + root.lead;
+        width: parent.width - 20px - root.lead - root.tail;
         text: root.text;
         color: root.primary ? Theme.on-accent : root.quiet && !area.has-hover ? Theme.dim : Theme.text;
         font-size: 12.5px;

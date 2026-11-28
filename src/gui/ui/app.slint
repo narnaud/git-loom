@@ -7,6 +7,7 @@ import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
 import { Busy, Button } from "controls.slint";
+import { Icon, IconKind } from "icons.slint";
 import { DialogView, ReaderView } from "dialogs.slint";
 import { Caption } from "frame.slint";
 import { HunkPicker } from "hunks.slint";
@@ -18,8 +19,10 @@ export component AppWindow inherits Window {
     in property <string> repository;
     // The integration branch, or the operation paused on it.
     in property <string> heading;
-    // The commands of the bar.
+    // The commands of the bar: the first in its middle, with how many
+    // commits it would take from the upstream.
     in property <[MenuEntry]> bar;
+    in property <int> upstream-ahead;
 
     // The local changes pane: the files of a paused operation while one is.
     in property <LocalChanges> local-changes;
@@ -229,24 +232,66 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // The repository, then what the window is open on: up to the
+            // button in the middle.
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: root.frameless ? 0px : 10px;
-                spacing: 6px;
+                x: 16px;
+                width: Math.max(0px, update.x - 28px);
+                spacing: 7px;
+
+                Text {
+                    text: root.repository;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+
+                Text {
+                    text: "/";
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+
+                if !root.paused: Icon {
+                    kind: IconKind.branch;
+                    ink: Theme.text;
+                }
 
                 Text {
                     text: root.heading;
                     color: Theme.text;
-                    font-size: 15px;
                     font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+            }
 
-                for entry in root.bar: VerticalLayout {
+            // Away from the buttons that close the window.
+            update := Button {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: self.min-width;
+                icon: IconKind.pull;
+                text: root.bar[0].title;
+                badge: root.upstream-ahead > 0 ? root.upstream-ahead : "";
+                enabled: root.bar[0].enabled && !root.busy;
+                clicked => {
+                    root.command(root.bar[0].id);
+                }
+            }
+
+            HorizontalLayout {
+                x: update.x + update.width + 12px;
+                width: parent.width - self.x - (root.frameless ? 0px : 10px);
+                alignment: end;
+                spacing: 6px;
+
+                for entry[index] in root.bar: VerticalLayout {
                     alignment: center;
-                    horizontal-stretch: 0;
+                    visible: index > 0;
+                    width: index > 0 ? self.preferred-width : 0;
 
                     Button {
                         quiet: true;

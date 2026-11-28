@@ -332,6 +332,7 @@ impl Gui {
         let mut state = self.state.borrow_mut();
         window.set_repository(state.repository().into());
         window.set_heading(state.heading().into());
+        window.set_upstream_ahead(i32::try_from(state.upstream_ahead()).unwrap_or(i32::MAX));
         update_model(&window.get_bar(), model::buttons(&state.bar()), |bar| {
             window.set_bar(bar)
         });
