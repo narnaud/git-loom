@@ -607,7 +607,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Right click", "The menu of the selection"),
             (
                 "Buttons",
-                "The bar's, the inspector's, and those under the local changes",
+                "The bar's, the inspector's, and those over the local changes",
             ),
             (
                 "Drag",

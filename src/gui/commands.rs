@@ -190,11 +190,17 @@ fn groups(row: &Row) -> &'static [&'static [(Cmd, &'static str)]] {
     }
 }
 
-/// The buttons under the local changes, left to right.
+/// The buttons over the local changes, left to right: of the files selected
+/// there, then of every local change.
 const COMMIT_BUTTONS: [(Cmd, &str); 3] = [
-    (Cmd::Absorb, "Absorb"),
-    (Cmd::CommitHunks, "Hunks…"),
     (Cmd::Commit, "Commit…"),
+    (Cmd::CommitHunks, "Hunks…"),
+    (Cmd::Absorb, "Absorb"),
+];
+const COMMIT_ALL_BUTTONS: [(Cmd, &str); 3] = [
+    (Cmd::Commit, "Commit all…"),
+    (Cmd::CommitHunks, "Hunks…"),
+    (Cmd::Absorb, "Absorb all"),
 ];
 
 /// The menu of a file of the paused operation.
@@ -203,11 +209,11 @@ const PAUSED: &[&[(Cmd, &str)]] = &[
     &[(Cmd::Continue, "Continue"), (Cmd::Abort, "Abort…")],
 ];
 
-/// The buttons under the files of the paused operation, left to right.
+/// The buttons over the files of the paused operation, left to right.
 const PAUSED_BUTTONS: [(Cmd, &str); 3] = [
+    (Cmd::Continue, "Continue"),
     (Cmd::Stage, "Stage"),
     (Cmd::Abort, "Abort…"),
-    (Cmd::Continue, "Continue"),
 ];
 
 /// What the bar offers, whatever is selected.
@@ -246,17 +252,41 @@ impl State {
         entries.filter(|entry| entry.enabled).collect()
     }
 
-    /// The buttons under the local changes: the commit buttons, which take
-    /// the ones selected, or the paused operation's.
+    /// The buttons over the local changes: the commit buttons, which take
+    /// the files selected there, else every local change, or the paused
+    /// operation's.
     pub(crate) fn pane_buttons(&self) -> Vec<Entry> {
-        let buttons = match self.paused {
-            Some(_) => &PAUSED_BUTTONS,
-            None => &COMMIT_BUTTONS,
+        let rows = self.pane_rows();
+        let files = (rows.iter()).any(|row| matches!(row.kind, RowKind::WorkingFile { .. }));
+        let buttons = match (&self.paused, files) {
+            (Some(_), _) => &PAUSED_BUTTONS,
+            (None, true) => &COMMIT_BUTTONS,
+            (None, false) => &COMMIT_ALL_BUTTONS,
         };
-        buttons
-            .iter()
-            .map(|&(cmd, title)| self.entry(cmd, title))
-            .collect()
+        let entry = |&(cmd, title)| Entry {
+            cmd,
+            title,
+            enabled: self.make(cmd, &rows).is_ok(),
+        };
+        buttons.iter().map(entry).collect()
+    }
+
+    /// What the buttons over the local changes take: what is selected there,
+    /// else the header, which stands for them all.
+    fn pane_rows(&self) -> Vec<&Row> {
+        let rows = self.selection();
+        let local = |row: &&Row| {
+            let kind = &row.kind;
+            matches!(
+                kind,
+                RowKind::LocalChanges { .. } | RowKind::WorkingFile { .. }
+            )
+        };
+        if rows.first().is_some_and(local) {
+            return rows;
+        }
+        let header = self.local_changes().map(|index| &self.rows[index]);
+        header.into_iter().collect()
     }
 
     /// The buttons of the bar.
@@ -277,14 +307,13 @@ impl State {
     /// Whether the selection takes `cmd`, as [`State::make`] says, but for a
     /// fold, which each menu asks of short of walking the graph.
     fn enabled(&self, cmd: Cmd) -> bool {
+        let rows = self.selection();
         match cmd {
-            Cmd::FoldInto if self.paused.is_none() => {
-                targets::can_fold(&self.rows, &self.selection()).is_ok()
-            }
+            Cmd::FoldInto if self.paused.is_none() => targets::can_fold(&self.rows, &rows).is_ok(),
             Cmd::FoldHunksInto if self.paused.is_none() => {
-                PickFor::can_fold(&self.rows, &self.selection()).is_ok()
+                PickFor::can_fold(&self.rows, &rows).is_ok()
             }
-            _ => self.make(cmd).is_ok(),
+            _ => self.make(cmd, &rows).is_ok(),
         }
     }
 
@@ -334,13 +363,35 @@ impl State {
         }
     }
 
+    /// A button over the local changes: `cmd` on what is selected there,
+    /// else on every local change.
+    pub(crate) fn pane_command(&mut self, cmd: Cmd) {
+        if let Some(action) = self.prepare_pane(cmd) {
+            self.start(action);
+        }
+    }
+
     /// [`State::command`] short of running anything: the action to start at
     /// once, if any. Tests go through this.
     pub(super) fn prepare(&mut self, cmd: Cmd) -> Option<Action> {
+        let made = self.make(cmd, &self.selection());
+        self.take(cmd, made)
+    }
+
+    /// [`State::pane_command`] short of running anything, as
+    /// [`State::prepare`].
+    pub(super) fn prepare_pane(&mut self, cmd: Cmd) -> Option<Action> {
+        let made = self.make(cmd, &self.pane_rows());
+        self.take(cmd, made)
+    }
+
+    /// Go on with what `cmd` made: ask what it needs, open its picker, or
+    /// say why it takes nothing; the action to start at once, if any.
+    fn take(&mut self, cmd: Cmd, made: Result<Made, Refusal>) -> Option<Action> {
         if self.held() {
             return None;
         }
-        match self.make(cmd) {
+        match made {
             Ok(Made::Run(action)) => {
                 // The continue of a commit that paused gets it through.
                 let of_commit = self.paused.as_ref().and_then(|op| op.command);
@@ -376,9 +427,9 @@ impl State {
         }
     }
 
-    /// What `cmd` makes of the selection: an action with no message or name
-    /// yet, which the window asks for, or the hunks to pick to make one.
-    fn make(&self, cmd: Cmd) -> Result<Made, Refusal> {
+    /// What `cmd` makes of `rows`: an action with no message or name yet,
+    /// which the window asks for, or the hunks to pick to make one.
+    fn make(&self, cmd: Cmd, rows: &[&Row]) -> Result<Made, Refusal> {
         if let Some(op) = &self.paused {
             return match cmd {
                 Cmd::Stage if self.paused_file().is_some() => Ok(Made::Stage),
@@ -388,52 +439,51 @@ impl State {
                 _ => Err("an operation is paused"),
             };
         }
-        let rows = self.selection();
         let action = match cmd {
             Cmd::Stage | Cmd::Continue | Cmd::Abort => return Err("nothing is paused"),
             Cmd::CommitHunks => {
                 // Of every local change, the ones selected kept at first.
-                commands::commit_files(&rows)?;
+                commands::commit_files(rows)?;
                 return PickFor::commit_hunks(&self.snapshot.info).map(Made::Pick);
             }
             Cmd::FoldInto => {
                 let workdir = &self.snapshot.workdir;
-                targets::fold_targets(&self.rows, workdir, &rows, false)?;
+                targets::fold_targets(&self.rows, workdir, rows, false)?;
                 return Ok(Made::Aim(Way::Fold));
             }
             Cmd::Move => {
-                commands::move_source(&rows)?;
+                commands::move_source(rows)?;
                 return Ok(Made::Aim(Way::Move));
             }
             Cmd::FoldHunksInto => {
                 let (workdir, all) = (&self.snapshot.workdir, self.snapshot.ids.get_unstaged());
-                return PickFor::fold(&self.rows, workdir, &rows, all).map(Made::Pick);
+                return PickFor::fold(&self.rows, workdir, rows, all).map(Made::Pick);
             }
             Cmd::SplitHunks => {
-                return match commands::split(&self.snapshot, &rows)? {
+                return match commands::split(&self.snapshot, rows)? {
                     Split::Hunks(commit) => Ok(Made::Pick(PickFor::Split { commit })),
                     Split::Files(_) => Err("select one commit"),
                 };
             }
-            Cmd::Absorb => commands::absorb(&self.snapshot.info, &rows, true),
-            Cmd::Drop => commands::drop(&rows),
-            Cmd::Uncommit => self.uncommit(&rows),
-            Cmd::Push => commands::push(commands::one_branch(&rows, true)?, false),
-            Cmd::ForcePush => commands::push(commands::one_branch(&rows, true)?, true),
-            Cmd::TakeRemote => commands::remote_branch(&rows)
+            Cmd::Absorb => commands::absorb(&self.snapshot.info, rows, true),
+            Cmd::Drop => commands::drop(rows),
+            Cmd::Uncommit => self.uncommit(rows),
+            Cmd::Push => commands::push(commands::one_branch(rows, true)?, false),
+            Cmd::ForcePush => commands::push(commands::one_branch(rows, true)?, true),
+            Cmd::TakeRemote => commands::remote_branch(rows)
                 .map(|branch| Action::UpdateBranch { branch })
                 .ok_or("select one branch with an upstream"),
             Cmd::Unmerge => {
-                commands::one_branch(&rows, true).map(|branch| Action::Unmerge { branch })
+                commands::one_branch(rows, true).map(|branch| Action::Unmerge { branch })
             }
             Cmd::Update => Ok(Action::Update),
             Cmd::Merge => Ok(Action::Merge),
-            Cmd::Commit => commands::commit_files(&rows).map(|files| Action::Commit {
+            Cmd::Commit => commands::commit_files(rows).map(|files| Action::Commit {
                 source: CommitSource::Files(files),
                 dest: CommitDest::Integration,
                 message: None,
             }),
-            Cmd::Reword => match rows.as_slice() {
+            Cmd::Reword => match rows {
                 [row] => match commands::reword(row)? {
                     Reword::Commit(action) => Ok(action),
                     Reword::Branch { branch, .. } => Ok(Action::Reword {
@@ -444,7 +494,7 @@ impl State {
                 _ => Err("one commit or branch at a time"),
             },
             // On the commit or branch selected, else at the base.
-            Cmd::Branch => match rows.as_slice() {
+            Cmd::Branch => match rows {
                 [row] => Ok(commands::branch_base(&self.snapshot.info, row).0),
                 [] => Ok(None),
                 _ => Err("one commit or branch at a time"),
@@ -453,7 +503,7 @@ impl State {
                 name: String::new(),
                 target,
             }),
-            Cmd::Split => match commands::split(&self.snapshot, &rows)? {
+            Cmd::Split => match commands::split(&self.snapshot, rows)? {
                 Split::Files(action) => Ok(action),
                 Split::Hunks(_) => Err("select the files to split out"),
             },
