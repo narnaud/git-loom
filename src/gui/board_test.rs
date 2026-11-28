@@ -31,15 +31,36 @@ fn text(rows: &[Row], row: usize) -> String {
     }
 }
 
-/// What the pieces read, top down; the tip reads as what it is.
+/// What a piece reads; the tip and the slot, standing for no row, read as
+/// what they are.
+fn read(rows: &[Row], piece: &Piece) -> String {
+    match (piece.row, piece.kind) {
+        (Some(row), _) => text(rows, row),
+        (None, PieceKind::Slot) => "slot".to_string(),
+        (None, _) => "tip".to_string(),
+    }
+}
+
+/// The pieces standing for the tree and the tip, top down: all but the slot.
+fn of_tree(board: &Board) -> Vec<&Piece> {
+    let pieces = board.pieces.iter();
+    pieces
+        .filter(|piece| piece.kind != PieceKind::Slot)
+        .collect()
+}
+
+/// What those pieces read.
 fn reading(rows: &[Row], board: &Board) -> Vec<String> {
-    let read = |piece: &Piece| piece.row.map_or("tip".to_string(), |row| text(rows, row));
-    board.pieces.iter().map(read).collect()
+    let pieces = of_tree(board).into_iter();
+    pieces.map(|piece| read(rows, piece)).collect()
 }
 
 fn piece<'a>(rows: &[Row], board: &'a Board, wanted: &str) -> &'a Piece {
-    let at = reading(rows, board).iter().position(|text| text == wanted);
-    &board.pieces[at.unwrap_or_else(|| panic!("no piece reads {wanted}"))]
+    let found = board
+        .pieces
+        .iter()
+        .find(|piece| read(rows, piece) == wanted);
+    found.unwrap_or_else(|| panic!("no piece reads {wanted}"))
 }
 
 fn edges(piece: &Piece) -> (Edge, Edge) {
@@ -128,7 +149,7 @@ fn the_merge_of_a_branch_has_its_dot_beside_its_name() {
 
     let woven: Vec<String> = reading(&rows, &board)
         .into_iter()
-        .zip(&board.pieces)
+        .zip(of_tree(&board))
         .filter(|(_, piece)| piece.woven)
         .map(|(text, _)| text)
         .collect();
@@ -207,7 +228,8 @@ fn the_frames_of_a_stack_are_joined_on_one_thread_and_woven_in_once() {
         reading(&rows, &board),
         ["tip", "top", "T", "bottom", "B2", "B1", "base"]
     );
-    let stack = &board.pieces[1..6];
+    let pieces = of_tree(&board);
+    let stack = &pieces[1..6];
     let tops: Vec<Edge> = stack.iter().map(|piece| piece.top).collect();
     let bottoms: Vec<Edge> = stack.iter().map(|piece| piece.bottom).collect();
     let (inside, joint, end) = (Edge::Inside, Edge::Joint, Edge::End);
@@ -244,12 +266,13 @@ fn branches_at_the_same_commit_share_a_frame() {
         ["one", "tip", "two"],
         "both names, over their commit"
     );
-    let frame = &board.pieces[1..4];
+    let pieces = of_tree(&board);
+    let frame = &pieces[1..4];
     assert!(frame.iter().all(|piece| piece.color == Some(0)));
     let (inside, end) = (Edge::Inside, Edge::End);
-    assert_eq!(edges(&frame[0]), (end, inside));
-    assert_eq!(edges(&frame[1]), (inside, inside), "no joint between them");
-    assert_eq!(edges(&frame[2]), (inside, end));
+    assert_eq!(edges(frame[0]), (end, inside));
+    assert_eq!(edges(frame[1]), (inside, inside), "no joint between them");
+    assert_eq!(edges(frame[2]), (inside, end));
 }
 
 /// What `State` leaves of a branch closed onto its name: none of its commit
@@ -318,7 +341,8 @@ fn the_rows_it_shows_are_those_of_each_piece_then_of_its_files() {
     let at = |wanted: &str| shown.iter().position(|text| text == wanted).unwrap();
     assert_eq!(at("w.rs"), at("Loose") + 1, "on the trunk");
     assert_eq!(at("z.rs"), at("On a") + 1, "in a frame");
-    assert_eq!(shown.len(), board.pieces.len() - 1 + 2, "all but the tip");
+    let pieces = board.pieces.len() - 2;
+    assert_eq!(shown.len(), pieces + 2, "all but the tip and the slot");
 }
 
 /// The tree always puts a spacer there; the board does not count on it.
@@ -339,12 +363,13 @@ fn a_name_right_under_a_commit_no_branch_owns_starts_a_stack_of_its_own() {
         [
             PieceKind::Tip,
             PieceKind::Card,
+            PieceKind::Slot,
             PieceKind::Tag,
             PieceKind::Card,
             PieceKind::Base
         ]
     );
-    let (loose, tag, owned) = (&board.pieces[1], &board.pieces[2], &board.pieces[3]);
+    let (loose, tag, owned) = (&board.pieces[1], &board.pieces[3], &board.pieces[4]);
     assert_eq!(
         (loose.color, loose.bottom),
         (None, Edge::End),
@@ -352,6 +377,27 @@ fn a_name_right_under_a_commit_no_branch_owns_starts_a_stack_of_its_own() {
     );
     assert_eq!(tag.top, Edge::End);
     assert_eq!(owned.color, tag.color, "the branch's");
+}
+
+#[test]
+fn a_branch_is_made_from_a_row_of_the_trunk_over_the_first_branch() {
+    let rows = rows_of(info());
+    let board = Board::layout(&rows);
+
+    let all: Vec<String> = board.pieces.iter().map(|p| read(&rows, p)).collect();
+    assert_eq!(all[1..4], ["Loose", "slot", "feature-b"]);
+    let slot = piece(&rows, &board, "slot");
+    assert_eq!(
+        (slot.row, slot.color),
+        (None, None),
+        "on the trunk, of no row"
+    );
+    assert_eq!(edges(slot), (Edge::End, Edge::End));
+
+    let bare = rows_of(base_info());
+    let board = Board::layout(&bare);
+    let all: Vec<String> = board.pieces.iter().map(|p| read(&bare, p)).collect();
+    assert_eq!(all, ["tip", "slot", "base"], "over the base");
 }
 
 #[test]

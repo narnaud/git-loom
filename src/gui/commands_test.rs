@@ -256,20 +256,38 @@ fn each_command_makes_the_action_the_tui_makes_of_the_same_rows() {
 }
 
 #[test]
-fn the_bar_updates_and_makes_and_merges_a_branch_whatever_is_selected() {
-    let state = state();
+fn the_bar_updates_whatever_is_selected() {
+    let mut state = state();
 
-    let bar: Vec<(&str, bool)> = state.bar().iter().map(|e| (e.title, e.enabled)).collect();
+    select(&mut state, "Loose", &["Second on b"]);
 
+    assert!(state.update_button().enabled);
+    assert_eq!(state.prepare(Cmd::Update), Some(Action::Update));
+}
+
+#[test]
+fn the_trunk_makes_a_branch_at_the_base_and_merges_one_whatever_is_selected() {
+    let mut state = state();
+    let trunk = |state: &State| {
+        let entries = state.trunk().into_iter();
+        entries
+            .map(|entry| (entry.title, entry.enabled))
+            .collect::<Vec<_>>()
+    };
+    let offered = [("New branch…", true), ("Merge a branch…", true)];
+
+    assert_eq!(trunk(&state), offered);
+    select(&mut state, "Loose", &["Second on b"]);
     assert_eq!(
-        bar,
-        [
-            ("Update", true),
-            ("New branch…", true),
-            ("Merge a branch…", true)
-        ]
+        trunk(&state),
+        offered,
+        "two commits, which no menu branches on"
     );
-    assert_eq!(action(&state, Cmd::Merge), Ok(Action::Merge));
+    assert_eq!(state.prepare_trunk(Cmd::Merge), Some(Action::Merge));
+
+    select(&mut state, "feature-a", &[]);
+    assert_eq!(state.prepare_trunk(Cmd::Branch), None, "its dialog opens");
+    assert_eq!(state.form().unwrap().body, "New branch at the base");
 }
 
 #[test]
@@ -289,7 +307,8 @@ fn the_bar_runs_nothing_while_an_operation_is_paused() {
     let (repo, _) = repo_with_a_paused_drop();
     let mut state = repo.in_dir(State::load).unwrap();
 
-    assert!(state.bar().iter().all(|entry| !entry.enabled));
+    assert!(!state.update_button().enabled);
+    assert!(state.trunk().iter().all(|entry| !entry.enabled));
 
     assert_eq!(state.prepare(Cmd::Merge), None);
     assert_eq!(
