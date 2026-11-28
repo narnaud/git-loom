@@ -499,6 +499,20 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
 }
 
 #[test]
+fn what_an_edit_changed_in_a_line_is_marked_by_its_columns() {
+    let text = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-\t\tcount(a)\n+\t\tcount(a, b)\n";
+    let diff = crate::gui::diff::parse(text);
+
+    let rows = diff_rows(&diff, &HashSet::new(), "", 4);
+
+    let marks: Vec<_> = (rows.iter())
+        .filter(|row| matches!(row.kind, DiffKind::Removed | DiffKind::Added))
+        .map(|row| (row.mark, row.marked))
+        .collect();
+    assert_eq!(marks, [(0, 0), (15, 3)], "after two tabs of four columns");
+}
+
+#[test]
 fn a_closed_file_keeps_its_header_and_its_counts() {
     let rows = viewed(&["src/a.rs"], "");
 
