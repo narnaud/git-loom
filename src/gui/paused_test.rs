@@ -7,7 +7,7 @@ use crate::gui::commands::Cmd;
 use crate::gui::model;
 use crate::gui::state::Read;
 use crate::gui::state::tests::tick_until;
-use crate::gui::ui::ChangeKind;
+use crate::gui::ui::FileStatus;
 use crate::session::action::Action;
 use crate::session::paused::is_conflicted;
 use crate::session::paused::test_support::repo_with_a_paused_drop;
@@ -75,9 +75,9 @@ fn a_pause_lists_the_files_it_leaves_and_shows_the_one_selected() {
         )
     );
     let read: Vec<_> = (model::changes(&state).iter())
-        .map(|change| (change.path.to_string(), change.kind, change.selected))
+        .map(|change| (change.path.to_string(), change.status, change.selected))
         .collect();
-    assert_eq!(read, [("f.txt".to_string(), ChangeKind::Conflicted, true)]);
+    assert_eq!(read, [("f.txt".to_string(), FileStatus::Conflicted, true)]);
     let shown = state.inspected().unwrap();
     assert_eq!(shown.title, "f.txt");
     assert!(

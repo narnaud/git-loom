@@ -1,7 +1,7 @@
 // The windows of git-loom-gui.
 
 import { Theme } from "theme.slint";
-import { DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
+import { DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
@@ -10,7 +10,7 @@ import { Icon, IconKind } from "icons.slint";
 import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { HunkPicker } from "hunks.slint";
 
-export { Theme, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
+export { Theme, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
 
 export component AppWindow inherits Window {
     // The directory of the working tree.

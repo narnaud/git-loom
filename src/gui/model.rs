@@ -19,7 +19,7 @@ use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
 use crate::gui::state::State;
 use crate::gui::ui::{
-    self, ChangeKind, ChangeRow, Chip, Choice, Dialog, DialogInput, DiffKind, DiffRow, DragRole,
+    self, ChangeRow, Chip, Choice, Dialog, DialogInput, DiffKind, DiffRow, DragRole, FileStatus,
     HunkFile, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote, TextKind,
     TextRow, Tone,
 };
@@ -149,20 +149,27 @@ pub(crate) fn changes(state: &State) -> Vec<ChangeRow> {
 }
 
 fn change(state: &State, row: usize, path: &str, staged: char, worktree: char) -> ChangeRow {
-    let mut out = ChangeRow {
+    ChangeRow {
         row: row as i32,
         path: repo::cwd_relative_path(path, state.cwd_prefix()).into(),
+        status: local_status(staged, worktree),
         ..Default::default()
-    };
-    match graph::file_group(staged, worktree) {
-        FileGroup::Conflicted => out.kind = ChangeKind::Conflicted,
-        FileGroup::Untracked => out.kind = ChangeKind::Untracked,
-        FileGroup::Tracked => {
-            out.staged = staged.to_string().into();
-            out.unstaged = worktree.to_string().into();
-        }
     }
-    out
+}
+
+/// What happened to a file whose index and working tree git letters so, as
+/// one icon says it: what is staged of it is not told. A file of a commit
+/// has the commit's letter for its index, and none for its working tree.
+fn local_status(index: char, worktree: char) -> FileStatus {
+    let either = |letter: char| index == letter || worktree == letter;
+    match graph::file_group(index, worktree) {
+        FileGroup::Conflicted => FileStatus::Conflicted,
+        FileGroup::Untracked => FileStatus::Untracked,
+        FileGroup::Tracked if either('D') => FileStatus::Deleted,
+        FileGroup::Tracked if index == 'A' => FileStatus::Added,
+        FileGroup::Tracked if either('R') => FileStatus::Renamed,
+        FileGroup::Tracked => FileStatus::Modified,
+    }
 }
 
 /// What the local changes pane says of where a paused operation stands.
@@ -292,7 +299,7 @@ fn chip(index: usize, state: &State) -> Chip {
         ..
     } = &row.kind
     {
-        out.status = status.to_string().into();
+        out.status = local_status(*status, ' ');
         out.text = repo::cwd_relative_path(path, state.cwd_prefix()).into();
     }
     out
@@ -345,14 +352,12 @@ pub(crate) fn diff_rows(
         rows.push(DiffRow {
             file: index as i32,
             status: match file.change {
-                Change::Modified => "M",
-                Change::Added => "A",
-                Change::Deleted => "D",
-                Change::Renamed => "R",
-                Change::Copied => "C",
-                Change::Untracked => "?",
-            }
-            .into(),
+                Change::Modified => FileStatus::Modified,
+                Change::Added | Change::Copied => FileStatus::Added,
+                Change::Deleted => FileStatus::Deleted,
+                Change::Renamed => FileStatus::Renamed,
+                Change::Untracked => FileStatus::Untracked,
+            },
             note: note.join(", ").into(),
             added: added as i32,
             removed: removed as i32,
@@ -422,16 +427,11 @@ pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> 
             });
         }
         let kept = file.hunks.iter().filter(|hunk| hunk.selected).count();
-        let status = match (file.is_untracked(), file.index_status) {
-            (true, _) => '?',
-            (false, ' ') => file.worktree_status,
-            (false, staged) => staged,
-        };
         rows.push(DiffRow {
             kind: DiffKind::File,
             file: index as i32,
             text: repo::cwd_relative_path(&file.path, cwd_prefix).into(),
-            status: status.to_string().into(),
+            status: local_status(file.index_status, file.worktree_status),
             tally: format!("{kept} of {} kept", file.hunks.len()).into(),
             kept: kept == file.hunks.len(),
             mixed: kept > 0 && kept < file.hunks.len(),
@@ -632,20 +632,13 @@ pub(crate) fn picking(pick: &HunkPick) -> Picking {
 pub(crate) fn hunk_files(pick: &HunkPick, cwd_prefix: &str) -> Vec<HunkFile> {
     let files = pick.files.iter().map(|file| {
         let kept = file.hunks.iter().filter(|hunk| hunk.selected).count();
-        let mut out = HunkFile {
+        HunkFile {
             path: repo::cwd_relative_path(&file.path, cwd_prefix).into(),
+            status: local_status(file.index_status, file.worktree_status),
             kept: format!("{kept}/{}", file.hunks.len()).into(),
             checked: kept == file.hunks.len(),
             mixed: kept > 0 && kept < file.hunks.len(),
-            ..Default::default()
-        };
-        if file.is_untracked() {
-            out.kind = ChangeKind::Untracked;
-        } else {
-            out.staged = file.index_status.to_string().into();
-            out.unstaged = file.worktree_status.to_string().into();
         }
-        out
     });
     files.collect()
 }

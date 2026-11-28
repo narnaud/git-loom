@@ -16,18 +16,15 @@ export struct LocalChanges {
     headline: string,
 }
 
-// What a local change is; mirrors `graph::FileGroup`.
-export enum ChangeKind { tracked, conflicted, untracked }
+// What happened to a file, which one icon says.
+export enum FileStatus { modified, added, deleted, renamed, conflicted, untracked }
 
 // A file of the local changes pane.
 export struct ChangeRow {
     // Index of its row in the tree, or while an operation is paused of the
     // file among the files it leaves.
     row: int,
-    kind: ChangeKind,
-    // Of a tracked file: the letter of its index, and of its working tree.
-    staged: string,
-    unstaged: string,
+    status: FileStatus,
     path: string,
     selected: bool,
     role: DragRole,
@@ -50,8 +47,8 @@ export enum Zone { on, over, under }
 export struct Chip {
     // Index of its row in the tree.
     row: int,
-    // The letter of what its commit does to it, then its path.
-    status: string,
+    // What its commit does to it, then its path.
+    status: FileStatus,
     text: string,
     selected: bool,
     role: DragRole,
@@ -118,10 +115,10 @@ export struct DiffRow {
     new: string,
     // Index of its file among those of the diff, which a click names.
     file: int,
-    // Of a file: the letter of what the diff does to it, what its header says
+    // Of a file: what the diff does to it, what its header says
     // that no hunk shows, the lines it adds and removes, and whether its
     // hunks show.
-    status: string,
+    status: FileStatus,
     note: string,
     added: int,
     removed: int,
@@ -201,11 +198,7 @@ export struct Picking {
 
 // A file of the hunk picker.
 export struct HunkFile {
-    kind: ChangeKind,
-    // Of a tracked file: the letter of its index, and of its working tree;
-    // of a commit's, what the commit does to it, then nothing.
-    staged: string,
-    unstaged: string,
+    status: FileStatus,
     path: string,
     // How many of its hunks the pick keeps, of how many.
     kept: string,
