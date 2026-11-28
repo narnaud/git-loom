@@ -309,9 +309,10 @@ export component AppWindow inherits Window {
             property <length> changes-width: Math.max(root.changes-least, Math.min(self.changes-dragged, self.changes-most));
             // What the board and the inspector share.
             property <length> room: self.width - self.changes-width - 1px;
-            // Where the inspector starts. The board keeps its narrowest, the
-            // inspector its own and the divider.
-            property <length> left: root.paused ? self.changes-width : self.changes-width + 1px + Math.max(board.least, Math.min(self.room - root.inspector-least - 1px, self.room * root.split));
+            // Where the inspector starts. The board keeps its narrowest and
+            // takes none past its widest, the inspector its own and the
+            // divider.
+            property <length> left: root.paused ? self.changes-width : self.changes-width + 1px + Math.max(board.least, Math.min(board.most, self.room - root.inspector-least - 1px, self.room * root.split));
 
             changes-pane := ChangesView {
                 x: 0;

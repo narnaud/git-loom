@@ -156,8 +156,9 @@ export component BoardView inherits Rectangle {
     // All of a card is beside it, over it from its upper half: a move by
     // click has no fold to make room for.
     in property <bool> between;
-    // The narrowest it reads at.
+    // The narrowest it reads at, and the widest its frames gain from.
     out property <length> least: root.gutter + root.frame-least + root.margin;
+    out property <length> most: root.gutter + root.frame-most + root.margin;
 
     // The piece standing for `row` is to open, or to close.
     callback toggled(row: int);
