@@ -1,12 +1,11 @@
 // The windows of git-loom-gui.
 
-import { Button, Palette, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
-import { ToolButton } from "controls.slint";
+import { Busy, Button } from "controls.slint";
 import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { HunkPicker } from "hunks.slint";
 
@@ -275,7 +274,8 @@ export component AppWindow inherits Window {
                     alignment: center;
                     horizontal-stretch: 0;
 
-                    ToolButton {
+                    Button {
+                        quiet: true;
                         text: entry.title;
                         enabled: entry.enabled && !root.busy;
                         clicked => {
@@ -483,11 +483,7 @@ export component AppWindow inherits Window {
                 if root.busy: VerticalLayout {
                     alignment: center;
 
-                    Spinner {
-                        width: 16px;
-                        height: 16px;
-                        indeterminate: true;
-                    }
+                    Busy { }
                 }
 
                 Text {
@@ -505,7 +501,8 @@ export component AppWindow inherits Window {
                     alignment: center;
                     horizontal-stretch: 0;
 
-                    ToolButton {
+                    Button {
+                        quiet: true;
                         text: "About";
                         clicked => {
                             root.about-opened();
@@ -517,7 +514,8 @@ export component AppWindow inherits Window {
                     alignment: center;
                     horizontal-stretch: 0;
 
-                    ToolButton {
+                    Button {
+                        quiet: true;
                         text: "Trace";
                         clicked => {
                             root.trace-opened();
@@ -529,7 +527,8 @@ export component AppWindow inherits Window {
                     alignment: center;
                     horizontal-stretch: 0;
 
-                    ToolButton {
+                    Button {
+                        quiet: true;
                         text: "Log";
                         clicked => {
                             root.log-opened();
@@ -733,7 +732,7 @@ export component ErrorWindow inherits Window {
 
     title: "git-loom";
     width: 38rem;
-    background: Palette.background;
+    background: Theme.panel;
 
     VerticalLayout {
         padding: 20px;
@@ -741,7 +740,7 @@ export component ErrorWindow inherits Window {
 
         Text {
             text: root.message;
-            color: Palette.foreground;
+            color: Theme.text;
             wrap: word-wrap;
         }
 
