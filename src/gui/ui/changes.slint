@@ -1,8 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { ChangeRow, ChangeKind, LocalChanges, DragRole, MenuEntry } from "types.slint";
-import { Icon, IconKind } from "icons.slint";
-import { Button, Grip, Landing } from "controls.slint";
+import { ChangeRow, FileStatus, LocalChanges, DragRole, MenuEntry } from "types.slint";
+import { Button, Grip, Landing, Status } from "controls.slint";
 
 // The local changes pane: a header standing for all of them, the buttons
 // that take the files selected, else them all, or the paused operation's,
@@ -203,54 +202,19 @@ export component ChangesView inherits Rectangle {
                     padding-right: 10px;
                     spacing: 8px;
 
-                    // The two status letters, or the mark standing for both.
-                    Rectangle {
-                        width: 18px;
+                    VerticalLayout {
+                        alignment: center;
 
-                        // A letter each, side by side as `loom status` prints them.
-                        if change.kind == ChangeKind.tracked: HorizontalLayout {
-                            alignment: start;
-
-                            Text {
-                                width: 7px;
-                                text: change.staged;
-                                color: Theme.added;
-                                font-family: Theme.mono-family;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-
-                            Text {
-                                width: 7px;
-                                text: change.unstaged;
-                                color: Theme.removed;
-                                font-family: Theme.mono-family;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
-                        if change.kind == ChangeKind.conflicted: Text {
-                            text: "!!";
-                            color: Theme.removed;
-                            font-family: Theme.mono-family;
-                            font-size: 12px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                        if change.kind == ChangeKind.untracked: Icon {
-                            // Under the middle of two letters.
-                            x: 1px;
-                            size: 12px;
-                            kind: IconKind.asterisk;
-                            ink: Theme.dim;
+                        Status {
+                            status: change.status;
                         }
                     }
 
                     Text {
                         text: change.path;
-                        color: change.kind == ChangeKind.conflicted ? Theme.removed : Theme.text;
+                        color: change.status == FileStatus.conflicted ? Theme.removed : Theme.text;
                         font-size: 12px;
-                        font-weight: change.kind == ChangeKind.conflicted ? 600 : 400;
+                        font-weight: change.status == FileStatus.conflicted ? 600 : 400;
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;

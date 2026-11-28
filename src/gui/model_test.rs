@@ -37,17 +37,15 @@ fn a_local_change_reads_its_status_letters_or_its_mark_then_its_path() {
 
     let changes = changes(&state);
 
-    let reading = changes.iter().map(|change| {
-        let letters = format!("{}{}", change.staged, change.unstaged);
-        (change.kind, letters, change.path.as_str(), change.selected)
-    });
+    let reading =
+        (changes.iter()).map(|change| (change.status, change.path.as_str(), change.selected));
     assert_eq!(
         reading.collect::<Vec<_>>(),
         [
-            (ChangeKind::Conflicted, String::new(), "clash.md", false),
-            (ChangeKind::Tracked, "M ".to_string(), "../a.rs", false),
-            (ChangeKind::Tracked, " M".to_string(), "../b.rs", true),
-            (ChangeKind::Untracked, String::new(), "../new.rs", false),
+            (FileStatus::Conflicted, "clash.md", false),
+            (FileStatus::Modified, "../a.rs", false),
+            (FileStatus::Modified, "../b.rs", true),
+            (FileStatus::Untracked, "../new.rs", false),
         ]
     );
     assert_eq!(changes[2].row, row(&state, "b.rs") as i32);
@@ -219,7 +217,7 @@ fn a_chip_reads_the_status_and_the_path_of_a_file_of_its_commit() {
 
     let chip = find(&pieces, "y.rs");
 
-    assert_eq!((chip.kind, chip.status.as_str()), (Kind::Chip, "M"));
+    assert_eq!((chip.kind, chip.status), (Kind::Chip, FileStatus::Modified));
     assert!(!chip.expandable);
     assert_eq!(chip.line, chip.h);
 }
@@ -402,13 +400,8 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
     assert!(rows[0].dim && !rows[1].dim, "the line naming the commit");
     let file = &rows[6];
     assert_eq!(
-        (
-            file.text.as_str(),
-            file.status.as_str(),
-            file.added,
-            file.removed
-        ),
-        ("src/a.rs", "M", 2, 1)
+        (file.text.as_str(), file.status, file.added, file.removed),
+        ("src/a.rs", FileStatus::Modified, 2, 1)
     );
     assert!(file.open);
     let band = &rows[7];
@@ -426,12 +419,8 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
     );
     let renamed = &rows[14];
     assert_eq!(
-        (
-            renamed.text.as_str(),
-            renamed.status.as_str(),
-            renamed.note.as_str()
-        ),
-        ("src/c.rs", "R", "renamed from src/b.rs")
+        (renamed.text.as_str(), renamed.status, renamed.note.as_str()),
+        ("src/c.rs", FileStatus::Renamed, "renamed from src/b.rs")
     );
     assert_eq!(rows.iter().filter(|row| row.file == 1).count(), 1);
 }
@@ -448,6 +437,26 @@ fn what_an_edit_changed_in_a_line_is_marked_by_its_columns() {
         .map(|row| (row.mark, row.marked))
         .collect();
     assert_eq!(marks, [(0, 0), (15, 3)], "after two tabs of four columns");
+}
+
+#[test]
+fn one_icon_says_what_happened_to_a_file_staged_or_not() {
+    let status = |letters: &str| {
+        let mut letters = letters.chars();
+        local_status(letters.next().unwrap(), letters.next().unwrap())
+    };
+
+    assert_eq!(status(" M"), FileStatus::Modified);
+    assert_eq!(status("M "), FileStatus::Modified, "staged or not");
+    assert_eq!(status("MM"), FileStatus::Modified);
+    assert_eq!(status("A "), FileStatus::Added);
+    assert_eq!(status("AM"), FileStatus::Added, "new, then edited again");
+    assert_eq!(status("D "), FileStatus::Deleted);
+    assert_eq!(status(" D"), FileStatus::Deleted);
+    assert_eq!(status("AD"), FileStatus::Deleted, "added, then gone");
+    assert_eq!(status("R "), FileStatus::Renamed);
+    assert_eq!(status("??"), FileStatus::Untracked);
+    assert_eq!(status("T "), FileStatus::Modified, "a change of type");
 }
 
 #[test]

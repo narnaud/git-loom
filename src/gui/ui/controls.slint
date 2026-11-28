@@ -1,6 +1,42 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, IconKind } from "icons.slint";
+import { FileStatus } from "types.slint";
+
+// What happened to a file, as one icon: a glyph on a ground of its color,
+// in an outline alone for a file git does not track yet.
+export component Status inherits Rectangle {
+    in property <FileStatus> status;
+
+    property <color> ink: root.status == FileStatus.modified ? Theme.warn
+        : root.status == FileStatus.added || root.status == FileStatus.untracked ? Theme.added
+        : root.status == FileStatus.deleted ? Theme.removed
+        : root.status == FileStatus.conflicted ? Theme.on-accent
+        : Theme.dim;
+
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border-width: root.status == FileStatus.untracked ? 1.5px : 0;
+    border-color: Theme.added;
+    background: root.status == FileStatus.modified ? Theme.warn-bg
+        : root.status == FileStatus.added ? Theme.added-bg
+        : root.status == FileStatus.deleted ? Theme.removed-bg
+        : root.status == FileStatus.conflicted ? Theme.removed
+        : root.status == FileStatus.untracked ? transparent
+        : Theme.selection;
+
+    Icon {
+        size: 12px;
+        stroke-width: 2.2px;
+        kind: root.status == FileStatus.modified ? IconKind.dot
+            : root.status == FileStatus.added || root.status == FileStatus.untracked ? IconKind.plus
+            : root.status == FileStatus.deleted ? IconKind.minus
+            : root.status == FileStatus.conflicted ? IconKind.bang
+            : IconKind.arrow;
+        ink: root.ink;
+    }
+}
 
 // A check box of a list, drawn from what Rust says alone: a clicked one
 // stays as it was until the model changes.

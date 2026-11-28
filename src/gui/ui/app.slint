@@ -2,7 +2,7 @@
 
 import "fonts/Inter.ttf";
 import { Theme } from "theme.slint";
-import { Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, DiffRow, DiffPage, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
+import { Beside, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, DiffRow, DiffPage, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
@@ -12,7 +12,7 @@ import { DialogView, ReaderView } from "dialogs.slint";
 import { Caption } from "frame.slint";
 import { HunkPicker } from "hunks.slint";
 
-export { Theme, Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, DiffRow, DiffPage, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
+export { Theme, Beside, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, DiffRow, DiffPage, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
 
 export component AppWindow inherits Window {
     // The directory of the working tree.
