@@ -408,62 +408,143 @@ fn a_piece_says_whether_its_row_is_selected() {
     assert_eq!(selected, ["feature-b", "feature-a"]);
 }
 
-#[test]
-fn diff_text_becomes_one_row_a_line_each_of_its_kind_with_tabs_as_spaces() {
-    let rows = diff_rows(
-        "diff --git a/x b/x\nindex 1..2\n@@ -1 +1 @@\n-\told\n+\tnew\n same",
-        2,
-    );
+/// A diff of two files: one modified, with a hunk git names and a tab in a
+/// line, one renamed with nothing else.
+const TWO_FILES: &str = "\
+commit abc
+Author: A
 
-    let kinds: Vec<TextKind> = rows.iter().map(|row| row.kind).collect();
+    Subject
+
+diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -98,3 +98,4 @@ fn far() {
+ \tsame
+-\told
++\tnew
++\tmore, é
+ end
+diff --git a/src/b.rs b/src/c.rs
+similarity index 100%
+rename from src/b.rs
+rename to src/c.rs
+";
+
+fn viewed(closed: &[&str], cwd_prefix: &str) -> Vec<DiffRow> {
+    let closed = closed.iter().map(|path| path.to_string()).collect();
+    diff_rows(&crate::gui::diff::parse(TWO_FILES), &closed, cwd_prefix, 2)
+}
+
+#[test]
+fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
+    let rows = viewed(&[], "");
+
+    let kinds: Vec<DiffKind> = rows.iter().map(|row| row.kind).collect();
     assert_eq!(
         kinds,
         [
-            TextKind::FileHeader,
-            TextKind::Index,
-            TextKind::HunkHeader,
-            TextKind::Removed,
-            TextKind::Added,
-            TextKind::Context,
+            DiffKind::Text,
+            DiffKind::Text,
+            DiffKind::Text,
+            DiffKind::Text,
+            DiffKind::Text,
+            DiffKind::Gap,
+            DiffKind::File,
+            DiffKind::Band,
+            DiffKind::Context,
+            DiffKind::Removed,
+            DiffKind::Added,
+            DiffKind::Added,
+            DiffKind::Context,
+            DiffKind::Gap,
+            DiffKind::File,
         ]
     );
-    assert_eq!(rows[3].text, "-  old");
-}
-
-/// The message of a commit is indented as context lines are.
-#[test]
-fn what_git_show_says_before_the_first_file_is_not_read_as_a_diff() {
-    let rows = diff_rows(
-        "commit abc\nAuthor: A\n\n    + not an added line\n\ndiff --git a/x b/x\n+added",
-        4,
-    );
-
-    let kinds: Vec<TextKind> = rows.iter().map(|row| row.kind).collect();
+    assert!(rows[0].dim && !rows[1].dim, "the line naming the commit");
+    let file = &rows[6];
     assert_eq!(
-        kinds,
-        [
-            TextKind::CommitLine,
-            TextKind::CommitHeader,
-            TextKind::CommitHeader,
-            TextKind::CommitHeader,
-            TextKind::CommitHeader,
-            TextKind::FileHeader,
-            TextKind::Added,
-        ]
+        (
+            file.text.as_str(),
+            file.status.as_str(),
+            file.added,
+            file.removed
+        ),
+        ("src/a.rs", "M", 2, 1)
+    );
+    assert!(file.open);
+    let band = &rows[7];
+    assert_eq!(
+        (band.old.as_str(), band.text.as_str()),
+        ("Lines 98–101", "fn far() {")
+    );
+    let numbers = |row: &DiffRow| (row.old.to_string(), row.new.to_string());
+    assert_eq!(numbers(&rows[8]), ("98".to_string(), "98".to_string()));
+    assert_eq!(numbers(&rows[9]), ("99".to_string(), String::new()));
+    assert_eq!(numbers(&rows[10]), (String::new(), "99".to_string()));
+    assert_eq!(
+        rows[10].text, "  new",
+        "its sign apart, a tab as two spaces"
+    );
+    let renamed = &rows[14];
+    assert_eq!(
+        (
+            renamed.text.as_str(),
+            renamed.status.as_str(),
+            renamed.note.as_str()
+        ),
+        ("src/c.rs", "R", "renamed from src/b.rs")
+    );
+    assert_eq!(rows.iter().filter(|row| row.file == 1).count(), 1);
+}
+
+#[test]
+fn a_closed_file_keeps_its_header_and_its_counts() {
+    let rows = viewed(&["src/a.rs"], "");
+
+    let files: Vec<&DiffRow> = (rows.iter())
+        .filter(|row| row.kind == DiffKind::File)
+        .collect();
+    assert_eq!((files[0].open, files[0].added), (false, 2));
+    assert!(files[1].open);
+    let lines = rows.iter().filter(|row| row.kind == DiffKind::Added);
+    assert_eq!(lines.count(), 0);
+}
+
+#[test]
+fn the_paths_of_a_diff_are_relative_to_where_the_window_was_started() {
+    let rows = viewed(&[], "src");
+
+    let renamed = rows.last().unwrap();
+    assert_eq!(
+        (renamed.text.as_str(), renamed.note.as_str()),
+        ("c.rs", "renamed from b.rs")
     );
 }
 
 #[test]
-fn no_diff_is_no_row() {
-    assert!(diff_rows("", 4).is_empty());
+fn text_that_is_no_diff_is_read_line_by_line() {
+    let none = crate::gui::diff::parse("no changes");
+
+    let rows = diff_rows(&none, &HashSet::new(), "", 4);
+
+    let read: Vec<_> = (rows.iter())
+        .map(|row| (row.kind, row.text.as_str()))
+        .collect();
+    assert_eq!(read, [(DiffKind::Text, "no changes")]);
+    let empty = crate::gui::diff::parse("");
+    assert!(diff_rows(&empty, &HashSet::new(), "", 4).is_empty());
 }
 
 #[test]
-fn the_longest_line_counts_its_characters_not_its_bytes() {
-    let rows = diff_rows("+short\n+\tlonger, é\n same", 4);
+fn the_viewer_is_as_wide_as_the_longest_line_and_the_largest_number_take() {
+    let diff = crate::gui::diff::parse(TWO_FILES);
+    let rows = diff_rows(&diff, &HashSet::new(), "", 4);
 
-    assert_eq!(columns(&rows), 14);
-    assert_eq!(columns(&[]), 0);
+    assert_eq!(diff_columns(&rows), 11, "characters, each tab four");
+    assert_eq!(diff_digits(&diff), 3, "line 102 is the last numbered");
+    assert_eq!(diff_columns(&[]), 0);
+    assert_eq!(diff_digits(&crate::gui::diff::parse("no changes")), 2);
 }
 
 #[test]

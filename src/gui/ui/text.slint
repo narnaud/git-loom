@@ -2,8 +2,8 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TextRow, TextKind } from "types.slint";
 
-// Read-only monospace lines, each colored for what it is in a diff, the
-// log, the trace or the help.
+// Read-only monospace lines, each colored for what it is in the log, the
+// trace or the help.
 export component TextView inherits Rectangle {
     in property <[TextRow]> lines;
     // How many characters the longest line has.
@@ -60,12 +60,12 @@ export component TextView inherits Rectangle {
                     x: 10px;
                     text: line.text;
                     font-family: Theme.mono-family;
-                    font-weight: line.kind == TextKind.file-header || line.kind == TextKind.command ? 700 : 400;
+                    font-weight: line.kind == TextKind.command ? 700 : 400;
                     vertical-alignment: center;
                     color: line.kind == TextKind.added || line.kind == TextKind.success ? Theme.added
                         : line.kind == TextKind.removed || line.kind == TextKind.failure ? Theme.removed
                         : line.kind == TextKind.warning ? Theme.warn
-                        : line.kind == TextKind.hunk-header || line.kind == TextKind.index || line.kind == TextKind.commit-line ? Theme.dim
+                        : line.kind == TextKind.hunk-header || line.kind == TextKind.index ? Theme.dim
                         : Theme.text;
                 }
 

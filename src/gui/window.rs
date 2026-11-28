@@ -10,6 +10,7 @@ use slint::platform::Key;
 use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
 
 use crate::gui::commands::Cmd;
+use crate::gui::diff::{self, Diff};
 use crate::gui::hunks::HunkPick;
 use crate::gui::model::{self, model_of, update_model, update_pieces};
 use crate::gui::state::{Reader, State};
@@ -61,11 +62,10 @@ pub(super) fn run(state: State) -> Result<()> {
 struct Gui {
     window: slint::Weak<AppWindow>,
     state: RefCell<State>,
-    /// Key of the row whose diff the window holds, and how many times the
-    /// repository had been read then: its lines are built when the
-    /// inspector turns to another row or the repository is read again, not
-    /// at each sync.
-    shown_diff: RefCell<Option<(u64, String)>>,
+    /// The diff the window holds the rows of: they are built when the
+    /// inspector turns to another row, the repository is read again or a
+    /// file of the diff closes, not at each sync.
+    shown_diff: RefCell<Option<Shown>>,
     /// How many forms the window was given: each is filled in once.
     shown_form: Cell<u64>,
     /// Which picker, and which of its files, the window shows the hunks of:
@@ -78,6 +78,17 @@ struct Gui {
     /// What had the keyboard at the last sync: it goes to whatever is on top
     /// once that is something else.
     top: Cell<Top>,
+}
+
+/// The diff of the row at `key`, as read when the repository had been read
+/// `reads` times.
+struct Shown {
+    reads: u64,
+    key: String,
+    diff: Diff,
+    /// How many times a file had closed or opened when its rows were built;
+    /// none yet for a diff just read.
+    drawn: Option<u64>,
 }
 
 /// What has the keyboard: the panes, or the topmost of what is over them.
@@ -176,6 +187,21 @@ impl Gui {
         window.on_menu_picked(move |id| {
             if let Some(cmd) = Cmd::from_id(id) {
                 gui.update(|state| state.menu_picked(cmd));
+            }
+        });
+        let gui = self.clone();
+        window.on_diff_file_toggled(move |file| {
+            let named = {
+                let shown = gui.shown_diff.borrow();
+                let file = usize::try_from(file).ok();
+                let of = |shown: &Shown| {
+                    let file = shown.diff.files.get(file?)?;
+                    Some((shown.key.clone(), file.path.clone()))
+                };
+                shown.as_ref().and_then(of)
+            };
+            if let Some((key, path)) = named {
+                gui.update(|state| state.diff_file_toggled(&key, &path));
             }
         });
         let gui = self.clone();
@@ -329,26 +355,47 @@ impl Gui {
 
         let tab_width = state.tab_width();
         let reads = state.reads();
+        let closes = state.diff_closes();
+        let cwd_prefix = state.cwd_prefix().to_string();
         let inspected = state.inspected();
         let title = inspected.as_ref().map_or("", |shown| shown.title.as_str());
         window.set_inspector_title(title.into());
-        let key = inspected
+        let at = inspected
             .as_ref()
             .map(|shown| (reads, shown.key.to_string()));
-        if *self.shown_diff.borrow() != key {
-            let diff = inspected.as_ref().map_or("", |shown| shown.diff);
-            let rows = model::diff_rows(diff, tab_width);
-            window.set_diff_columns(model::columns(&rows));
-            let shown = self.shown_diff.replace(key.clone());
-            let same = |at: &Option<(u64, String)>| at.as_ref().map(|(_, row)| row.clone());
-            if same(&shown) == same(&key) {
-                // The repository read again: where it was scrolled stays.
-                update_model(&window.get_diff(), rows, |diff| window.set_diff(diff));
-            } else {
-                window.set_diff(model_of(rows));
-                // A list keeps where it was scrolled to across its models.
-                window.invoke_diff_to_top();
+        let mut held = self.shown_diff.borrow_mut();
+        let was = held.as_ref().map(|shown| (shown.reads, shown.key.clone()));
+        if was != at {
+            *held = inspected.as_ref().map(|shown| Shown {
+                reads,
+                key: shown.key.to_string(),
+                diff: diff::parse(shown.diff),
+                drawn: None,
+            });
+        }
+        drop(inspected);
+        let Some(shown) = held.as_mut() else {
+            if was.is_some() {
+                window.set_diff(model_of(Vec::new()));
             }
+            return;
+        };
+        if shown.drawn == Some(closes) {
+            return;
+        }
+        shown.drawn = Some(closes);
+        let closed = state.closed_files(&shown.key);
+        let rows = model::diff_rows(&shown.diff, &closed, &cwd_prefix, tab_width);
+        window.set_diff_columns(model::diff_columns(&rows));
+        window.set_diff_digits(model::diff_digits(&shown.diff));
+        if was.is_some_and(|(_, key)| key == shown.key) {
+            // The repository read again, or a file closed: where it was
+            // scrolled stays.
+            update_model(&window.get_diff(), rows, |diff| window.set_diff(diff));
+        } else {
+            window.set_diff(model_of(rows));
+            // A list keeps where it was scrolled to across its models.
+            window.invoke_diff_to_top();
         }
     }
 

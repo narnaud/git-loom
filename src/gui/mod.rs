@@ -2,6 +2,7 @@
 
 mod board;
 mod commands;
+mod diff;
 mod drag;
 mod forms;
 mod hunks;
