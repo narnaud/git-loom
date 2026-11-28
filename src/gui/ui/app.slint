@@ -8,7 +8,7 @@ import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
 import { Busy, Button } from "controls.slint";
 import { Icon, IconKind } from "icons.slint";
-import { DialogView, ReaderView } from "dialogs.slint";
+import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { Caption } from "frame.slint";
 import { HunkPicker } from "hunks.slint";
 
@@ -76,6 +76,8 @@ export component AppWindow inherits Window {
     in property <string> reader-title;
     in property <[TextRow]> reader-lines;
     in property <int> reader-columns;
+    // The about, which draws those lines in a panel of its own.
+    in property <bool> about-open;
 
     // The hunk picker over the panes: the files picked from, the one the
     // cursor is in, and every hunk of them all.
@@ -130,6 +132,7 @@ export component AppWindow inherits Window {
     callback dialog-toggled(index: int);
     callback log-opened();
     callback trace-opened();
+    callback about-opened();
     callback reader-closed();
     callback hunk-file-picked(index: int);
     callback hunk-file-toggled(index: int);
@@ -167,6 +170,10 @@ export component AppWindow inherits Window {
 
     public function open-reader(at-end: bool) {
         reader.open(at-end);
+    }
+
+    public function open-about() {
+        about.open();
     }
 
     public function open-picker() {
@@ -334,7 +341,7 @@ export component AppWindow inherits Window {
 
         keys := FocusScope {
             // What is over the panes keeps the keyboard.
-            focus-on-tab-navigation: !root.dialog-open && !root.reader-open && !root.picker-open;
+            focus-on-tab-navigation: !root.dialog-open && !root.reader-open && !root.about-open && !root.picker-open;
 
             key-pressed(event) => {
                 root.key-pressed(event.text) ? accept : reject
@@ -558,6 +565,19 @@ export component AppWindow inherits Window {
 
                     Button {
                         quiet: true;
+                        text: "About";
+                        clicked => {
+                            root.about-opened();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+
+                    Button {
+                        quiet: true;
                         text: "Trace";
                         clicked => {
                             root.trace-opened();
@@ -642,6 +662,16 @@ export component AppWindow inherits Window {
         title: root.reader-title;
         lines: root.reader-lines;
         columns: root.reader-columns;
+        closed => {
+            root.reader-closed();
+        }
+    }
+
+    about := AboutView {
+        y: title-bar.height + 1px;
+        height: root.height - self.y;
+        visible: root.about-open;
+        lines: root.reader-lines;
         closed => {
             root.reader-closed();
         }

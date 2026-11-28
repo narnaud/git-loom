@@ -50,6 +50,8 @@ terminal_size = "0.4"
 notify = "8.2"
 # Slint 1.19 needs Rust 1.95, above `rust-version`: only `--features gui`
 # builds it, so the CLI keeps its own minimum.
+# Used under its Royalty-free license 2.0, git-loom not being GPL: the window's
+# `About` shows the `AboutSlint` that license asks for (Spec 024).
 slint = { version = "1.19", optional = true, features = [ "raw-window-handle-06" ] }
 # The window's HWND, whose corners Windows 11 rounds.
 raw-window-handle = { version = "0.6", optional = true }

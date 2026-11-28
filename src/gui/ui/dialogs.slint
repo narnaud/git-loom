@@ -1,6 +1,6 @@
-import { ListView, ScrollView } from "std-widgets.slint";
+import { AboutSlint, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Dialog, DialogInput, TextRow } from "types.slint";
+import { Dialog, DialogInput, TextKind, TextRow } from "types.slint";
 import { TextView } from "text.slint";
 import { Area, Button, Field, Select, Tick } from "controls.slint";
 
@@ -351,6 +351,136 @@ export component ReaderView inherits Rectangle {
                         columns: root.columns;
                     }
                 }
+
+                HorizontalLayout {
+                    alignment: end;
+
+                    Button {
+                        text: "Close";
+                        clicked => {
+                            root.closed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A page named by its address, which a click opens in the browser. `Tab`
+// reaches it, and `Space` or `Enter` open it.
+component Link inherits Rectangle {
+    in property <string> url;
+
+    function open() {
+        Platform.open-url(root.url);
+    }
+
+    height: label.preferred-height;
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.url;
+    accessible-action-default => {
+        root.open();
+    }
+
+    // A click leaves the keyboard where it was.
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.open();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    label := Text {
+        x: (parent.width - self.width) / 2;
+        width: Math.min(self.preferred-width, parent.width);
+        text: root.url;
+        color: area.has-hover || keys.has-focus ? Theme.text : Theme.dim;
+        overflow: elide;
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: parent.color;
+        }
+
+        if keys.has-focus: Rectangle {
+            x: -5px;
+            y: -3px;
+            width: parent.width + 10px;
+            height: parent.height + 6px;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.open();
+            }
+        }
+    }
+}
+
+// Which git-loom this is, over what it is made with: the license Slint is
+// used under asks for that widget, reached from the window itself (Spec 024).
+export component AboutView inherits Rectangle {
+    in property <[TextRow]> lines;
+
+    callback closed();
+
+    public function open() {
+        keys.focus();
+    }
+
+    Backdrop {
+        TouchArea {
+            clicked => {
+                root.closed();
+            }
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Return {
+                root.closed();
+                return accept;
+            }
+            reject
+        }
+
+        Panel {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Math.min(340px, parent.width - 40px);
+            height: content.preferred-height;
+
+            content := VerticalLayout {
+                padding: 18px;
+                spacing: 6px;
+
+                for line in root.lines: VerticalLayout {
+                    if line.kind == TextKind.link: Link {
+                        url: line.text;
+                    }
+
+                    if line.kind != TextKind.link: Text {
+                        text: line.text;
+                        color: line.kind == TextKind.command ? Theme.text : Theme.dim;
+                        font-size: line.kind == TextKind.command ? 15px : 13px;
+                        font-weight: line.kind == TextKind.command ? 600 : 400;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                AboutSlint { }
 
                 HorizontalLayout {
                     alignment: end;

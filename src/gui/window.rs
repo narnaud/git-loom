@@ -275,6 +275,8 @@ impl Gui {
         let gui = self.clone();
         window.on_trace_opened(move || gui.update(State::open_trace));
         let gui = self.clone();
+        window.on_about_opened(move || gui.update(State::open_about));
+        let gui = self.clone();
         window.on_hunk_file_picked(move |index| {
             if let Ok(index) = usize::try_from(index) {
                 gui.update(|state| state.hunk_file_picked(index));
@@ -471,8 +473,10 @@ impl Gui {
     /// closes.
     fn sync_over(&self, window: &AppWindow, state: &State) {
         let reader = state.reader();
-        let reader_open = reader.is_some();
-        window.set_reader_open(reader_open);
+        // The about has a panel of its own, which draws its lines.
+        let about = reader == Some(&Reader::About);
+        window.set_about_open(about);
+        window.set_reader_open(reader.is_some() && !about);
         let log = state.log();
         let grown = (log.len(), log.last().map_or(0, |entry| entry.lines.len()));
         let built = match reader {
@@ -484,6 +488,7 @@ impl Gui {
                 Reader::Log => ("Log", model::log_rows(log)),
                 Reader::Trace { path, content } => ("Trace", model::trace_rows(path, content)),
                 Reader::Help => ("Help", model::help_rows()),
+                Reader::About => ("About", model::about_rows()),
             };
             window.set_reader_title(title.into());
             window.set_reader_columns(model::columns(&rows));
@@ -532,6 +537,7 @@ impl Gui {
             // It took the keyboard as it opened.
             Top::Dialog => {}
             Top::Picker => window.invoke_open_picker(),
+            Top::Reader if about => window.invoke_open_about(),
             // The help reads from its top, what was logged from its end.
             Top::Reader => window.invoke_open_reader(reader != Some(&Reader::Help)),
             Top::Panes => window.invoke_focus_panes(),

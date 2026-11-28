@@ -58,6 +58,8 @@ pub(crate) enum Reader {
         content: String,
     },
     Help,
+    /// What the window is and is made with (Spec 024).
+    About,
 }
 
 /// A line of the status bar.
@@ -968,6 +970,10 @@ impl State {
 
     pub(crate) fn open_help(&mut self) {
         self.open_reader(Reader::Help);
+    }
+
+    pub(crate) fn open_about(&mut self) {
+        self.open_reader(Reader::About);
     }
 
     pub(crate) fn close_reader(&mut self) {
