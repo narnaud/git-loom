@@ -10,3 +10,4 @@ src/completions/*.fish text eol=lf
 # Demo scripts run under bash, which chokes on a CR outside Git Bash.
 docs/demo/** text eol=lf
 *.mp4 binary
+*.ttf binary

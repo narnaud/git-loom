@@ -95,7 +95,7 @@ export component ChangesView inherits Rectangle {
                 Text {
                     text: "Local changes";
                     color: Theme.text;
-                    font-weight: 700;
+                    font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -230,7 +230,7 @@ export component ChangesView inherits Rectangle {
                         text: change.path;
                         color: change.kind == ChangeKind.conflicted ? Theme.removed : Theme.text;
                         font-size: 12px;
-                        font-weight: change.kind == ChangeKind.conflicted ? 700 : 400;
+                        font-weight: change.kind == ChangeKind.conflicted ? 600 : 400;
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;

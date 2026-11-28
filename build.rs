@@ -1,9 +1,12 @@
 fn main() {
-    // One fixed widget style, so the window looks the same on every platform.
+    // One fixed widget style, and the font inside the executable, so the
+    // window looks the same on every platform.
     #[cfg(feature = "gui")]
     slint_build::compile_with_config(
         "src/gui/ui/app.slint",
-        slint_build::CompilerConfiguration::new().with_style("fluent".into()),
+        slint_build::CompilerConfiguration::new()
+            .with_style("fluent".into())
+            .embed_resources(slint_build::EmbedResourcesKind::EmbedFiles),
     )
     .expect("the Slint UI failed to compile");
 

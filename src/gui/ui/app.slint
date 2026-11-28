@@ -1,5 +1,6 @@
 // The windows of git-loom-gui.
 
+import "fonts/Inter.ttf";
 import { Button, Palette, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
@@ -193,6 +194,8 @@ export component AppWindow inherits Window {
     }
 
     title: root.repository + " — git-loom";
+    default-font-family: "Inter";
+    default-font-size: 13px;
     preferred-width: 1280px;
     preferred-height: 760px;
     // The local changes, the board and the inspector at their narrowest,
@@ -233,7 +236,7 @@ export component AppWindow inherits Window {
                     text: root.heading;
                     color: Theme.text;
                     font-size: 15px;
-                    font-weight: 700;
+                    font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -713,6 +716,8 @@ export component ErrorWindow inherits Window {
     callback dismissed();
 
     title: "git-loom";
+    default-font-family: "Inter";
+    default-font-size: 13px;
     width: 460px;
     background: Palette.background;
 
