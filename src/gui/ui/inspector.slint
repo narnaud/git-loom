@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { MenuEntry, TextRow } from "types.slint";
 import { TextView } from "text.slint";
-import { Button } from "controls.slint";
+import { Button, More } from "controls.slint";
 
 // The inspector's pane: one piece, named, the commands of the selection,
 // and the piece's diff.
@@ -19,6 +19,9 @@ export component InspectorView inherits Rectangle {
 
     // The command `id` was clicked.
     callback command(id: int);
+    // Its button asks for the menu of the selection, at `x`, `y` of the
+    // window.
+    callback menu-asked(x: length, y: length);
 
     // Back to the top of the diff, for another piece's.
     public function to-top() {
@@ -48,13 +51,22 @@ export component InspectorView inherits Rectangle {
 
                 Text {
                     x: 14px;
-                    width: parent.width - 28px;
+                    width: parent.width - 28px - 30px;
                     height: parent.height;
                     text: root.title;
                     color: Theme.text;
                     font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+
+                More {
+                    x: parent.width - self.width - 14px;
+                    y: (parent.height - self.height) / 2;
+                    enabled: !root.busy;
+                    clicked(x, y) => {
+                        root.menu-asked(x, y);
+                    }
                 }
             }
 

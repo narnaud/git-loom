@@ -1,6 +1,6 @@
 // Small stroked icons, drawn rather than typed: the UI font has no glyph for
 // most of them. Each is drawn in a box of 24, `size` wide.
-export enum IconKind { none, chevron-right, chevron-down, check, up, cross, asterisk, pull, branch, plus, merge }
+export enum IconKind { none, chevron-right, chevron-down, check, up, cross, asterisk, pull, branch, plus, merge, more }
 
 export component Icon inherits Rectangle {
     in property <IconKind> kind;
@@ -32,6 +32,7 @@ export component Icon inherits Rectangle {
             : root.kind == IconKind.branch ? "M 6 3 L 6 15 M 18 9 A 9 9 0 0 1 9 18 M 18 3 A 3 3 0 1 0 18 9 A 3 3 0 1 0 18 3 M 6 15 A 3 3 0 1 0 6 21 A 3 3 0 1 0 6 15"
             : root.kind == IconKind.plus ? "M 5 12 L 19 12 M 12 5 L 12 19"
             : root.kind == IconKind.merge ? "M 6 21 L 6 9 A 9 9 0 0 0 15 18 M 6 3 A 3 3 0 1 0 6 9 A 3 3 0 1 0 6 3 M 18 15 A 3 3 0 1 0 18 21 A 3 3 0 1 0 18 15"
+            : root.kind == IconKind.more ? "M 4 12 A 1 1 0 1 0 6 12 A 1 1 0 1 0 4 12 M 11 12 A 1 1 0 1 0 13 12 A 1 1 0 1 0 11 12 M 18 12 A 1 1 0 1 0 20 12 A 1 1 0 1 0 18 12"
             : "";
     }
 }

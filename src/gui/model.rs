@@ -604,6 +604,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         "Commands",
         &[
             ("Right click", "The menu of the selection"),
+            ("⋯", "That menu, from the inspector"),
             (
                 "Buttons",
                 "The bar's, the trunk's, the inspector's, and those over the local changes",

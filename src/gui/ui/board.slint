@@ -69,7 +69,6 @@ component Tint inherits Rectangle {
 component PieceVisual inherits Rectangle {
     in property <Piece> data;
     in property <bool> hovered;
-
     callback toggle();
 
     property <bool> onto: data.landing != "";

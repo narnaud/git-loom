@@ -86,6 +86,26 @@ impl Cmd {
         Cmd::ALL.get(index).copied()
     }
 
+    /// Whether it asks something before it runs: it is named with a `…`
+    /// then, and a stray click on it costs nothing.
+    fn asks(self) -> bool {
+        matches!(
+            self,
+            Cmd::Commit
+                | Cmd::CommitHunks
+                | Cmd::Reword
+                | Cmd::Branch
+                | Cmd::Split
+                | Cmd::SplitHunks
+                | Cmd::FoldInto
+                | Cmd::FoldHunksInto
+                | Cmd::Move
+                | Cmd::TakeRemote
+                | Cmd::Merge
+                | Cmd::Abort
+        )
+    }
+
     /// The loom command it runs, which says why it refuses.
     fn name(self) -> &'static str {
         match self {
@@ -216,6 +236,9 @@ const PAUSED_BUTTONS: [(Cmd, &str); 3] = [
     (Cmd::Abort, "Abort…"),
 ];
 
+/// How many buttons the inspector has, at most.
+const INSPECTOR_BUTTONS: usize = 3;
+
 /// What the trunk offers over its first branch, whatever is selected.
 const TRUNK: [(Cmd, &str); 2] = [
     (Cmd::Branch, "New branch…"),
@@ -245,11 +268,25 @@ impl State {
         menu
     }
 
-    /// The buttons of the inspector: what the menu of the selection holds
-    /// that the selection takes.
+    /// The buttons of the inspector: the first commands of the selection's
+    /// menu that ask before they run, so that a stray click on one
+    /// costs nothing; every command of a paused operation, which the buttons
+    /// over its files are too.
     pub(crate) fn actions(&self) -> Vec<Entry> {
         let entries = self.menu().into_iter().flatten();
-        entries.filter(|entry| entry.enabled).collect()
+        if self.paused.is_some() {
+            return entries.collect();
+        }
+        let asking = entries.filter(|entry| entry.cmd.asks());
+        asking.take(INSPECTOR_BUTTONS).collect()
+    }
+
+    /// A button asks for the menu of the selection as it is. False when it
+    /// opens none, as [`State::row_menu`].
+    pub(crate) fn selection_menu(&mut self) -> bool {
+        let opens = !self.held() && !self.menu().is_empty();
+        self.menu_reads = opens.then_some(self.reads());
+        opens
     }
 
     /// The buttons over the local changes: the commit buttons, which take

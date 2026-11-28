@@ -91,6 +91,8 @@ export component AppWindow inherits Window {
     callback row-pressed(row: int, control: bool, shift: bool);
     // The right button did, at `x`, `y` of the window.
     callback row-menu(row: int, x: length, y: length);
+    // A button asks for the menu of the selection as it is, there.
+    callback selection-menu(x: length, y: length);
     // The left button was let go on it, with no drag.
     callback row-released(row: int);
     // A line of the local changes pane was double-clicked.
@@ -451,6 +453,10 @@ export component AppWindow inherits Window {
                 placeholder: root.pieces.length > 0 ? "Select a branch, a commit or a file to see its diff." : "";
                 command(id) => {
                     root.command(id);
+                }
+                menu-asked(x, y) => {
+                    keys.focus();
+                    root.selection-menu(x, y);
                 }
             }
 
