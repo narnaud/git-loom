@@ -91,13 +91,13 @@ component PieceVisual inherits Rectangle {
             height: data.line;
             padding-left: 10px;
             padding-right: 5px;
-            spacing: 10px;
+            spacing: 5px;
 
-            Text {
-                text: data.sid;
+            // What kind of change it is, less than what it does.
+            if data.lead != "": Text {
+                text: data.lead;
                 color: Theme.dim;
-                font-family: Theme.mono-family;
-                font-size: 12px;
+                font-size: 13px;
                 vertical-alignment: center;
             }
 
@@ -110,16 +110,12 @@ component PieceVisual inherits Rectangle {
                 horizontal-stretch: 1;
             }
 
-            // In place of what it holds, which leaves its subject the room.
             if root.onto: VerticalLayout {
                 alignment: center;
 
                 Landing {
                     text: data.landing;
                 }
-            }
-            if !root.onto: Hint {
-                text: data.hint;
             }
 
             if data.expandable: Fold {

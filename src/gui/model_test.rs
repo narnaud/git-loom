@@ -107,21 +107,59 @@ fn find<'a>(pieces: &'a [Piece], reading: &str) -> &'a Piece {
 }
 
 #[test]
-fn a_card_reads_the_short_id_the_subject_and_the_file_count_of_its_commit() {
+fn a_card_reads_the_subject_of_its_commit_and_nothing_else() {
     let state = state();
     let pieces = pieces(&state);
 
     let card = find(&pieces, "Second on b");
 
     assert_eq!(card.kind, Kind::Card);
-    let sid = state.rows().iter().find_map(|row| match &row.kind {
-        RowKind::Commit { message, .. } if message == "Second on b" => Some(row.sid.clone()),
-        _ => None,
-    });
-    assert_eq!(Some(card.sid.to_string()), sid);
-    assert!(!card.sid.is_empty());
-    assert_eq!(card.hint, "2 files");
-    assert_eq!(find(&pieces, "First on b").hint, "1 file");
+    assert_eq!(
+        (card.lead.as_str(), card.sid.as_str(), card.hint.as_str()),
+        ("", "", ""),
+        "neither a short ID nor a count of files"
+    );
+}
+
+#[test]
+fn a_card_sets_the_prefix_of_a_conventional_subject_apart() {
+    let mut info = info();
+    info.commits[0].message = "feat(stats): report the longest word".to_string();
+    let pieces = pieces(&state_of(info));
+
+    let card = find(&pieces, "report the longest word");
+
+    assert_eq!(
+        (card.kind, card.lead.as_str()),
+        (Kind::Card, "feat(stats):")
+    );
+}
+
+#[test]
+fn a_subject_has_a_prefix_as_conventional_commits_do_or_none() {
+    assert_eq!(
+        conventional("fix: split on tabs"),
+        ("fix:", "split on tabs")
+    );
+    assert_eq!(
+        conventional("feat(gui)!: drop it"),
+        ("feat(gui)!:", "drop it")
+    );
+    assert_eq!(
+        conventional("refactor!: move it"),
+        ("refactor!:", "move it")
+    );
+    for plain in [
+        "Report the longest word",
+        "Merge branch 'a': conflicts",
+        "fix(a b): a scope with a space",
+        "fix(: an open scope",
+        "see: ",
+        ": nothing before it",
+        "fix:no space after it",
+    ] {
+        assert_eq!(conventional(plain), ("", plain), "{plain}");
+    }
 }
 
 #[test]
