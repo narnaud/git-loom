@@ -216,8 +216,9 @@ const PAUSED_BUTTONS: [(Cmd, &str); 3] = [
     (Cmd::Abort, "Abort…"),
 ];
 
-/// What the bar offers, whatever is selected.
-const BAR: [(Cmd, &str); 2] = [
+/// What the bar offers, whatever is selected: the first in its middle.
+const BAR: [(Cmd, &str); 3] = [
+    (Cmd::Update, "Update"),
     (Cmd::Branch, "New branch…"),
     (Cmd::Merge, "Merge a branch…"),
 ];
