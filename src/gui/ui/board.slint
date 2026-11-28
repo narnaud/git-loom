@@ -1,8 +1,8 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Piece, PieceKind, BoardLine, Strand, Remote, DragRole, Beside } from "types.slint";
+import { Piece, PieceKind, BoardLine, Strand, Remote, DragRole, Beside, MenuEntry } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
-import { Grip, Landing } from "controls.slint";
+import { Button, Grip, Landing } from "controls.slint";
 
 // The name of a branch, as the pieces heading something write it.
 component Name inherits Text {
@@ -262,6 +262,10 @@ export component BoardView inherits Rectangle {
     // A drag is going on, and where it would put a commit beside a card.
     in property <bool> dragging;
     in property <Beside> beside;
+    // What the trunk offers over its first branch, and whether a command
+    // runs: no other starts.
+    in property <[MenuEntry]> trunk-buttons;
+    in property <bool> busy;
 
     callback resized(room: length);
     // The piece standing for `row` is to open, or to close.
@@ -280,6 +284,8 @@ export component BoardView inherits Rectangle {
     callback drag-cancelled();
     // It scrolled, so what is under the pointer changed.
     callback scrolled();
+    // The button of the trunk for the command `id` was clicked.
+    callback command(id: int);
 
     // Scroll by the turn of a wheel, as far as the board goes.
     public function scroll-by(dx: length, dy: length) {
@@ -321,7 +327,8 @@ export component BoardView inherits Rectangle {
             // What a node is set off against: a branch's are in its frame.
             property <color> ground: line.color < 0 ? Theme.board : Theme.frame;
             property <bool> frame: line.strand == Strand.frame;
-            property <bool> ring: line.strand == Strand.ring;
+            property <bool> slot: line.strand == Strand.slot;
+            property <bool> ring: self.slot || line.strand == Strand.ring;
             property <bool> node: self.ring || line.strand == Strand.bead;
             // A frame is round where its stack starts and ends.
             property <length> top-radius: self.frame ? (line.first ? 10px : 0) : line.w / 2;
@@ -337,7 +344,7 @@ export component BoardView inherits Rectangle {
             border-top-right-radius: self.top-radius;
             border-bottom-right-radius: self.bottom-radius;
             border-bottom-left-radius: self.bottom-radius;
-            border-width: self.frame ? 1px : self.ring ? 2.5px : self.node ? 2px : 0;
+            border-width: self.frame ? 1px : self.slot ? 1.5px : self.ring ? 2.5px : self.node ? 2px : 0;
             border-color: self.frame ? Theme.frame-edge : self.ring ? self.ink : self.ground;
             background: self.frame ? Theme.frame : self.ring ? self.ground : self.ink;
         }
@@ -387,6 +394,26 @@ export component BoardView inherits Rectangle {
                 hovered: parent.has-hover && !root.dragging;
                 toggle => {
                     root.toggled(piece.row);
+                }
+            }
+
+            // Where the branch made or merged shows: no row to select.
+            if piece.kind == PieceKind.slot: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+
+                for entry[index] in root.trunk-buttons: VerticalLayout {
+                    alignment: center;
+
+                    Button {
+                        quiet: index > 0;
+                        icon: index == 0 ? IconKind.plus : IconKind.merge;
+                        text: entry.title;
+                        enabled: entry.enabled && !root.busy;
+                        clicked => {
+                            root.command(entry.id);
+                        }
+                    }
                 }
             }
         }

@@ -28,6 +28,7 @@ fn rows_with_open(info: RepoInfo, open: &[u8]) -> Vec<Row> {
 fn text(rows: &[Row], piece: &Piece) -> String {
     match (piece.kind, piece.row.map(|row| &rows[row].kind)) {
         (PieceKind::Tip, None) => "tip".to_string(),
+        (PieceKind::Slot, None) => "slot".to_string(),
         (PieceKind::Base, Some(RowKind::Upstream { .. })) => "base".to_string(),
         (PieceKind::Card, Some(RowKind::Commit { message, .. })) => message.clone(),
         (PieceKind::Tag, Some(RowKind::BranchName { name, .. })) => name.clone(),
@@ -36,9 +37,11 @@ fn text(rows: &[Row], piece: &Piece) -> String {
     }
 }
 
-/// The pieces, top down.
+/// The pieces standing for the tree and the two ends of the trunk, top
+/// down.
 fn reading(rows: &[Row], board: &Board) -> Vec<String> {
-    let mut pieces: Vec<&Piece> = board.pieces.iter().collect();
+    let of_tree = |piece: &&Piece| piece.kind != PieceKind::Slot;
+    let mut pieces: Vec<&Piece> = board.pieces.iter().filter(of_tree).collect();
     pieces.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
     pieces.into_iter().map(|p| text(rows, p)).collect()
 }
@@ -108,6 +111,38 @@ fn the_board_reads_top_down_as_the_tree_does() {
             "base",
         ]
     );
+}
+
+#[test]
+fn a_branch_is_made_from_a_row_of_the_trunk_over_the_first_branch() {
+    let rows = rows_of(info());
+    let board = Board::layout(&rows, ROOM);
+
+    let slot = rect_of(&rows, &board, "slot");
+    let over = |text: &str| slot.y + slot.h <= rect_of(&rows, &board, text).y;
+    assert!(
+        rect_of(&rows, &board, "Loose").y < slot.y,
+        "under the loose"
+    );
+    assert!(over("feature-b") && over("feature-a") && over("base"));
+    let frame = frames(&board)[0].rect;
+    assert_eq!((slot.x, slot.w), (frame.x, frame.w));
+    let hollow = lines(&board, |kind| matches!(kind, LineKind::Slot));
+    assert_eq!(hollow.len(), 1);
+    assert_eq!(
+        center(hollow[0].rect),
+        (trunk_x(&board), slot.y + slot.h / 2.0),
+        "on the trunk, beside it"
+    );
+    let (x, y) = center(slot);
+    assert_eq!(board.hit(x, y), None, "it stands for no row");
+
+    let bare = rows_of(base_info());
+    let board = Board::layout(&bare, ROOM);
+    let slot = rect_of(&bare, &board, "slot");
+    let tip = rect_of(&bare, &board, "tip");
+    let base = rect_of(&bare, &board, "base");
+    assert!(tip.y < slot.y && slot.y + slot.h <= base.y, "over the base");
 }
 
 #[test]
@@ -598,6 +633,7 @@ fn a_name_right_under_a_commit_no_branch_owns_starts_a_stack_of_its_own() {
         [
             PieceKind::Tip,
             PieceKind::Card,
+            PieceKind::Slot,
             PieceKind::Tag,
             PieceKind::Card,
             PieceKind::Base
@@ -616,6 +652,10 @@ fn an_empty_board_keeps_its_trunk_and_the_names_at_its_ends() {
     let board = Board::layout(&rows, ROOM);
 
     assert_eq!(reading(&rows, &board), ["tip", "base"]);
-    assert_eq!(board.lines.len(), 3, "the trunk and the node at each end");
+    assert_eq!(
+        board.lines.len(),
+        4,
+        "the trunk, the node at each end and the slot's"
+    );
     assert!(level(&rows, &board, "tip") < level(&rows, &board, "base"));
 }

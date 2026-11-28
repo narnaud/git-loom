@@ -216,9 +216,8 @@ const PAUSED_BUTTONS: [(Cmd, &str); 3] = [
     (Cmd::Abort, "Abort…"),
 ];
 
-/// What the bar offers, whatever is selected: the first in its middle.
-const BAR: [(Cmd, &str); 3] = [
-    (Cmd::Update, "Update"),
+/// What the trunk offers over its first branch, whatever is selected.
+const TRUNK: [(Cmd, &str); 2] = [
     (Cmd::Branch, "New branch…"),
     (Cmd::Merge, "Merge a branch…"),
 ];
@@ -290,17 +289,23 @@ impl State {
         header.into_iter().collect()
     }
 
-    /// The buttons of the bar, greyed out while something lies over the
-    /// panes and leaves it bare.
-    pub(crate) fn bar(&self) -> Vec<Entry> {
-        let covered = self.covered();
-        BAR.iter()
-            .map(|&(cmd, title)| {
-                let mut entry = self.entry(cmd, title);
-                entry.enabled &= !covered;
-                entry
-            })
-            .collect()
+    /// `Update`, in the bar whatever is selected: greyed out while something
+    /// lies over the panes and leaves the bar bare.
+    pub(crate) fn update_button(&self) -> Entry {
+        let mut entry = self.entry(Cmd::Update, "Update");
+        entry.enabled &= !self.covered();
+        entry
+    }
+
+    /// The buttons of the trunk, which take nothing of the selection: a
+    /// branch is made at the base.
+    pub(crate) fn trunk(&self) -> Vec<Entry> {
+        let entry = |&(cmd, title)| Entry {
+            cmd,
+            title,
+            enabled: self.make(cmd, &[]).is_ok(),
+        };
+        TRUNK.iter().map(entry).collect()
     }
 
     fn entry(&self, cmd: Cmd, title: &'static str) -> Entry {
@@ -382,6 +387,20 @@ impl State {
     /// once, if any. Tests go through this.
     pub(super) fn prepare(&mut self, cmd: Cmd) -> Option<Action> {
         let made = self.make(cmd, &self.selection());
+        self.take(cmd, made)
+    }
+
+    /// A button of the trunk: `cmd` on nothing of the selection.
+    pub(crate) fn trunk_command(&mut self, cmd: Cmd) {
+        if let Some(action) = self.prepare_trunk(cmd) {
+            self.start(action);
+        }
+    }
+
+    /// [`State::trunk_command`] short of running anything, as
+    /// [`State::prepare`].
+    pub(super) fn prepare_trunk(&mut self, cmd: Cmd) -> Option<Action> {
+        let made = self.make(cmd, &[]);
         self.take(cmd, made)
     }
 
@@ -500,7 +519,7 @@ impl State {
                 },
                 _ => Err("one commit or branch at a time"),
             },
-            // On the commit or branch selected, else at the base.
+            // On the commit or branch of `rows`, else at the base.
             Cmd::Branch => match rows {
                 [row] => Ok(commands::branch_base(&self.snapshot.info, row).0),
                 [] => Ok(None),

@@ -88,6 +88,9 @@ pub(crate) enum PieceKind {
     Chip,
     /// The upstream, naming the base the line ends at.
     Base,
+    /// Where a branch is made or merged: a row of the trunk, standing for no
+    /// row of the tree, where a branch made at the base shows (Spec 001).
+    Slot,
 }
 
 /// Something the board names, placed on it. A name starts at the left edge
@@ -95,7 +98,7 @@ pub(crate) enum PieceKind {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Piece {
     pub kind: PieceKind,
-    /// Index of its row in the tree, which has none for the tip.
+    /// Index of its row in the tree, which has none for the tip and the slot.
     pub row: Option<usize>,
     pub rect: Rect,
 }
@@ -110,6 +113,8 @@ pub(crate) enum LineKind {
     /// Where a line starts: a branch name on its thread, the integration
     /// tip on the trunk.
     Ring,
+    /// The trunk beside the slot: hollow, no commit being there yet.
+    Slot,
     /// The card of one branch. In a stack only the first has its top corners
     /// and only the last its bottom ones: the rest is joined.
     Frame { first: bool, last: bool },
@@ -272,6 +277,13 @@ impl Board {
         let mut threads = Vec::new();
         let mut nodes = vec![node(LineKind::Ring, trunk, TIP, NODE, None)];
         let mut y = TOP;
+        // Over the first branch, else over the base.
+        let slot = |board: &mut Board, nodes: &mut Vec<Line>, y: &mut f32| {
+            board.place(PieceKind::Slot, None, left, *y, frame_w, HEAD_H);
+            nodes.push(node(LineKind::Slot, trunk, *y + HEAD_H / 2.0, NODE, None));
+            *y += HEAD_H + BLOCK_GAP;
+        };
+        let mut slotted = false;
         for block in &blocks {
             let sections = match block {
                 Block::Loose(cards) => {
@@ -284,6 +296,9 @@ impl Board {
                 }
                 Block::Stack(sections) => sections,
             };
+            if !std::mem::replace(&mut slotted, true) {
+                slot(&mut board, &mut nodes, &mut y);
+            }
             if sections.iter().any(|section| section.owns) {
                 let level = y + HEAD_PAD + HEAD_H / 2.0;
                 nodes.push(node(LineKind::Bead, trunk, level, NODE, None));
@@ -335,6 +350,9 @@ impl Board {
             y += BLOCK_GAP;
         }
 
+        if !slotted {
+            slot(&mut board, &mut nodes, &mut y);
+        }
         let base = y + HEAD_H / 2.0;
         if upstream.is_some() {
             board.place(PieceKind::Base, upstream, left, y, frame_w, HEAD_H);
@@ -367,7 +385,7 @@ impl Board {
     /// The piece at (`x`, `y`). A card also takes half the room over and
     /// under it, which with its edges is where a commit goes between it and
     /// the next; a file is the card it is in, as nothing lands on a file; the
-    /// tip, standing for no row, is nothing.
+    /// tip and the slot, standing for no row, are nothing.
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         self.find(x, y, false)
     }

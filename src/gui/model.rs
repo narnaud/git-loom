@@ -183,6 +183,7 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
             PieceKind::Card => Kind::Card,
             PieceKind::Chip => Kind::Chip,
             PieceKind::Base => Kind::Base,
+            PieceKind::Slot => Kind::Slot,
         },
         row: placed.row.map_or(-1, |index| index as i32),
         x: placed.rect.x,
@@ -196,7 +197,9 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
         ..Default::default()
     };
     let Some(row) = placed.row.map(|index| &state.rows()[index]) else {
-        out.title = state.integration_branch().into();
+        if placed.kind == PieceKind::Tip {
+            out.title = state.integration_branch().into();
+        }
         return out;
     };
     out.expandable = row.expandable;
@@ -270,6 +273,7 @@ fn line(drawn: &board::Line) -> BoardLine {
             LineKind::Thread => Strand::Thread,
             LineKind::Bead => Strand::Bead,
             LineKind::Ring => Strand::Ring,
+            LineKind::Slot => Strand::Slot,
             LineKind::Frame { .. } => Strand::Frame,
         },
         x: drawn.rect.x,
@@ -355,7 +359,7 @@ pub(crate) fn buttons(entries: &[Entry]) -> Vec<MenuEntry> {
     entries.iter().map(button).collect()
 }
 
-fn button(entry: &Entry) -> MenuEntry {
+pub(crate) fn button(entry: &Entry) -> MenuEntry {
     MenuEntry {
         id: entry.cmd.id(),
         title: entry.title.into(),
@@ -594,7 +598,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Right click", "The menu of the selection"),
             (
                 "Buttons",
-                "The bar's, the inspector's, and those over the local changes",
+                "The bar's, the trunk's, the inspector's, and those over the local changes",
             ),
             (
                 "Drag",

@@ -37,13 +37,13 @@ export struct ChangeRow {
 export enum Remote { none, synced, different, gone }
 
 // What a piece of the board stands for; mirrors `board::PieceKind`.
-export enum PieceKind { tip, tag, card, chip, base }
+export enum PieceKind { tip, tag, card, chip, base, slot }
 
 // Something the board names, placed on it.
 export struct Piece {
     kind: PieceKind,
     // Index of its row in the tree, which every callback names it by; -1
-    // for the tip, which has none.
+    // for the tip and the slot, which have none.
     row: int,
     x: length,
     y: length,
@@ -83,7 +83,7 @@ export struct Beside {
 }
 
 // What a line of the board draws; mirrors `board::LineKind`.
-export enum Strand { thread, bead, ring, frame }
+export enum Strand { thread, bead, ring, frame, slot }
 
 // Something the board draws without naming it.
 export struct BoardLine {
