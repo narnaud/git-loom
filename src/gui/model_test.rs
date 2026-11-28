@@ -483,6 +483,26 @@ fn viewed(closed: &[&str], cwd_prefix: &str) -> Vec<DiffRow> {
 }
 
 #[test]
+fn a_file_with_lines_under_its_header_says_where_it_starts_and_ends() {
+    let rows = viewed(&[], "");
+    assert_eq!(rows[3].kind, DiffKind::File);
+
+    let heads = diff_heads(&rows);
+
+    let read: Vec<_> = (heads.iter())
+        .map(|head| (head.data.text.as_str(), head.top, head.bottom))
+        .collect();
+    // Its header, a band and five lines.
+    assert_eq!(
+        read,
+        [("a.rs", 3, 10)],
+        "not the renamed file, a header alone"
+    );
+    assert!(diff_heads(&viewed(&["src/a.rs"], "")).is_empty(), "closed");
+    assert!(diff_heads(&[]).is_empty());
+}
+
+#[test]
 fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
     let rows = viewed(&[], "");
 

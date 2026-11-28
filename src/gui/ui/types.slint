@@ -152,6 +152,14 @@ export struct DiffRow {
     cursor: bool,
 }
 
+// A file of the diff viewer with lines under its header: the row that
+// heads it, the row it starts at and the one it ends before.
+export struct DiffHead {
+    data: DiffRow,
+    top: int,
+    bottom: int,
+}
+
 // A command as a menu, the inspector, the bar or the commit buttons offer
 // it; `id` names it, -1 for the line between two groups of a menu.
 export struct MenuEntry {
