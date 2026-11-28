@@ -134,7 +134,9 @@ fn a_tag_reads_the_name_of_its_branch_and_how_it_stands_against_its_remote() {
     let unpushed = find(&pieces, "feature-b");
 
     assert_eq!((pushed.kind, pushed.remote), (Kind::Tag, Remote::Synced));
+    assert_eq!(pushed.standing, "pushed");
     assert_eq!(unpushed.remote, Remote::None);
+    assert_eq!(unpushed.standing, "", "never pushed");
 }
 
 #[test]
@@ -144,10 +146,24 @@ fn a_tag_tells_a_branch_ahead_of_its_remote_from_one_whose_remote_is_gone() {
         branch("ahead", 0xAA, Some(RemoteStatus::Different)),
         branch("orphan", 0xAA, Some(RemoteStatus::Gone)),
     ];
-    let pieces = pieces(&state_of(info));
+    let mut state = state_of(info);
+    let standing = |state: &State, name: &str| {
+        let pieces = pieces(state);
+        let tag = find(&pieces, name);
+        (tag.remote, tag.standing.to_string())
+    };
 
-    assert_eq!(find(&pieces, "ahead").remote, Remote::Different);
-    assert_eq!(find(&pieces, "orphan").remote, Remote::Gone);
+    let apart = (Remote::Different, "to push".to_string());
+    assert_eq!(standing(&state, "ahead"), apart, "not counted");
+    let gone = (Remote::Gone, "remote gone".to_string());
+    assert_eq!(standing(&state, "orphan"), gone);
+
+    state.unpushed.insert("ahead".to_string(), 2);
+    let ahead = (Remote::Different, "2 to push".to_string());
+    assert_eq!(standing(&state, "ahead"), ahead);
+    state.unpushed.insert("ahead".to_string(), 0);
+    let behind = (Remote::Behind, "behind its remote".to_string());
+    assert_eq!(standing(&state, "ahead"), behind, "nothing of its own");
 }
 
 #[test]

@@ -216,12 +216,20 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
                 0 => "no commits".into(),
                 owned => counted(owned, "commit").into(),
             };
-            out.remote = match remote {
-                Some(RemoteStatus::Synced) => Remote::Synced,
-                Some(RemoteStatus::Different) => Remote::Different,
-                Some(RemoteStatus::Gone) => Remote::Gone,
-                None => Remote::None,
+            let (remote, standing) = match (remote, state.unpushed(name)) {
+                (Some(RemoteStatus::Synced), _) => (Remote::Synced, "pushed".to_string()),
+                (Some(RemoteStatus::Different), Some(0)) => {
+                    (Remote::Behind, "behind its remote".to_string())
+                }
+                (Some(RemoteStatus::Different), Some(count)) => {
+                    (Remote::Different, format!("{count} to push"))
+                }
+                (Some(RemoteStatus::Different), None) => (Remote::Different, "to push".to_string()),
+                (Some(RemoteStatus::Gone), _) => (Remote::Gone, "remote gone".to_string()),
+                (None, _) => (Remote::None, String::new()),
             };
+            out.remote = remote;
+            out.standing = standing.into();
         }
         RowKind::Commit {
             message,
