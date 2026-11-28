@@ -1,6 +1,7 @@
 //! The local changes, the board and diff text as the window's models hold
 //! them.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -12,16 +13,18 @@ use crate::core::ui::Level;
 use crate::git::raw_text;
 use crate::gui::board::{self, Edge, PieceKind};
 use crate::gui::commands::Entry;
+use crate::gui::diff::{Change, Diff, LineKind as DiffLine};
 use crate::gui::drag::{Hit, Role, Zone};
 use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
 use crate::gui::state::State;
 use crate::gui::ui::{
-    self, ChangeKind, ChangeRow, Chip, Choice, Dialog, DialogInput, DragRole, HunkFile, HunkLine,
-    LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote, TextKind, TextRow, Tone,
+    self, ChangeKind, ChangeRow, Chip, Choice, Dialog, DialogInput, DiffKind, DiffRow, DragRole,
+    HunkFile, HunkLine, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote,
+    TextKind, TextRow, Tone,
 };
 use crate::session::action::LogEntry;
-use crate::session::diff_text::{self, DiffLine, expand_tabs};
+use crate::session::diff_text::expand_tabs;
 use crate::session::paused::PausedState;
 use crate::session::snapshot::CommitDest;
 use crate::session::tree::RowKind;
@@ -303,24 +306,103 @@ fn counted(count: usize, what: &str) -> String {
     }
 }
 
-/// Diff text as the lines the window colors, each tab shown as `tab_width`
-/// spaces.
-pub(crate) fn diff_rows(text: &str, tab_width: usize) -> Vec<TextRow> {
-    let lines = diff_text::classify(text);
-    let rows = lines.map(|(kind, raw)| TextRow {
-        text: expand_tabs(raw, tab_width).into(),
-        kind: match kind {
-            DiffLine::FileHeader => TextKind::FileHeader,
-            DiffLine::Index => TextKind::Index,
-            DiffLine::Added => TextKind::Added,
-            DiffLine::Removed => TextKind::Removed,
-            DiffLine::HunkHeader => TextKind::HunkHeader,
-            DiffLine::Context => TextKind::Context,
-            DiffLine::CommitLine => TextKind::CommitLine,
-            DiffLine::CommitHeader => TextKind::CommitHeader,
-        },
-    });
-    rows.collect()
+/// The rows of the diff viewer for `diff`, each one line high: what leads it
+/// line by line, then each file under its header, the hunks of those at the
+/// `closed` paths left out. Paths are relative to `cwd_prefix`, each tab is
+/// `tab_width` spaces.
+pub(crate) fn diff_rows(
+    diff: &Diff,
+    closed: &HashSet<String>,
+    cwd_prefix: &str,
+    tab_width: usize,
+) -> Vec<DiffRow> {
+    let row = |kind, text: &str| DiffRow {
+        kind,
+        text: expand_tabs(text, tab_width).into(),
+        ..Default::default()
+    };
+    let shown = |path: &str| repo::cwd_relative_path(path, cwd_prefix);
+    let number = |at: Option<usize>| at.map_or(String::new(), |at| at.to_string());
+    let mut rows = Vec::new();
+    for line in &diff.lead {
+        rows.push(DiffRow {
+            // The line naming the commit, over what it says.
+            dim: line.starts_with("commit "),
+            ..row(DiffKind::Text, line)
+        });
+    }
+    for (index, file) in diff.files.iter().enumerate() {
+        if !rows.is_empty() {
+            rows.push(row(DiffKind::Gap, ""));
+        }
+        let (added, removed) = file.counts();
+        let from = file.from.as_ref().map(|from| match file.change {
+            Change::Copied => format!("copied from {}", shown(from)),
+            _ => format!("renamed from {}", shown(from)),
+        });
+        let notes = from.iter().map(String::as_str).chain([file.note.as_str()]);
+        let note: Vec<&str> = notes.filter(|note| !note.is_empty()).collect();
+        let open = !closed.contains(&file.path);
+        rows.push(DiffRow {
+            file: index as i32,
+            status: match file.change {
+                Change::Modified => "M",
+                Change::Added => "A",
+                Change::Deleted => "D",
+                Change::Renamed => "R",
+                Change::Copied => "C",
+                Change::Untracked => "?",
+            }
+            .into(),
+            note: note.join(", ").into(),
+            added: added as i32,
+            removed: removed as i32,
+            open,
+            ..row(DiffKind::File, &shown(&file.path))
+        });
+        if !open {
+            continue;
+        }
+        for hunk in &file.hunks {
+            rows.push(DiffRow {
+                file: index as i32,
+                old: hunk.label().into(),
+                ..row(DiffKind::Band, &hunk.name)
+            });
+            for line in &hunk.lines {
+                let kind = match line.kind {
+                    DiffLine::Context => DiffKind::Context,
+                    DiffLine::Added => DiffKind::Added,
+                    DiffLine::Removed => DiffKind::Removed,
+                    DiffLine::Note => DiffKind::Note,
+                };
+                rows.push(DiffRow {
+                    file: index as i32,
+                    old: number(line.old).into(),
+                    new: number(line.new).into(),
+                    ..row(kind, &line.text)
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// How many characters the longest line of `rows` has: a header keeps to the
+/// pane, whatever it holds.
+pub(crate) fn diff_columns(rows: &[DiffRow]) -> i32 {
+    let lines = rows
+        .iter()
+        .filter(|row| !matches!(row.kind, DiffKind::File | DiffKind::Band | DiffKind::Gap));
+    longest(lines.map(|row| row.text.as_str()))
+}
+
+/// How many digits the largest line number of `diff` has; two at least.
+pub(crate) fn diff_digits(diff: &Diff) -> i32 {
+    let hunks = diff.files.iter().flat_map(|file| &file.hunks);
+    let last = hunks.map(|hunk| (hunk.old_start + hunk.old_len).max(hunk.new_start + hunk.new_len));
+    let digits = last.max().unwrap_or(0).to_string().len();
+    digits.max(2) as i32
 }
 
 /// How many characters the longest of `rows` has.
@@ -671,6 +753,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Scroll the log, the trace or the help",
             ),
             ("Drag a divider", "Widen one pane and narrow the other"),
+            (
+                "Click a file of a diff",
+                "Close it onto its header, or open it again",
+            ),
         ],
     ),
 ];

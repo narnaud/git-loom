@@ -99,9 +99,37 @@ export struct Piece {
     files: [Chip],
 }
 
-// What a line is: of a diff, as `session::diff_text::DiffLine` says, or of
-// the log, the trace, the help or the about.
-export enum TextKind { file-header, index, added, removed, hunk-header, context, commit-line, commit-header, command, failed-command, success, warning, failure, link }
+// What a line is: of the hunks of the picker, the log, the trace, the help
+// or the about.
+export enum TextKind { index, added, removed, hunk-header, context, command, failed-command, success, warning, failure, link }
+
+// What a row of the diff viewer is: a line of text that is no diff, the
+// header of a file, the band heading a hunk, a line of one, or the room
+// between two files.
+export enum DiffKind { text, file, band, context, added, removed, note, gap }
+
+// A row of the diff viewer, one line high as every other.
+export struct DiffRow {
+    kind: DiffKind,
+    // A line; of a file, its path; of a band, the function its hunk is in.
+    text: string,
+    // Of a line: its number before the change, and after it. Of a band: the
+    // lines its hunk covers, in `old`.
+    old: string,
+    new: string,
+    // Index of its file among those of the diff, which a click names.
+    file: int,
+    // Of a file: the letter of what the diff does to it, what its header says
+    // that no hunk shows, the lines it adds and removes, and whether its
+    // hunks show.
+    status: string,
+    note: string,
+    added: int,
+    removed: int,
+    open: bool,
+    // Of a line of text: whether it reads as secondary.
+    dim: bool,
+}
 
 // A command as a menu, the inspector, the bar or the commit buttons offer
 // it; `id` names it, -1 for the line between two groups of a menu.

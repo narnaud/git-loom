@@ -1,0 +1,209 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { DiffRow, DiffKind } from "types.slint";
+import { Icon, IconKind } from "icons.slint";
+
+// A diff read into files: a header per file, which a click closes onto
+// itself, a band per hunk, and its lines, numbered. Text that is no diff is
+// read line by line.
+export component DiffView inherits Rectangle {
+    in property <[DiffRow]> rows;
+    // How many characters the longest line has, and how many digits the
+    // largest line number.
+    in property <int> columns;
+    in property <int> digits;
+
+    // The header of the file at `file` was clicked.
+    callback file-toggled(file: int);
+
+    // Back to the first line and column, for another diff.
+    public function to-start() {
+        list.content-x = 0;
+        list.content-y = 0;
+    }
+
+    // Ten characters of the monospace font, to measure one by, and a line of
+    // the other, which headers are in.
+    probe := Text {
+        visible: false;
+        text: "0000000000";
+        font-family: Theme.mono-family;
+    }
+
+    sample := Text {
+        visible: false;
+        text: "X";
+    }
+
+    // Every row is as high: a list places the rows it has not built by the
+    // average height of those it has.
+    property <length> line-height: Math.max(probe.preferred-height, sample.preferred-height) + 4px;
+    property <length> character: probe.preferred-width / 10;
+    // A line's number before the change, its number after it and its sign.
+    property <length> number: root.digits * root.character + 12px;
+    property <length> gutter: 2 * root.number + 2 * root.character + 6px;
+
+    background: Theme.background;
+
+    list := ListView {
+        // A row reports the width of its layout's content to the list, which
+        // scrolls sideways as far as the widest row it shows: each is as wide
+        // as the longest line.
+        for row in root.rows: HorizontalLayout {
+            cell := Rectangle {
+                property <bool> heads: row.kind == DiffKind.file || row.kind == DiffKind.band;
+                property <bool> plain: row.kind == DiffKind.text;
+
+                min-width: Math.max(list.visible-width, root.gutter + root.columns * root.character + 24px);
+                height: root.line-height;
+                background: row.kind == DiffKind.added ? Theme.added-bg
+                    : row.kind == DiffKind.removed ? Theme.removed-bg
+                    : row.kind == DiffKind.file ? Theme.head
+                    : row.kind == DiffKind.band ? Theme.band
+                    : transparent;
+
+                // What heads a file or a hunk stays in the pane as its lines
+                // scroll sideways.
+                if row.kind == DiffKind.file: TouchArea {
+                    x: -list.content-x;
+                    width: list.visible-width;
+                    clicked => {
+                        root.file-toggled(row.file);
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        y: 0;
+                        background: Theme.border;
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        y: parent.height - 1px;
+                        background: Theme.border;
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 12px;
+                        spacing: 8px;
+
+                        Icon {
+                            kind: row.open ? IconKind.chevron-down : IconKind.chevron-right;
+                            ink: Theme.dim;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: self.height;
+                                height: letter.preferred-height;
+                                border-radius: 4px;
+                                background: Theme.selection;
+
+                                letter := Text {
+                                    text: row.status;
+                                    color: Theme.dim;
+                                    font-family: Theme.mono-family;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: row.text;
+                            color: Theme.text;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: row.note;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+
+                        if row.added > 0: Text {
+                            text: "+" + row.added;
+                            color: Theme.added;
+                            font-family: Theme.mono-family;
+                            vertical-alignment: center;
+                        }
+                        if row.removed > 0: Text {
+                            text: "−" + row.removed;
+                            color: Theme.removed;
+                            font-family: Theme.mono-family;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if row.kind == DiffKind.band: HorizontalLayout {
+                    x: -list.content-x;
+                    width: list.visible-width;
+                    padding-left: root.gutter;
+                    padding-right: 12px;
+                    spacing: 10px;
+
+                    Text {
+                        text: row.old;
+                        color: Theme.text;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: row.text;
+                        color: Theme.dim;
+                        font-family: Theme.mono-family;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                if !cell.heads && !cell.plain && row.kind != DiffKind.gap: Text {
+                    x: 0;
+                    width: root.number;
+                    text: row.old;
+                    color: Theme.faint;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+                if !cell.heads && !cell.plain && row.kind != DiffKind.gap: Text {
+                    x: root.number;
+                    width: root.number;
+                    text: row.new;
+                    color: Theme.faint;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+                if row.kind == DiffKind.added || row.kind == DiffKind.removed: Text {
+                    x: 2 * root.number;
+                    width: 2 * root.character + 6px;
+                    text: row.kind == DiffKind.added ? "+" : "−";
+                    color: row.kind == DiffKind.added ? Theme.added : Theme.removed;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+
+                if !cell.heads && row.kind != DiffKind.gap: Text {
+                    x: cell.plain ? 12px : root.gutter;
+                    text: row.text;
+                    color: row.dim || row.kind == DiffKind.note ? Theme.dim : Theme.text;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

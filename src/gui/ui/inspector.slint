@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { MenuEntry, TextRow } from "types.slint";
-import { TextView } from "text.slint";
+import { MenuEntry, DiffRow } from "types.slint";
+import { DiffView } from "diff.slint";
 import { Button, More } from "controls.slint";
 
 // The inspector's pane: one piece, named, the commands of the selection,
@@ -11,9 +11,11 @@ export component InspectorView inherits Rectangle {
     in property <[MenuEntry]> actions;
     // A command runs: no other starts.
     in property <bool> busy;
-    in property <[TextRow]> diff;
-    // How many characters the longest line of the diff has.
+    in property <[DiffRow]> diff;
+    // How many characters the longest line of the diff has, and how many
+    // digits its largest line number.
     in property <int> columns;
+    in property <int> digits;
     // What it says with nothing to show.
     in property <string> placeholder;
 
@@ -22,6 +24,8 @@ export component InspectorView inherits Rectangle {
     // Its button asks for the menu of the selection, at `x`, `y` of the
     // window.
     callback menu-asked(x: length, y: length);
+    // The header of the file at `file` of the diff was clicked.
+    callback file-toggled(file: int);
 
     // Back to the top of the diff, for another piece's.
     public function to-top() {
@@ -111,10 +115,14 @@ export component InspectorView inherits Rectangle {
                 background: Theme.border;
             }
 
-            diff-view := TextView {
+            diff-view := DiffView {
                 vertical-stretch: 1;
-                lines: root.diff;
+                rows: root.diff;
                 columns: root.columns;
+                digits: root.digits;
+                file-toggled(file) => {
+                    root.file-toggled(file);
+                }
             }
         }
     }
