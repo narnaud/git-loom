@@ -117,6 +117,11 @@ impl Gui {
             }
         });
         let gui = self.clone();
+        window.on_selection_menu(move |x, y| {
+            let opens = gui.state.borrow_mut().selection_menu();
+            gui.show_menu(opens, x, y);
+        });
+        let gui = self.clone();
         window.on_row_double_clicked(move |row| {
             if let Ok(row) = usize::try_from(row) {
                 gui.update(|state| state.paused_file_activated(row));
@@ -235,6 +240,11 @@ impl Gui {
     /// of the window: its menu opens there.
     fn menu(&self, index: usize, x: f32, y: f32) {
         let opens = self.state.borrow_mut().row_menu(index);
+        self.show_menu(opens, x, y);
+    }
+
+    /// The menu of the selection at `x`, `y` of the window, if it `opens`.
+    fn show_menu(&self, opens: bool, x: f32, y: f32) {
         self.sync();
         if let (true, Some(window)) = (opens, self.window.upgrade()) {
             let menu = model::menu(&self.state.borrow().menu());

@@ -169,25 +169,85 @@ fn a_file_of_a_commit_splits_out_while_the_commit_keeps_another() {
 }
 
 #[test]
-fn the_inspector_offers_what_the_menu_holds_that_the_selection_takes() {
+fn the_inspector_offers_the_first_commands_of_the_menu_that_ask_before_they_run() {
     let mut state = state();
+    let actions = |state: &State| {
+        let entries = state.actions().into_iter();
+        entries
+            .map(|entry| (entry.title, entry.enabled))
+            .collect::<Vec<_>>()
+    };
+
     select(&mut state, "feature-b", &[]);
-
-    let actions: Vec<&str> = state.actions().iter().map(|entry| entry.title).collect();
-
     assert_eq!(
-        actions,
+        actions(&state),
         [
-            "Push",
-            "Force push",
-            "Rename…",
-            "New branch here…",
-            "Unmerge",
-            "Drop"
-        ]
+            ("Take the remote version…", false),
+            ("Rename…", true),
+            ("New branch here…", true)
+        ],
+        "neither push, which run at once"
     );
+    select(&mut state, "Loose", &[]);
+    assert_eq!(
+        actions(&state),
+        [("Reword…", true), ("Split…", true), ("Fold into…", true)]
+    );
+    select(&mut state, "upstream", &[]);
+    assert!(actions(&state).is_empty(), "Update runs at once");
     state.clear_selection();
-    assert!(state.actions().is_empty());
+    assert!(actions(&state).is_empty());
+}
+
+#[test]
+fn a_command_is_named_with_an_ellipsis_when_it_asks_before_it_runs() {
+    let mut state = state();
+    state.row_toggled(row(&state, "On a"));
+    let mut named: Vec<(Cmd, &str)> = Vec::new();
+    for piece in [
+        "local changes",
+        "a.rs",
+        "Loose",
+        "z.rs",
+        "feature-a",
+        "upstream",
+    ] {
+        select(&mut state, piece, &[]);
+        let menu = state.menu().into_iter().flatten();
+        named.extend(menu.map(|entry| (entry.cmd, entry.title)));
+    }
+    let buttons = [COMMIT_BUTTONS, COMMIT_ALL_BUTTONS, PAUSED_BUTTONS];
+    named.extend(buttons.iter().flatten().copied());
+    named.extend(PAUSED.iter().flat_map(|group| group.iter().copied()));
+    named.extend(TRUNK);
+    let update = state.update_button();
+    named.push((update.cmd, update.title));
+
+    assert!(named.len() > 30);
+    for (cmd, title) in named {
+        assert_eq!(title.ends_with('…'), cmd.asks(), "{title}");
+    }
+}
+
+#[test]
+fn a_button_opens_the_menu_of_the_selection_as_it_is() {
+    let mut state = state();
+
+    assert!(!state.selection_menu(), "nothing selected");
+    select(&mut state, "Loose", &["Second on b"]);
+    assert!(state.selection_menu());
+    assert_eq!(selected(&state), ["Loose", "Second on b"], "left as it was");
+    state.menu_picked(Cmd::Reword);
+    assert_eq!(
+        state.status(),
+        (
+            Level::Warn,
+            "reword: one commit or branch at a time".to_string()
+        )
+    );
+
+    state.open_help();
+    assert!(!state.selection_menu(), "under what is over the panes");
 }
 
 #[test]

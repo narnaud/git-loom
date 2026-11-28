@@ -161,6 +161,74 @@ export component Button inherits Rectangle {
     }
 }
 
+// Opens the menu of the selection, beside the title of the inspector. `Tab`
+// reaches it, and `Space` or `Enter` press it.
+export component More inherits Rectangle {
+    in property <bool> enabled: true;
+
+    // Where the menu goes, in the window: under the button.
+    callback clicked(x: length, y: length);
+
+    function press() {
+        if root.enabled {
+            root.clicked(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+        }
+    }
+
+    width: 1.5rem;
+    height: 1.5rem;
+    horizontal-stretch: 0;
+    opacity: root.enabled ? 1 : 0.45;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.panel.mix(Theme.text, area.pressed ? 0.86 : area.has-hover ? 0.93 : 1);
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: "Commands";
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.press();
+    }
+
+    // A click leaves the keyboard where it was.
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.press();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if keys.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+
+    Icon {
+        height: parent.height;
+        kind: IconKind.more;
+        ink: Theme.text;
+        stroke-width: 2px;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.press();
+        }
+    }
+}
+
 // A line typed in.
 export component Field inherits Rectangle {
     in-out property <string> text <=> input.text;
