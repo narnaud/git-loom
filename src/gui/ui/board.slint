@@ -97,7 +97,7 @@ component Line inherits HorizontalLayout {
     padding-bottom: data.kind == PieceKind.slot ? 0 : 5px;
     padding-left: data.kind == PieceKind.card ? 10px : 0;
     padding-right: data.kind == PieceKind.card || data.kind == PieceKind.tag ? 5px : 0;
-    spacing: data.kind == PieceKind.tag ? 8px : 10px;
+    spacing: data.kind == PieceKind.tag ? 8px : data.kind == PieceKind.card ? 5px : 10px;
 
     if data.kind == PieceKind.slot: HorizontalLayout {
         alignment: start;
@@ -153,11 +153,17 @@ component Line inherits HorizontalLayout {
         horizontal-stretch: 1;
     }
 
-    // Of a commit: its own, or the one the base stands on.
-    if data.kind == PieceKind.card || data.kind == PieceKind.base: Text {
+    // The commit the base stands on.
+    if data.kind == PieceKind.base: Text {
         text: data.sid;
         color: Theme.dim;
         font-family: Theme.mono-family;
+        vertical-alignment: center;
+    }
+    // What kind of change a commit is, less than what it does.
+    if data.kind == PieceKind.card && data.lead != "": Text {
+        text: data.lead;
+        color: Theme.dim;
         vertical-alignment: center;
     }
     if data.kind == PieceKind.card || data.kind == PieceKind.base: Text {

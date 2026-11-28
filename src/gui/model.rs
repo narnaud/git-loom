@@ -260,14 +260,10 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
             out.remote = remote;
             out.standing = standing.into();
         }
-        RowKind::Commit {
-            message,
-            file_count,
-            ..
-        } => {
-            out.sid = row.sid.as_str().into();
-            out.text = message.as_str().into();
-            out.hint = counted(*file_count, "file").into();
+        RowKind::Commit { message, .. } => {
+            let (lead, subject) = conventional(message);
+            out.lead = lead.into();
+            out.text = subject.into();
         }
         RowKind::Upstream {
             label,
@@ -303,6 +299,26 @@ fn chip(index: usize, state: &State) -> Chip {
         out.text = repo::cwd_relative_path(path, state.cwd_prefix()).into();
     }
     out
+}
+
+/// The prefix `subject` has as conventional commits do, and the rest of it:
+/// a word, a scope in brackets or none, `!` or not, then `: `. No prefix for
+/// a subject of another shape.
+pub(crate) fn conventional(subject: &str) -> (&str, &str) {
+    let Some((head, rest)) = subject.split_once(": ") else {
+        return ("", subject);
+    };
+    let kind = head.strip_suffix('!').unwrap_or(head);
+    let (kind, scope) = match kind.split_once('(') {
+        Some((kind, scope)) => (kind, scope.strip_suffix(')')),
+        None => (kind, Some("")),
+    };
+    let word = !kind.is_empty() && kind.chars().all(|c| c.is_ascii_alphabetic());
+    let scoped = scope.is_some_and(|scope| !scope.contains(['(', ')', ' ']));
+    match word && scoped && !rest.is_empty() {
+        true => (&subject[..=head.len()], rest),
+        false => ("", subject),
+    }
 }
 
 /// `count` of `what`, in the plural unless there is one.

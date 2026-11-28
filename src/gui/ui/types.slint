@@ -63,11 +63,14 @@ export struct Piece {
     row: int,
     // The name of a branch: the integration one, a woven one, the upstream.
     title: string,
-    // Of a commit: its short ID and its subject. The base has those of the
-    // commit the integration branch stands on.
-    sid: string,
+    // Of a commit: the prefix its subject has, as conventional commits do,
+    // and the rest of it, in `text`.
+    lead: string,
     text: string,
-    // What it holds: the commits of a branch, the files of a commit.
+    // Of the base: the hash of the commit the integration branch stands on,
+    // whose subject is in `text`.
+    sid: string,
+    // How many commits a branch holds.
     hint: string,
     remote: Remote,
     // How a branch stands against its remote, in words.
