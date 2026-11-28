@@ -22,6 +22,21 @@ pub(crate) enum Change {
     Untracked,
 }
 
+impl Change {
+    /// What git's status letters say of a local file, or of a file of a
+    /// commit, which has its index's alone.
+    pub(crate) fn of_letters(index: char, worktree: char) -> Change {
+        match (index, worktree) {
+            ('?', _) => Change::Untracked,
+            ('D', _) | (_, 'D') => Change::Deleted,
+            ('A', _) => Change::Added,
+            ('R', _) => Change::Renamed,
+            ('C', _) => Change::Copied,
+            _ => Change::Modified,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineKind {
     Context,
@@ -54,16 +69,18 @@ pub(crate) struct Hunk {
 }
 
 impl Hunk {
-    /// The lines it covers once the change is in.
-    pub(crate) fn label(&self) -> String {
+    /// The lines it covers once the change is in. The `change` of its file
+    /// says a file new or deleted, not the hunk's header: lines added to an
+    /// empty file read `-0,0` too, and a file emptied `+0,0`.
+    pub(crate) fn label(&self, change: Change) -> String {
         let lines = |count: usize| match count {
             1 => "1 line".to_string(),
             count => format!("{count} lines"),
         };
         let (start, len) = (self.new_start, self.new_len);
-        if (self.old_start, self.old_len) == (0, 0) {
+        if matches!(change, Change::Added | Change::Untracked) {
             format!("New file, {}", lines(len))
-        } else if (start, len) == (0, 0) {
+        } else if change == Change::Deleted {
             format!("Deleted, {}", lines(self.old_len))
         } else if len == 0 {
             format!("After line {start}")
@@ -346,6 +363,14 @@ fn hunk(header: &str, lines: &mut Peekable<Lines>) -> Hunk {
         hunk.name.clear();
     }
     hunk
+}
+
+/// The hunk `text` is, from its `@@` header down; none for what stands in
+/// for a whole file, which has no such header.
+pub(crate) fn hunk_of(text: &str) -> Option<Hunk> {
+    let mut lines = text.lines().peekable();
+    let header = lines.next_if(|line| line.starts_with("@@ "))?;
+    Some(hunk(header, &mut lines))
 }
 
 /// Whether a line before the first change starts as a function does to git

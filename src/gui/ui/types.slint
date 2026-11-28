@@ -99,9 +99,8 @@ export struct Piece {
     files: [Chip],
 }
 
-// What a line is: of the hunks of the picker, the log, the trace, the help
-// or the about.
-export enum TextKind { index, added, removed, hunk-header, context, command, failed-command, success, warning, failure, link }
+// What a line of the log, the trace, the help or the about is.
+export enum TextKind { index, hunk-header, context, command, failed-command, success, warning, failure, link }
 
 // What a row of the diff viewer is: a line of text that is no diff, the
 // header of a file, the band heading a hunk, a line of one, or the room
@@ -129,6 +128,15 @@ export struct DiffRow {
     open: bool,
     // Of a line of text: whether it reads as secondary.
     dim: bool,
+    // In the hunk picker. Index of its hunk in its file, which a click
+    // names with it; whether that hunk is kept, a file having all of its
+    // kept, or some (`mixed`), and how many (`tally`); whether the cursor is
+    // on that hunk.
+    hunk: int,
+    kept: bool,
+    mixed: bool,
+    tally: string,
+    cursor: bool,
 }
 
 // A command as a menu, the inspector, the bar or the commit buttons offer
@@ -195,18 +203,9 @@ export struct HunkFile {
     staged: string,
     unstaged: string,
     path: string,
+    // How many of its hunks the pick keeps, of how many.
+    kept: string,
     // Whether the pick keeps all its hunks, or some.
     checked: bool,
     mixed: bool,
-}
-
-// A line of the hunks of the file the picker shows: the first line of a
-// hunk, which carries its box, or a line under it.
-export struct HunkLine {
-    text: string,
-    kind: TextKind,
-    // Index of its hunk in the file, which a click names.
-    hunk: int,
-    first: bool,
-    kept: bool,
 }

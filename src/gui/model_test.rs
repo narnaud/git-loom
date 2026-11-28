@@ -542,9 +542,9 @@ fn the_viewer_is_as_wide_as_the_longest_line_and_the_largest_number_take() {
     let rows = diff_rows(&diff, &HashSet::new(), "", 4);
 
     assert_eq!(diff_columns(&rows), 11, "characters, each tab four");
-    assert_eq!(diff_digits(&diff), 3, "line 102 is the last numbered");
+    assert_eq!(diff_digits(&rows), 3, "line 101 is the last numbered");
     assert_eq!(diff_columns(&[]), 0);
-    assert_eq!(diff_digits(&crate::gui::diff::parse("no changes")), 2);
+    assert_eq!(diff_digits(&[]), 2);
 }
 
 #[test]

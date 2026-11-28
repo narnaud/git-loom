@@ -36,8 +36,10 @@ pub(super) enum Keep {
 /// The picker over what was read.
 pub(crate) struct HunkPick {
     pub(super) files: Vec<FileEntry>,
-    /// Index into `files` of the one whose hunks show.
+    /// Where the cursor is: the index into `files` of its file, and of its
+    /// hunk in that file.
     pub(super) current: usize,
+    pub(super) hunk: usize,
     /// What the files were stamped with as they were read.
     stamp: Stamp,
     purpose: PickFor,
@@ -48,11 +50,17 @@ pub(crate) struct HunkPick {
 }
 
 impl HunkPick {
-    pub(crate) fn confirm(&self) -> &'static str {
-        match self.purpose {
-            PickFor::Commit | PickFor::CommitHunks => "Commit…",
+    /// What its confirm button reads: what the pick is for, and how many
+    /// hunks go.
+    pub(crate) fn confirm(&self) -> String {
+        let verb = match self.purpose {
+            PickFor::Commit | PickFor::CommitHunks => "Commit",
             PickFor::Fold { .. } => "Fold",
-            PickFor::Split { .. } => "Split…",
+            PickFor::Split { .. } => "Split off",
+        };
+        match self.kept().0 {
+            1 => format!("{verb} 1 hunk…"),
+            kept => format!("{verb} {kept} hunks…"),
         }
     }
 
@@ -180,6 +188,7 @@ impl State {
         self.pick = Some(Pick::Open(HunkPick {
             files,
             current: 0,
+            hunk: 0,
             stamp,
             purpose,
             title,
@@ -202,10 +211,66 @@ impl State {
         }
     }
 
-    /// Show the hunks of the file at `index`.
+    /// Put the cursor on the first hunk of the file at `index`.
     pub(crate) fn hunk_file_picked(&mut self, index: usize) {
         if let Some(pick) = self.hunk_pick_mut().filter(|pick| index < pick.files.len()) {
-            pick.current = index;
+            (pick.current, pick.hunk) = (index, 0);
+        }
+    }
+
+    /// `↓` and `↑`: the cursor to the next hunk, or the previous one, into
+    /// the next file or the previous one at the ends of its own.
+    pub(crate) fn hunk_cursor_moved(&mut self, down: bool) {
+        let Some(pick) = self.hunk_pick_mut() else {
+            return;
+        };
+        let hunks = |file: usize| pick.files.get(file).map_or(0, |file| file.hunks.len());
+        let (file, hunk) = (pick.current, pick.hunk);
+        // Files hold a hunk each at least: a whole file is one.
+        let next = if down && hunk + 1 < hunks(file) {
+            Some((file, hunk + 1))
+        } else if down {
+            (file + 1..pick.files.len())
+                .find(|file| hunks(*file) > 0)
+                .map(|file| (file, 0))
+        } else if hunk > 0 {
+            Some((file, hunk - 1))
+        } else {
+            (0..file)
+                .rev()
+                .find(|file| hunks(*file) > 0)
+                .map(|file| (file, hunks(file) - 1))
+        };
+        if let Some(next) = next {
+            (pick.current, pick.hunk) = next;
+        }
+    }
+
+    /// `Space`: keep the hunk the cursor is on, or leave it out.
+    pub(crate) fn hunk_cursor_toggled(&mut self) {
+        if let Some(hunk) = self.hunk_pick().map(|pick| pick.hunk) {
+            self.hunk_toggled(hunk);
+        }
+    }
+
+    /// `F`: keep every hunk of the file the cursor is in, or none.
+    pub(crate) fn hunk_cursor_file_toggled(&mut self) {
+        if let Some(file) = self.hunk_pick().map(|pick| pick.current) {
+            self.hunk_file_toggled(file);
+        }
+    }
+
+    /// A click on the hunk at `hunk` of the file at `file`: the cursor goes
+    /// to it, and it is kept, or left out. One that is not there moves
+    /// nothing.
+    pub(crate) fn hunk_clicked(&mut self, file: usize, hunk: usize) {
+        let there = |pick: &&mut HunkPick| {
+            let hunks = pick.files.get(file).map(|file| file.hunks.len());
+            hunks.is_some_and(|hunks| hunk < hunks)
+        };
+        if let Some(pick) = self.hunk_pick_mut().filter(there) {
+            pick.current = file;
+            self.hunk_toggled(hunk);
         }
     }
 
@@ -227,12 +292,16 @@ impl State {
         }
     }
 
-    /// Keep or leave out the hunk at `index` of the file shown.
+    /// Keep or leave out the hunk at `index` of the file the cursor is in,
+    /// which goes to that hunk.
     pub(crate) fn hunk_toggled(&mut self, index: usize) {
-        let pick = self.changing_pick();
-        let file = pick.and_then(|pick| pick.files.get_mut(pick.current));
+        let Some(pick) = self.changing_pick() else {
+            return;
+        };
+        let file = pick.files.get_mut(pick.current);
         if let Some(hunk) = file.and_then(|file| file.hunks.get_mut(index)) {
             hunk.selected = !hunk.selected;
+            pick.hunk = index;
         }
     }
 
