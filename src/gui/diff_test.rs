@@ -86,7 +86,7 @@ fn the_lines_of_a_hunk_are_numbered_before_and_after_the_change() {
 
 #[test]
 fn a_hunk_is_named_by_the_lines_it_covers() {
-    let label = |old: (usize, usize), new: (usize, usize)| {
+    let label = |old: (usize, usize), new: (usize, usize), change: Change| {
         let hunk = Hunk {
             old_start: old.0,
             old_len: old.1,
@@ -94,15 +94,19 @@ fn a_hunk_is_named_by_the_lines_it_covers() {
             new_len: new.1,
             ..Hunk::default()
         };
-        hunk.label()
+        hunk.label(change)
     };
 
-    assert_eq!(label((12, 3), (12, 4)), "Lines 12–15");
-    assert_eq!(label((7, 1), (7, 1)), "Line 7");
-    assert_eq!(label((7, 2), (6, 0)), "After line 6");
-    assert_eq!(label((0, 0), (1, 24)), "New file, 24 lines");
-    assert_eq!(label((0, 0), (1, 1)), "New file, 1 line");
-    assert_eq!(label((1, 9), (0, 0)), "Deleted, 9 lines");
+    assert_eq!(label((12, 3), (12, 4), Change::Modified), "Lines 12–15");
+    assert_eq!(label((7, 1), (7, 1), Change::Modified), "Line 7");
+    assert_eq!(label((7, 2), (6, 0), Change::Modified), "After line 6");
+    assert_eq!(label((0, 0), (1, 24), Change::Added), "New file, 24 lines");
+    assert_eq!(label((0, 0), (1, 1), Change::Untracked), "New file, 1 line");
+    assert_eq!(label((1, 9), (0, 0), Change::Deleted), "Deleted, 9 lines");
+    let to_an_empty_file = label((0, 0), (1, 1), Change::Modified);
+    assert_eq!(to_an_empty_file, "Line 1");
+    let emptied = label((1, 9), (0, 0), Change::Modified);
+    assert_eq!(emptied, "After line 0");
 }
 
 /// Git names the last function line above the hunk: once the hunk opens on
@@ -200,7 +204,7 @@ deleted file mode 100644
         (file.change, file.path.as_str()),
         (Change::Deleted, "old.rs")
     );
-    assert_eq!(file.hunks[0].label(), "Deleted, 2 lines");
+    assert_eq!(file.hunks[0].label(file.change), "Deleted, 2 lines");
 
     let mode = "\
 diff --git a/run.sh b/run.sh
@@ -346,7 +350,7 @@ fn an_untracked_file_reads_as_a_file_added_whole() {
         (file.change, file.path.as_str()),
         (Change::Untracked, "notes/new.txt")
     );
-    assert_eq!(file.hunks[0].label(), "New file, 2 lines");
+    assert_eq!(file.hunks[0].label(file.change), "New file, 2 lines");
     assert_eq!(numbers(&file.hunks[0]), [(None, Some(1)), (None, Some(2))]);
     assert_eq!(file.note, "cut short");
 }

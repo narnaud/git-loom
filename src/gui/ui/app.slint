@@ -1,7 +1,7 @@
 // The windows of git-loom-gui.
 
 import { Theme } from "theme.slint";
-import { DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
+import { DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
@@ -10,7 +10,7 @@ import { Icon, IconKind } from "icons.slint";
 import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { HunkPicker } from "hunks.slint";
 
-export { Theme, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
+export { Theme, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
 
 export component AppWindow inherits Window {
     // The directory of the working tree.
@@ -75,13 +75,14 @@ export component AppWindow inherits Window {
     in property <bool> about-open;
 
     // The hunk picker over everything else: the files picked from, the one
-    // whose hunks show and its lines.
+    // the cursor is in, and every hunk of them all.
     in property <bool> picker-open;
     in property <Picking> picking;
     in property <[HunkFile]> hunk-files;
     in property <int> hunk-file;
-    in property <[HunkLine]> hunk-lines;
-    in property <int> hunk-columns;
+    in property <[DiffRow]> pick-rows;
+    in property <int> pick-columns;
+    in property <int> pick-digits;
 
     callback board-toggled(row: int);
     // The left button went down on a line of the local changes or a piece
@@ -128,7 +129,10 @@ export component AppWindow inherits Window {
     callback reader-closed();
     callback hunk-file-picked(index: int);
     callback hunk-file-toggled(index: int);
-    callback hunk-toggled(index: int);
+    callback hunk-clicked(file: int, hunk: int);
+    callback hunk-cursor-moved(down: bool);
+    callback hunk-cursor-toggled();
+    callback hunk-cursor-file-toggled();
     callback hunks-kept(keep: bool);
     callback hunks-confirmed();
     callback hunks-cancelled();
@@ -169,9 +173,19 @@ export component AppWindow inherits Window {
         picker.open();
     }
 
-    // Back to the first hunk, for another file's.
+    // Back to the first hunk, for another pick.
     public function hunks-to-top() {
-        picker.to-top();
+        picker.open();
+    }
+
+    // Scroll the picker to its row at `row`, or no further than it takes to
+    // show its `count` rows from `row` on.
+    public function hunks-to-row(row: int) {
+        picker.to-row(row);
+    }
+
+    public function hunks-reveal(row: int, count: int) {
+        picker.reveal(row, count);
     }
 
     // The keyboard back to the panes, once what was over them closed.
@@ -657,16 +671,26 @@ export component AppWindow inherits Window {
         picking: root.picking;
         files: root.hunk-files;
         current: root.hunk-file;
-        lines: root.hunk-lines;
-        columns: root.hunk-columns;
+        rows: root.pick-rows;
+        columns: root.pick-columns;
+        digits: root.pick-digits;
         file-picked(index) => {
             root.hunk-file-picked(index);
         }
         file-toggled(index) => {
             root.hunk-file-toggled(index);
         }
-        hunk-toggled(index) => {
-            root.hunk-toggled(index);
+        hunk-clicked(file, hunk) => {
+            root.hunk-clicked(file, hunk);
+        }
+        cursor-moved(down) => {
+            root.hunk-cursor-moved(down);
+        }
+        cursor-toggled => {
+            root.hunk-cursor-toggled();
+        }
+        cursor-file-toggled => {
+            root.hunk-cursor-file-toggled();
         }
         all-kept(keep) => {
             root.hunks-kept(keep);

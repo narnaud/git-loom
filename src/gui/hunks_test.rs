@@ -9,7 +9,7 @@ use crate::gui::commands::Cmd;
 use crate::gui::drag::{Hit, Role};
 use crate::gui::model;
 use crate::gui::state::tests::{on, row, select, state, tick_until};
-use crate::gui::ui::TextKind;
+use crate::gui::ui::DiffKind;
 use crate::session::action::LogEntry;
 use crate::session::snapshot::CommitDest;
 use crate::session::tree::RowKind;
@@ -48,6 +48,7 @@ fn open(state: &mut State, files: Vec<FileEntry>, stamp: Stamp, purpose: PickFor
     state.pick = Some(Pick::Open(HunkPick {
         files,
         current: 0,
+        hunk: 0,
         stamp,
         purpose,
         title: String::new(),
@@ -85,48 +86,150 @@ fn a_hunk_is_kept_alone_or_with_its_whole_file() {
 }
 
 #[test]
-fn the_picker_shows_each_hunk_under_its_first_line() {
+fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
     let mut deleted = file("gone.rs", &["gone"]);
     deleted.hunks[0].hunk.text = "(file deleted)".to_string();
     let (mut state, _) = picking(vec![file("src/a.rs", &["one", "two"]), deleted]);
     state.hunk_toggled(1);
 
     let pick = state.hunk_pick().unwrap();
-    let lines = model::hunk_lines(pick, 4);
-    let read: Vec<_> = (lines.iter())
-        .map(|l| (l.hunk, l.first, l.kind, l.kept, l.text.as_str()))
+    let rows = model::pick_rows(pick, "src", 4);
+    let read: Vec<_> = (rows.iter())
+        .map(|r| {
+            (
+                r.kind,
+                r.file,
+                r.hunk,
+                r.kept,
+                r.cursor,
+                r.old.as_str(),
+                r.text.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         read,
         [
-            (0, true, TextKind::HunkHeader, false, "@@ -1 +1 @@"),
-            (0, false, TextKind::Removed, false, "-one"),
-            (0, false, TextKind::Added, false, "+one, changed"),
-            (1, true, TextKind::HunkHeader, true, "@@ -1 +1 @@"),
-            (1, false, TextKind::Removed, true, "-two"),
-            (1, false, TextKind::Added, true, "+two, changed"),
+            (DiffKind::File, 0, 0, false, false, "", "a.rs"),
+            (DiffKind::Band, 0, 0, false, false, "Line 1", ""),
+            (DiffKind::Removed, 0, 0, false, false, "1", "one"),
+            (DiffKind::Added, 0, 0, false, false, "", "one, changed"),
+            (DiffKind::Band, 0, 1, true, true, "Line 1", ""),
+            (DiffKind::Removed, 0, 1, true, true, "1", "two"),
+            (DiffKind::Added, 0, 1, true, true, "", "two, changed"),
+            (DiffKind::Gap, 0, 0, false, false, "", ""),
+            (DiffKind::File, 1, 0, false, false, "", "../gone.rs"),
+            (DiffKind::Band, 1, 0, false, false, "file deleted", ""),
+        ],
+        "a label for a whole file, not a line of it"
+    );
+    let headers: Vec<_> = (rows.iter())
+        .filter(|r| r.kind == DiffKind::File)
+        .map(|r| (r.status.as_str(), r.tally.as_str(), r.kept, r.mixed))
+        .collect();
+    assert_eq!(
+        headers,
+        [
+            ("M", "1 of 2 kept", false, true),
+            ("M", "0 of 1 kept", false, false)
         ]
     );
     let files = model::hunk_files(pick, "src");
     let read: Vec<_> = (files.iter())
-        .map(|f| (f.path.as_str(), f.staged.as_str(), f.checked, f.mixed))
+        .map(|f| {
+            (
+                f.path.as_str(),
+                f.staged.as_str(),
+                f.kept.as_str(),
+                f.checked,
+                f.mixed,
+            )
+        })
         .collect();
     assert_eq!(
         read,
         [
-            ("a.rs", "M", false, true),
-            ("../gone.rs", "M", false, false)
+            ("a.rs", "M", "1/2", false, true),
+            ("../gone.rs", "M", "0/1", false, false)
         ]
     );
-    assert_eq!(model::picking(pick).summary, "1 of 3 hunks kept");
+    let picking = model::picking(pick);
+    assert_eq!(picking.summary, "1 of 3 hunks");
+    assert_eq!(picking.confirm, "Split off 1 hunk…");
+}
 
-    state.hunk_file_picked(1);
-    let lines = model::hunk_lines(state.hunk_pick().unwrap(), 4);
-    assert_eq!(
-        (lines[0].kind, lines[0].text.as_str()),
-        (TextKind::Index, "(file deleted)"),
-        "a label, not a line of the file"
-    );
+#[test]
+fn the_picker_says_where_the_hunk_of_the_cursor_and_each_file_lie() {
+    let files = vec![file("a.rs", &["one", "two"]), file("b.rs", &["three"])];
+    let (mut state, _) = picking(files);
+    state.hunk_cursor_moved(true);
+
+    let rows = model::pick_rows(state.hunk_pick().unwrap(), "", 4);
+
+    // Each hunk is its band and two lines; the files are a row apart.
+    assert_eq!(model::pick_spot(&rows), Some((4, 3)));
+    assert_eq!(model::pick_file_row(&rows, 0), 0);
+    assert_eq!(model::pick_file_row(&rows, 1), 8);
+}
+
+// A file emptied but kept once read `Deleted`, and one that was empty `New
+// file`: their hunks' headers say so, their status letters do not.
+#[test]
+fn the_picker_names_hunks_by_what_happened_to_their_file() {
+    let with = |path: &str, text: &str, index: char| {
+        let mut entry = file(path, &[""]);
+        entry.hunks[0].hunk.text = text.to_string();
+        entry.index_status = index;
+        entry
+    };
+    let files = vec![
+        with("emptied.rs", "@@ -1,2 +0,0 @@\n-one\n-two\n", 'M'),
+        with("filled.rs", "@@ -0,0 +1 @@\n+one\n", 'M'),
+        with("added.rs", "@@ -0,0 +1 @@\n+one\n", 'A'),
+    ];
+    let (state, _) = picking(files);
+
+    let rows = model::pick_rows(state.hunk_pick().unwrap(), "", 4);
+
+    let bands: Vec<&str> = (rows.iter())
+        .filter(|r| r.kind == DiffKind::Band)
+        .map(|r| r.old.as_str())
+        .collect();
+    assert_eq!(bands, ["After line 0", "Line 1", "New file, 1 line"]);
+}
+
+#[test]
+fn the_cursor_goes_from_hunk_to_hunk_across_the_files() {
+    let files = vec![file("a.rs", &["one", "two"]), file("b.rs", &["three"])];
+    let (mut state, _) = picking(files);
+    let at = |state: &State| {
+        let pick = state.hunk_pick().unwrap();
+        (pick.current, pick.hunk)
+    };
+
+    assert_eq!(at(&state), (0, 0));
+    state.hunk_cursor_moved(false);
+    assert_eq!(at(&state), (0, 0), "nothing over the first");
+    state.hunk_cursor_moved(true);
+    state.hunk_cursor_moved(true);
+    assert_eq!(at(&state), (1, 0), "into the next file");
+    state.hunk_cursor_moved(true);
+    assert_eq!(at(&state), (1, 0), "nothing under the last");
+    state.hunk_cursor_toggled();
+    assert_eq!(kept(&state), [vec![false, false], vec![true]]);
+    state.hunk_cursor_moved(false);
+    assert_eq!(at(&state), (0, 1), "the last hunk of the file before");
+    state.hunk_cursor_file_toggled();
+    assert_eq!(kept(&state), [vec![true, true], vec![true]]);
+
+    state.hunk_clicked(1, 0);
+    assert_eq!(at(&state), (1, 0), "a click takes the cursor");
+    assert_eq!(kept(&state), [vec![true, true], vec![false]]);
+    state.hunk_clicked(0, 2);
+    state.hunk_clicked(2, 0);
+    assert_eq!(at(&state), (1, 0), "a hunk that is not there takes nothing");
+    state.hunk_file_picked(0);
+    assert_eq!(at(&state), (0, 0), "a file picked: its first hunk");
 }
 
 #[test]
