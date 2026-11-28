@@ -388,6 +388,13 @@ fn hunk_rows(
         ..of.clone()
     });
     for line in &hunk.lines {
+        // In columns, each tab before it as wide as it is shown; a marked
+        // line is ASCII.
+        let column = |at: usize| expand_tabs(&line.text[..at], tab_width).len() as i32;
+        let (mark, marked) = match line.mark {
+            (_, 0) => (0, 0),
+            (start, len) => (column(start), column(start + len) - column(start)),
+        };
         rows.push(DiffRow {
             kind: match line.kind {
                 DiffLine::Context => DiffKind::Context,
@@ -399,6 +406,8 @@ fn hunk_rows(
             old: number(line.old).into(),
             new: number(line.new).into(),
             text: expand_tabs(&line.text, tab_width).into(),
+            mark,
+            marked,
             ..of.clone()
         });
     }

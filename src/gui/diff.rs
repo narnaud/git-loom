@@ -39,6 +39,9 @@ pub(crate) struct Line {
     pub old: Option<usize>,
     pub new: Option<usize>,
     pub text: String,
+    /// What an edit changed in it: where that starts and how long it is, in
+    /// characters; no length for none.
+    pub mark: (usize, usize),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -345,12 +348,60 @@ fn hunk(header: &str, lines: &mut Peekable<Lines>) -> Hunk {
                 &mut new,
             ),
             text: text.to_string(),
+            mark: (0, 0),
         });
     }
     if opens_on_a_later_function(&hunk.lines) {
         hunk.name.clear();
     }
+    mark_edits(&mut hunk.lines);
     hunk
+}
+
+/// Mark what changed in each line of a run of removed lines replaced by as
+/// many added ones, the first with the first: lines edited in place.
+fn mark_edits(lines: &mut [Line]) {
+    let run = |lines: &[Line], kind| lines.iter().take_while(|line| line.kind == kind).count();
+    let mut at = 0;
+    while at < lines.len() {
+        let removed = run(&lines[at..], LineKind::Removed);
+        // What git notes of a last line with no newline at its end.
+        let noted = run(&lines[at + removed..], LineKind::Note);
+        let added = run(&lines[at + removed + noted..], LineKind::Added);
+        // A run replaced by one of another length is not lines edited in place.
+        let pairs = if removed == added { removed } else { 0 };
+        for pair in 0..pairs {
+            let (old, new) = (at + pair, at + removed + noted + pair);
+            if let Some([was, is]) = edited(&lines[old].text, &lines[new].text) {
+                lines[old].mark = was;
+                lines[new].mark = is;
+            }
+        }
+        at += (removed + noted + added).max(1);
+    }
+}
+
+/// What differs between `old` and `new`, as where it starts and how long it
+/// is in each: the part between what the two start and end alike. None when
+/// that is more than half of either, its indentation apart, which is a line
+/// replaced rather than edited; none for lines of other than ASCII, whose
+/// columns the viewer could not count.
+fn edited(old: &str, new: &str) -> Option<[(usize, usize); 2]> {
+    if !old.is_ascii() || !new.is_ascii() {
+        return None;
+    }
+    let (was, is) = (old.as_bytes(), new.as_bytes());
+    let alike =
+        |pairs: &mut dyn Iterator<Item = (&u8, &u8)>| pairs.take_while(|(a, b)| a == b).count();
+    let start = alike(&mut was.iter().zip(is));
+    let rest = was.len().min(is.len()) - start;
+    let end = alike(&mut was.iter().rev().zip(is.iter().rev()).take(rest));
+    let spans = [
+        (start, was.len() - start - end),
+        (start, is.len() - start - end),
+    ];
+    let lesser = |(_, len): (usize, usize), line: &str| len * 2 <= line.trim_start().len();
+    (lesser(spans[0], old) && lesser(spans[1], new)).then_some(spans)
 }
 
 /// The hunk `text` is, from its `@@` header down; none for what stands in
@@ -386,6 +437,7 @@ fn untracked(path: &str, lines: &mut Peekable<Lines>) -> FileDiff {
                 old: None,
                 new: Some(added.len() + 1),
                 text: text.to_string(),
+                mark: (0, 0),
             }),
             None if line == "..." => file.remark("cut short"),
             None => file.remark(line.trim()),

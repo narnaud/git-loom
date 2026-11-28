@@ -134,6 +134,10 @@ export struct DiffRow {
     open: bool,
     // Of a line of text: whether it reads as secondary.
     dim: bool,
+    // Of a line an edit changed: the column where what changed in it starts,
+    // and how many columns it takes; none for no mark.
+    mark: int,
+    marked: int,
     // In the hunk picker. Index of its hunk in its file, which a click
     // names with it; whether that hunk is kept, a file having all of its
     // kept, or some (`mixed`), and how many (`tally`); whether the cursor is
