@@ -263,6 +263,16 @@ export component DiffView inherits Rectangle {
                     horizontal-alignment: center;
                 }
 
+                // What an edit changed in the line, under its text.
+                if row.marked > 0 && cell.tinted: Rectangle {
+                    x: root.gutter + row.mark * root.character;
+                    y: 2px;
+                    width: row.marked * root.character;
+                    height: parent.height - 4px;
+                    border-radius: 3px;
+                    background: row.kind == DiffKind.added ? Theme.added-mark : Theme.removed-mark;
+                }
+
                 if !cell.heads && row.kind != DiffKind.gap: Text {
                     x: cell.plain ? 12px : root.gutter;
                     text: row.text;

@@ -84,6 +84,79 @@ fn the_lines_of_a_hunk_are_numbered_before_and_after_the_change() {
     assert_eq!(second.lines[3].kind, LineKind::Removed);
 }
 
+fn marks(text: &str) -> Vec<(LineKind, &'static str)> {
+    let file = one(text);
+    let lines = file.hunks[0].lines.iter();
+    let marked = lines.map(|line| {
+        let (start, len) = line.mark;
+        // Leaked for the test to compare against literals.
+        let part: &'static str =
+            Box::leak(line.text[start..start + len].to_string().into_boxed_str());
+        (line.kind, part)
+    });
+    marked.filter(|(_, part)| !part.is_empty()).collect()
+}
+
+fn hunk_of_lines(lines: &str) -> String {
+    let count = |sign: char| lines.lines().filter(|line| !line.starts_with(sign)).count();
+    format!(
+        "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,{} +1,{} @@\n{lines}",
+        count('+'),
+        count('-')
+    )
+}
+
+#[test]
+fn a_line_edited_in_place_has_what_changed_in_it_marked() {
+    let edit = hunk_of_lines(
+        " fn parse(input: &str) -> Vec<&str> {\n-    input.split(' ').collect()\n+    input.split_whitespace().collect()\n }\n",
+    );
+    assert_eq!(
+        marks(&edit),
+        [
+            (LineKind::Removed, "(' '"),
+            (LineKind::Added, "_whitespace(")
+        ]
+    );
+
+    let insertion = hunk_of_lines("-    words(input).count()\n+    words(input).rev().count()\n");
+    assert_eq!(marks(&insertion), [(LineKind::Added, "rev().")]);
+
+    let two = hunk_of_lines("-let a = 1;\n-let b = 2;\n+let a = 10;\n+let b = 20;\n");
+    assert_eq!(
+        marks(&two),
+        [(LineKind::Added, "0"), (LineKind::Added, "0")],
+        "the first with the first, the second with the second"
+    );
+}
+
+#[test]
+fn the_last_line_of_a_file_with_no_newline_is_marked_as_any_other() {
+    let text = "diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,2 +1,2 @@
+ fn total() {
+-    count(a) }
+\\ No newline at end of file
++    count(a, b) }
+\\ No newline at end of file
+";
+    assert_eq!(marks(text), [(LineKind::Added, ", b")]);
+}
+
+#[test]
+fn a_line_replaced_rather_than_edited_is_not_marked() {
+    let rewritten = hunk_of_lines("-    total / words.len()\n+    words.iter().map(len).sum()\n");
+    assert!(marks(&rewritten).is_empty(), "more than half of it changed");
+
+    let uneven = hunk_of_lines("-    one(1)\n+    one(2)\n+    two(2)\n");
+    assert!(marks(&uneven).is_empty(), "one line replaced by two");
+
+    let accented = hunk_of_lines("-    let nom = \"café\";\n+    let nom = \"cafés\";\n");
+    assert!(marks(&accented).is_empty(), "columns are not counted there");
+}
+
 #[test]
 fn a_hunk_is_named_by_the_lines_it_covers() {
     let label = |old: (usize, usize), new: (usize, usize), change: Change| {
