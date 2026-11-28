@@ -1,7 +1,7 @@
 // The windows of git-loom-gui.
 
 import { Theme } from "theme.slint";
-import { DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
+import { DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
@@ -10,7 +10,7 @@ import { Icon, IconKind } from "icons.slint";
 import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { HunkPicker } from "hunks.slint";
 
-export { Theme, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
+export { Theme, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
 
 export component AppWindow inherits Window {
     // The directory of the working tree.
@@ -50,6 +50,7 @@ export component AppWindow inherits Window {
     in property <string> inspector-title;
     in property <[MenuEntry]> actions;
     in property <[DiffRow]> diff;
+    in property <[DiffHead]> diff-heads;
     in property <int> diff-columns;
     in property <int> diff-digits;
 
@@ -81,6 +82,7 @@ export component AppWindow inherits Window {
     in property <[HunkFile]> hunk-files;
     in property <int> hunk-file;
     in property <[DiffRow]> pick-rows;
+    in property <[DiffHead]> pick-heads;
     in property <int> pick-columns;
     in property <int> pick-digits;
 
@@ -476,6 +478,7 @@ export component AppWindow inherits Window {
                 actions: root.actions;
                 busy: root.busy;
                 diff: root.diff;
+                heads: root.diff-heads;
                 columns: root.diff-columns;
                 digits: root.diff-digits;
                 file-toggled(file) => {
@@ -672,6 +675,7 @@ export component AppWindow inherits Window {
         files: root.hunk-files;
         current: root.hunk-file;
         rows: root.pick-rows;
+        heads: root.pick-heads;
         columns: root.pick-columns;
         digits: root.pick-digits;
         file-picked(index) => {

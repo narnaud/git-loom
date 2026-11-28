@@ -1,8 +1,101 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { DiffRow, DiffKind } from "types.slint";
+import { DiffHead, DiffRow, DiffKind } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
 import { Folder, Status, Tick } from "controls.slint";
+
+// What heads a file: a click closes it onto its header. While hunks are
+// picked its box alone keeps them all, or none: a stray click on a header
+// would undo a pick.
+component FileHead inherits TouchArea {
+    in property <DiffRow> data;
+    in property <bool> picking;
+
+    callback toggled();
+
+    clicked => {
+        if !root.picking {
+            root.toggled();
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        y: 0;
+        background: Theme.border;
+    }
+
+    Rectangle {
+        height: 1px;
+        y: parent.height - 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        if !root.picking: Icon {
+            kind: root.data.open ? IconKind.chevron-down : IconKind.chevron-right;
+            ink: Theme.dim;
+        }
+        if root.picking: Tick {
+            checked: root.data.kept;
+            mixed: root.data.mixed;
+            toggled => {
+                root.toggled();
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Status {
+                status: root.data.status;
+            }
+        }
+
+        Text {
+            text: root.data.text;
+            color: Theme.text;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.data.dir != "": Folder {
+            text: root.data.dir;
+            fills: false;
+        }
+
+        Text {
+            text: root.data.note;
+            color: Theme.dim;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if root.data.tally != "": Text {
+            text: root.data.tally;
+            color: Theme.dim;
+            vertical-alignment: center;
+        }
+        if root.data.added > 0: Text {
+            text: "+" + root.data.added;
+            color: Theme.added;
+            font-family: Theme.mono-family;
+            vertical-alignment: center;
+        }
+        if root.data.removed > 0: Text {
+            text: "−" + root.data.removed;
+            color: Theme.removed;
+            font-family: Theme.mono-family;
+            vertical-alignment: center;
+        }
+    }
+}
 
 // A diff read into files: a header per file, which a click closes onto
 // itself, a band per hunk, and its lines, numbered. Text that is no diff is
@@ -10,6 +103,8 @@ import { Folder, Status, Tick } from "controls.slint";
 // and a click keeps the hunk or leaves it out.
 export component DiffView inherits Rectangle {
     in property <[DiffRow]> rows;
+    // Where each file with lines under its header starts and ends, in rows.
+    in property <[DiffHead]> heads;
     // How many characters the longest line has, and how many digits the
     // largest line number.
     in property <int> columns;
@@ -34,8 +129,13 @@ export component DiffView inherits Rectangle {
     }
 
     // Scroll no further than it takes to show its `count` rows from `row`
-    // on; what is higher than the pane, from its top.
+    // on; what is higher than the pane, from its top. The row above shows
+    // too: the header of a file is pinned over the top one.
     public function reveal(row: int, count: int) {
+        root.show-rows(Math.max(row - 1, 0), count + Math.min(row, 1));
+    }
+
+    function show-rows(row: int, count: int) {
         if row * root.line-height < -list.content-y || count * root.line-height > list.visible-height {
             root.to-row(row);
         } else if (row + count) * root.line-height > list.visible-height - list.content-y {
@@ -65,6 +165,8 @@ export component DiffView inherits Rectangle {
     property <length> gutter: 2 * root.number + 2 * root.character + 6px;
 
     background: Theme.background;
+    // A header on its way out of the pane ends at its top.
+    clip: true;
 
     list := ListView {
         // A row reports the width of its layout's content to the list, which
@@ -102,92 +204,13 @@ export component DiffView inherits Rectangle {
 
                 // What heads a file or a hunk stays in the pane as its lines
                 // scroll sideways.
-                if row.kind == DiffKind.file: TouchArea {
+                if row.kind == DiffKind.file: FileHead {
                     x: -list.content-x;
                     width: list.visible-width;
-                    clicked => {
-                        // While hunks are picked its box alone keeps them all,
-                        // or none: a stray click on a header would undo a pick.
-                        if !root.picking {
-                            root.file-toggled(row.file);
-                        }
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        y: 0;
-                        background: Theme.border;
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        y: parent.height - 1px;
-                        background: Theme.border;
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 8px;
-
-                        if !root.picking: Icon {
-                            kind: row.open ? IconKind.chevron-down : IconKind.chevron-right;
-                            ink: Theme.dim;
-                        }
-                        if root.picking: Tick {
-                            checked: row.kept;
-                            mixed: row.mixed;
-                            toggled => {
-                                root.file-toggled(row.file);
-                            }
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-
-                            Status {
-                                status: row.status;
-                            }
-                        }
-
-                        Text {
-                            text: row.text;
-                            color: Theme.text;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-
-                        if row.dir != "": Folder {
-                            text: row.dir;
-                            fills: false;
-                        }
-
-                        Text {
-                            text: row.note;
-                            color: Theme.dim;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-
-                        if row.tally != "": Text {
-                            text: row.tally;
-                            color: Theme.dim;
-                            vertical-alignment: center;
-                        }
-                        if row.added > 0: Text {
-                            text: "+" + row.added;
-                            color: Theme.added;
-                            font-family: Theme.mono-family;
-                            vertical-alignment: center;
-                        }
-                        if row.removed > 0: Text {
-                            text: "−" + row.removed;
-                            color: Theme.removed;
-                            font-family: Theme.mono-family;
-                            vertical-alignment: center;
-                        }
+                    data: row;
+                    picking: root.picking;
+                    toggled => {
+                        root.file-toggled(row.file);
                     }
                 }
 
@@ -280,6 +303,32 @@ export component DiffView inherits Rectangle {
                     color: row.dim ? Theme.dim : Theme.text;
                     vertical-alignment: center;
                 }
+            }
+        }
+    }
+    // The header of the file whose lines are at the top of the pane stays
+    // there, until the end of the file pushes it out.
+    for head in root.heads: pin := Rectangle {
+        property <length> past: -list.content-y;
+
+        if head.top * root.line-height < pin.past && pin.past < head.bottom * root.line-height: FileHead {
+            x: 0;
+            y: Math.min(0px, head.bottom * root.line-height - pin.past - self.height);
+            width: list.visible-width;
+            height: root.line-height;
+            data: head.data;
+            picking: root.picking;
+            toggled => {
+                // A file closed from here closes at the top of the pane.
+                if !root.picking {
+                    root.to-row(head.top);
+                }
+                root.file-toggled(head.data.file);
+            }
+
+            Rectangle {
+                z: -1;
+                background: Theme.head;
             }
         }
     }
