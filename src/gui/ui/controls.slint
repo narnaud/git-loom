@@ -24,12 +24,12 @@ export component Tick inherits Rectangle {
         if root.checked: Icon {
             x: 1px;
             kind: IconKind.check;
-            ink: Theme.background;
+            ink: Theme.on-accent;
         }
         if root.mixed && !root.checked: Rectangle {
             width: 8px;
             height: 2px;
-            background: Theme.background;
+            background: Theme.on-accent;
         }
     }
 
@@ -154,7 +154,7 @@ export component Landing inherits Rectangle {
 
     label := Text {
         text: root.text;
-        color: Theme.background;
+        color: Theme.on-accent;
         font-size: 10px;
         font-weight: 700;
         vertical-alignment: center;
