@@ -118,7 +118,7 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
             (DiffKind::Removed, 0, 1, true, true, "1", "two"),
             (DiffKind::Added, 0, 1, true, true, "", "two, changed"),
             (DiffKind::Gap, 0, 0, false, false, "", ""),
-            (DiffKind::File, 1, 0, false, false, "", "../gone.rs"),
+            (DiffKind::File, 1, 0, false, false, "", "gone.rs"),
             (DiffKind::Band, 1, 0, false, false, "file deleted", ""),
         ],
         "a label for a whole file, not a line of it"
@@ -138,7 +138,7 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
     let read: Vec<_> = (files.iter())
         .map(|f| {
             (
-                f.path.as_str(),
+                f.name.as_str(),
                 f.status,
                 f.kept.as_str(),
                 f.checked,
@@ -150,7 +150,7 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
         read,
         [
             ("a.rs", FileStatus::Modified, "1/2", false, true),
-            ("../gone.rs", FileStatus::Modified, "0/1", false, false)
+            ("gone.rs", FileStatus::Modified, "0/1", false, false)
         ]
     );
     let picking = model::picking(pick);

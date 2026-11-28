@@ -25,7 +25,13 @@ export struct ChangeRow {
     // file among the files it leaves.
     row: int,
     status: FileStatus,
-    path: string,
+    // Its name, then the folder it is in.
+    name: string,
+    dir: string,
+    // The lines its change adds and removes; none where they are not
+    // counted.
+    added: int,
+    removed: int,
     selected: bool,
     role: DragRole,
 }
@@ -55,6 +61,8 @@ export struct Piece {
     // and the rest of it. Of a file: its path, in `text`.
     lead: string,
     text: string,
+    // Of a file, named in `text`: the folder it is in.
+    dir: string,
     // Of the base: the hash of the commit the integration branch stands on,
     // whose subject is in `text`.
     sid: string,
@@ -116,8 +124,10 @@ export struct DiffRow {
     // How high it is drawn, and how far down its page.
     h: length,
     y: length,
-    // A line; of a file, its path; of a band, the function its hunk is in.
+    // A line; of a file, its name; of a band, the function its hunk is in.
     text: string,
+    // Of a file: the folder it is in.
+    dir: string,
     // Of a line: its number before the change, and after it. Of a band: the
     // lines its hunk covers, in `old`.
     old: string,
@@ -215,7 +225,9 @@ export struct Picking {
 // A file of the hunk picker.
 export struct HunkFile {
     status: FileStatus,
-    path: string,
+    // Its name, then the folder it is in.
+    name: string,
+    dir: string,
     // How many of its hunks the pick keeps, of how many.
     kept: string,
     // Whether the pick keeps all its hunks, or some.

@@ -143,11 +143,28 @@ pub(crate) fn changes(state: &State) -> Vec<ChangeRow> {
 }
 
 fn change(state: &State, row: usize, path: &str, staged: char, worktree: char) -> ChangeRow {
+    let shown = repo::cwd_relative_path(path, state.cwd_prefix());
+    let (name, dir) = name_first(&shown);
+    let (added, removed) = state.lines_changed(path);
     ChangeRow {
         row: row as i32,
-        path: repo::cwd_relative_path(path, state.cwd_prefix()).into(),
+        name: name.into(),
+        dir: dir.into(),
         status: local_status(staged, worktree),
+        added: added as i32,
+        removed: removed as i32,
         ..Default::default()
+    }
+}
+
+/// A path as a line reads it: the name of the file, then the folder it is
+/// in, none for a file at the top. An untracked folder, which ends in `/`,
+/// is named as a file is.
+pub(crate) fn name_first(path: &str) -> (&str, &str) {
+    let named = path.strip_suffix('/').unwrap_or(path);
+    match named.rfind('/') {
+        Some(at) => (&path[at + 1..], &path[..at]),
+        None => (path, ""),
     }
 }
 
@@ -247,7 +264,10 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
         }
         RowKind::CommitFile { path, index, .. } => {
             out.status = local_status(*index, ' ');
-            out.text = repo::cwd_relative_path(path, state.cwd_prefix()).into();
+            let shown = repo::cwd_relative_path(path, state.cwd_prefix());
+            let (name, dir) = name_first(&shown);
+            out.text = name.into();
+            out.dir = dir.into();
         }
         RowKind::Upstream {
             label,
@@ -400,7 +420,8 @@ pub(crate) fn diff_rows(
             added: added as i32,
             removed: removed as i32,
             open,
-            ..row(DiffKind::File, FILE_H, &shown(&file.path))
+            dir: name_first(&shown(&file.path)).1.into(),
+            ..row(DiffKind::File, FILE_H, name_first(&shown(&file.path)).0)
         });
         if !open {
             continue;
@@ -477,7 +498,12 @@ pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> 
             kind: DiffKind::File,
             h: FILE_H,
             file: index as i32,
-            text: repo::cwd_relative_path(&file.path, cwd_prefix).into(),
+            text: name_first(&repo::cwd_relative_path(&file.path, cwd_prefix))
+                .0
+                .into(),
+            dir: name_first(&repo::cwd_relative_path(&file.path, cwd_prefix))
+                .1
+                .into(),
             status: local_status(file.index_status, file.worktree_status),
             tally: format!("{kept} of {} kept", file.hunks.len()).into(),
             kept: kept == file.hunks.len(),
@@ -743,8 +769,11 @@ pub(crate) fn picking(pick: &HunkPick) -> Picking {
 pub(crate) fn hunk_files(pick: &HunkPick, cwd_prefix: &str) -> Vec<HunkFile> {
     let files = pick.files.iter().map(|file| {
         let kept = file.hunks.iter().filter(|hunk| hunk.selected).count();
+        let shown = repo::cwd_relative_path(&file.path, cwd_prefix);
+        let (name, dir) = name_first(&shown);
         HunkFile {
-            path: repo::cwd_relative_path(&file.path, cwd_prefix).into(),
+            name: name.into(),
+            dir: dir.into(),
             status: local_status(file.index_status, file.worktree_status),
             kept: format!("{kept}/{}", file.hunks.len()).into(),
             checked: kept == file.hunks.len(),

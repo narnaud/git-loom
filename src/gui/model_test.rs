@@ -25,7 +25,7 @@ fn the_local_changes_are_headed_by_how_many_files_there_are() {
 }
 
 #[test]
-fn a_local_change_reads_its_status_letters_or_its_mark_then_its_path() {
+fn a_local_change_reads_its_status_then_its_name_and_its_folder() {
     let mut info = info();
     info.working_changes.push(FileChange {
         path: "docs/clash.md".to_string(),
@@ -37,15 +37,21 @@ fn a_local_change_reads_its_status_letters_or_its_mark_then_its_path() {
 
     let changes = changes(&state);
 
-    let reading =
-        (changes.iter()).map(|change| (change.status, change.path.as_str(), change.selected));
+    let reading = (changes.iter()).map(|change| {
+        (
+            change.status,
+            change.name.as_str(),
+            change.dir.as_str(),
+            change.selected,
+        )
+    });
     assert_eq!(
         reading.collect::<Vec<_>>(),
         [
-            (FileStatus::Conflicted, "clash.md", false),
-            (FileStatus::Modified, "../a.rs", false),
-            (FileStatus::Modified, "../b.rs", true),
-            (FileStatus::Untracked, "../new.rs", false),
+            (FileStatus::Conflicted, "clash.md", "", false),
+            (FileStatus::Modified, "a.rs", "..", false),
+            (FileStatus::Modified, "b.rs", "..", true),
+            (FileStatus::Untracked, "new.rs", "..", false),
         ]
     );
     assert_eq!(changes[2].row, row(&state, "b.rs") as i32);
@@ -242,7 +248,7 @@ fn an_open_card_keeps_the_line_it_had_closed() {
 }
 
 #[test]
-fn a_chip_reads_the_status_and_the_path_of_a_file_of_its_commit() {
+fn a_chip_reads_the_status_and_the_name_of_a_file_of_its_commit() {
     let mut state = state();
     state.row_toggled(row(&state, "Second on b"));
     let pieces = pieces(&state);
@@ -256,13 +262,14 @@ fn a_chip_reads_the_status_and_the_path_of_a_file_of_its_commit() {
 
 /// As `loom status` writes paths from where it runs (Spec 001).
 #[test]
-fn a_chip_reads_its_path_from_the_directory_the_window_started_in() {
+fn a_chip_reads_its_folder_from_the_directory_the_window_started_in() {
     let mut state = state_in(info(), "docs");
     state.row_toggled(row(&state, "On a"));
 
     let pieces = pieces(&state);
 
-    assert_eq!(find(&pieces, "../z.rs").kind, Kind::Chip);
+    let chip = find(&pieces, "z.rs");
+    assert_eq!((chip.kind, chip.dir.as_str()), (Kind::Chip, ".."));
 }
 
 #[test]
@@ -437,7 +444,7 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
     let file = &rows[3];
     assert_eq!(
         (file.text.as_str(), file.status, file.added, file.removed),
-        ("src/a.rs", FileStatus::Modified, 2, 1)
+        ("a.rs", FileStatus::Modified, 2, 1)
     );
     assert!(file.open);
     let band = &rows[4];
@@ -453,7 +460,7 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
     let renamed = &rows[11];
     assert_eq!(
         (renamed.text.as_str(), renamed.status, renamed.note.as_str()),
-        ("src/c.rs", FileStatus::Renamed, "renamed from src/b.rs")
+        ("c.rs", FileStatus::Renamed, "renamed from src/b.rs")
     );
     assert_eq!(rows.iter().filter(|row| row.file == 1).count(), 1);
 }
@@ -516,6 +523,36 @@ fn a_commit_is_headed_by_who_made_it_then_the_rest_of_its_message() {
         ],
         "neither the subject, which the title has, nor the diffstat"
     );
+}
+
+#[test]
+fn a_file_is_named_before_the_folder_it_is_in() {
+    assert_eq!(name_first("src/gui/mod.rs"), ("mod.rs", "src/gui"));
+    assert_eq!(name_first("README.md"), ("README.md", ""));
+    assert_eq!(name_first("../a.rs"), ("a.rs", ".."));
+    assert_eq!(name_first("notes/drafts/"), ("drafts/", "notes"));
+    assert_eq!(name_first("drafts/"), ("drafts/", ""));
+
+    let rows = viewed(&[], "");
+    let folders: Vec<_> = (rows.iter())
+        .filter(|row| row.kind == DiffKind::File)
+        .map(|row| (row.text.as_str(), row.dir.as_str()))
+        .collect();
+    assert_eq!(folders, [("a.rs", "src"), ("c.rs", "src")]);
+}
+
+#[test]
+fn a_local_file_reads_the_lines_its_change_adds_and_removes() {
+    let mut state = state();
+    state.changed.lines.insert("b.rs".to_string(), (3, 1));
+
+    let changes = changes(&state);
+
+    let counts: Vec<_> = (changes.iter())
+        .map(|change| (change.name.as_str(), change.added, change.removed))
+        .collect();
+    assert!(counts.contains(&("b.rs", 3, 1)), "{counts:?}");
+    assert!(counts.contains(&("a.rs", 0, 0)), "not counted: {counts:?}");
 }
 
 #[test]

@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { DiffPage, DiffRow, DiffKind } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
-import { Status, Tick } from "controls.slint";
+import { Folder, Status, Tick } from "controls.slint";
 
 // A diff read into files: a header per file, which a click closes onto
 // itself, a band per hunk, and its lines, numbered. Text that is no diff is
@@ -157,6 +157,11 @@ export component DiffView inherits Rectangle {
                                 font-weight: 500;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+
+                            if row.dir != "": Folder {
+                                text: row.dir;
+                                fills: false;
                             }
 
                             Text {

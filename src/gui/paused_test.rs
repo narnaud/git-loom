@@ -75,7 +75,7 @@ fn a_pause_lists_the_files_it_leaves_and_shows_the_one_selected() {
         )
     );
     let read: Vec<_> = (model::changes(&state).iter())
-        .map(|change| (change.path.to_string(), change.status, change.selected))
+        .map(|change| (change.name.to_string(), change.status, change.selected))
         .collect();
     assert_eq!(read, [("f.txt".to_string(), FileStatus::Conflicted, true)]);
     let shown = state.inspected().unwrap();

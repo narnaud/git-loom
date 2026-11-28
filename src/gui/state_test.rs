@@ -464,6 +464,72 @@ fn a_file_of_a_diff_closes_and_opens_in_the_diff_of_its_row_alone() {
 }
 
 #[test]
+fn a_local_change_counts_the_lines_it_adds_and_removes() {
+    let repo = TestRepo::new_with_remote();
+    repo.write_file("a.txt", "one\ntwo\n");
+    repo.stage_files(&["a.txt"]);
+    repo.commit_staged("One file");
+    repo.write_file("a.txt", "one\nTWO\nthree\n");
+    repo.write_file("new.txt", "x\ny\n");
+    std::fs::write(repo.workdir().join("blob.bin"), [0u8, 1, 2]).unwrap();
+
+    let state = repo.in_dir(State::load).unwrap();
+
+    assert_eq!(state.lines_changed("a.txt"), (2, 1), "against HEAD");
+    assert_eq!(state.lines_changed("new.txt"), (2, 0), "untracked: its own");
+    assert_eq!(
+        state.lines_changed("blob.bin"),
+        (0, 0),
+        "binary: not counted"
+    );
+}
+
+/// Every read of the repository counted every change again, where the
+/// window draws: a hundred changed files held each reload a tenth of a
+/// second longer.
+#[test]
+fn a_local_change_is_counted_again_only_once_it_differs() {
+    let repo = TestRepo::new_with_remote();
+    repo.write_file("a.txt", "one\n");
+    repo.write_file("b.txt", "one\n");
+    repo.stage_files(&["a.txt", "b.txt"]);
+    repo.commit_staged("Two files");
+    repo.write_file("a.txt", "one\ntwo\n");
+    repo.write_file("b.txt", "one\ntwo\n");
+    repo.write_file("new.txt", "x\n");
+    let mut state = repo.in_dir(State::load).unwrap();
+    let read = |state: &State| repo.in_dir(|| load_snapshot(state.context)).unwrap();
+
+    let same = read(&state);
+    assert_eq!(state.changed.follow(&same), 0, "nothing differs");
+
+    repo.write_file("a.txt", "one\ntwo\nthree\n");
+    let edited = read(&state);
+    assert_eq!(state.changed.follow(&edited), 1, "a.txt alone");
+    assert_eq!(state.changed.lines["a.txt"], (2, 0));
+    assert_eq!(state.changed.lines["b.txt"], (1, 0), "kept");
+
+    repo.stage_files(&["b.txt", "new.txt"]);
+    repo.commit_staged("One more");
+    let committed = read(&state);
+    assert_eq!(
+        state.changed.follow(&committed),
+        1,
+        "HEAD moved under a.txt"
+    );
+    assert_eq!(
+        state.changed.lines["a.txt"],
+        (2, 0),
+        "which still has it as it was"
+    );
+    assert_eq!(
+        state.changed.lines.len(),
+        1,
+        "what is committed is forgotten"
+    );
+}
+
+#[test]
 fn nothing_is_selected_when_the_window_opens() {
     let state = state();
 

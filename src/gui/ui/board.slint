@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Piece, PieceKind, BoardLine, Strand, Remote, DragRole, Beside, MenuEntry } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
-import { Button, Grip, Landing, Status } from "controls.slint";
+import { Button, Folder, Grip, Landing, Status } from "controls.slint";
 
 // The name of a branch, as the pieces heading something write it.
 component Name inherits Text {
@@ -225,7 +225,11 @@ component PieceVisual inherits Rectangle {
             font-size: 12px;
             vertical-alignment: center;
             overflow: elide;
-            horizontal-stretch: 1;
+            horizontal-stretch: 0;
+        }
+
+        Folder {
+            text: data.dir;
         }
     }
 
