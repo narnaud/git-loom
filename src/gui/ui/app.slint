@@ -292,9 +292,9 @@ export component AppWindow inherits Window {
             // What the board and the inspector share.
             property <length> room: self.width - self.changes-width - 1px;
             // Where the inspector starts. The board keeps room for its narrowest
-            // frame and margins (`board.rs`), the inspector 280 px and the
-            // divider.
-            property <length> left: root.paused ? self.changes-width : self.changes-width + 1px + Math.max(340px, Math.min(self.room - 281px, self.room * root.split));
+            // frame and margins (`board.rs`) and takes none past its widest,
+            // the inspector 280 px and the divider.
+            property <length> left: root.paused ? self.changes-width : self.changes-width + 1px + Math.max(340px, Math.min(618px, self.room - 281px, self.room * root.split));
 
             changes-pane := ChangesView {
                 x: 0;

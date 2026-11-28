@@ -568,6 +568,18 @@ fn frames_take_the_room_there_is_between_what_they_need_and_what_they_read_well_
     assert_eq!(Board::layout(&rows, ROOM).width, ROOM, "it fills the pane");
 }
 
+/// `app.slint` stops the board's pane at 618 px, which this ties to the
+/// frames: past it they gain nothing.
+#[test]
+fn frames_are_at_their_widest_in_the_widest_pane_the_window_gives() {
+    let rows = rows_of(info());
+    let board = |room: f32| Board::layout(&rows, room);
+
+    assert_eq!(frames(&board(618.0))[0].rect.w, FRAME_MAX);
+    assert_eq!(board(618.0).width, 618.0, "it fills the pane");
+    assert!(frames(&board(617.0))[0].rect.w < FRAME_MAX, "not before");
+}
+
 /// The tree always puts a spacer there; the board does not count on it.
 #[test]
 fn a_name_right_under_a_commit_no_branch_owns_starts_a_stack_of_its_own() {
