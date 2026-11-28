@@ -826,7 +826,7 @@ fn the_inspector_names_each_kind_of_piece() {
     assert_eq!(title("local changes"), "Local changes");
     assert_eq!(title("b.rs"), "b.rs");
     assert_eq!(title("feature-a"), "Branch feature-a");
-    assert_eq!(title("Second on b"), format!("{commit}  Second on b"));
+    assert_eq!(title("Second on b"), "Second on b");
     assert_eq!(title("y.rs"), format!("y.rs  in {commit}"));
     assert_eq!(title("upstream"), "Upstream origin/main");
 }

@@ -29,6 +29,9 @@ pub(crate) struct Inspected<'a> {
     /// another diff.
     pub key: &'a str,
     pub title: String,
+    /// The short ID of a card's commit, which its header shows beside the
+    /// hash; empty for any other piece.
+    pub id: String,
     pub diff: &'a str,
 }
 
@@ -496,9 +499,14 @@ impl State {
             let diff = diff_text(&self.snapshot, row);
             self.diffs.insert(row.key.clone(), diff);
         }
+        let id = match row.kind {
+            RowKind::Commit { .. } => row.sid.clone(),
+            _ => String::new(),
+        };
         Some(Inspected {
             key: &row.key,
             title: self.title(row),
+            id,
             diff: &self.diffs[&row.key],
         })
     }
@@ -537,7 +545,7 @@ impl State {
                 repo::cwd_relative_path(path, &self.snapshot.cwd_prefix)
             }
             RowKind::BranchName { name, .. } => format!("Branch {name}"),
-            RowKind::Commit { message, .. } => format!("{}  {}", row.sid, message),
+            RowKind::Commit { message, .. } => message.clone(),
             RowKind::CommitFile { path, oid, .. } => {
                 let path = repo::cwd_relative_path(path, &self.snapshot.cwd_prefix);
                 format!("{}  in {}", path, self.snapshot.ids.get_commit(*oid))

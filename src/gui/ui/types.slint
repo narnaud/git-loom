@@ -102,10 +102,10 @@ export struct Piece {
 // What a line of the log, the trace, the help or the about is.
 export enum TextKind { index, hunk-header, context, command, failed-command, success, warning, failure, link }
 
-// What a row of the diff viewer is: a line of text that is no diff, the
-// header of a file, the band heading a hunk, a line of one, or the room
-// between two files.
-export enum DiffKind { text, file, band, context, added, removed, note, gap }
+// What a row of the diff viewer is: a line of text that is no diff, a line
+// of what a commit says of itself, the header of a file, the band heading a
+// hunk, a line of one, or the room between two files.
+export enum DiffKind { text, prose, file, band, context, added, removed, note, gap }
 
 // A row of the diff viewer, one line high as every other.
 export struct DiffRow {
