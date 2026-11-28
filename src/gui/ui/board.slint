@@ -123,9 +123,31 @@ component Line inherits HorizontalLayout {
         overflow: data.kind == PieceKind.base ? clip : elide;
     }
 
-    if data.kind == PieceKind.tag && data.remote != Remote.none: Icon {
-        kind: data.remote == Remote.synced ? IconKind.check : data.remote == Remote.different ? IconKind.up : IconKind.cross;
-        ink: data.remote == Remote.synced ? Theme.added : data.remote == Remote.different ? Theme.warn : Theme.removed;
+    // Read, never clicked: a push is in the menu.
+    if data.kind == PieceKind.tag && data.remote != Remote.none: HorizontalLayout {
+        property <color> ink: data.remote == Remote.different ? Theme.text
+            : data.remote == Remote.gone ? Theme.removed
+            : Theme.dim;
+
+        spacing: 4px;
+        horizontal-stretch: 0;
+
+        Icon {
+            size: 13px;
+            stroke-width: 2px;
+            kind: data.remote == Remote.synced ? IconKind.check
+                : data.remote == Remote.different ? IconKind.up
+                : data.remote == Remote.behind ? IconKind.pull
+                : IconKind.cross;
+            ink: parent.ink;
+        }
+
+        Text {
+            text: data.standing;
+            color: parent.ink;
+            font-weight: data.remote == Remote.different ? 600 : 400;
+            vertical-alignment: center;
+        }
     }
     if data.kind == PieceKind.tag: Rectangle {
         horizontal-stretch: 1;

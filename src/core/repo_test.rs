@@ -73,6 +73,31 @@ fn remote_status_is_gone_when_the_gerrit_change_closed() {
 }
 
 #[test]
+fn the_commits_a_remote_does_not_have_are_counted_from_what_it_holds() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.repo.revparse_single("origin/main").unwrap().id();
+    let published = test_repo.commit("A1", "a.txt");
+    let second = test_repo.commit("A2", "a2.txt");
+    let tip = test_repo.commit("A3", "a3.txt");
+    test_repo.create_branch("feat");
+    test_repo.create_branch("local");
+    let unpushed = |name: &str, tip| repo::unpushed_commits(&test_repo.repo, name, tip, base);
+
+    assert_eq!(unpushed("local", tip), None, "never pushed");
+    publish_branch_at(&test_repo, "feat", published);
+    assert_eq!(unpushed("feat", tip), Some(2));
+    assert_eq!(unpushed("feat", published), Some(0), "nothing of its own");
+    // Rebased on a newer base, it has the upstream's commits over its remote.
+    let rebased = repo::unpushed_commits(&test_repo.repo, "feat", tip, second);
+    assert_eq!(rebased, Some(1), "what the base reaches is the upstream's");
+
+    test_repo.set_config("branch.local.loomGerritRevision", &published.to_string());
+    assert_eq!(unpushed("local", tip), Some(2), "what Gerrit last held");
+    test_repo.set_config("branch.local.loomGerritRevision", "closed");
+    assert_eq!(unpushed("local", tip), None);
+}
+
+#[test]
 fn remote_status_is_different_when_only_new_commits_were_added() {
     let test_repo = TestRepo::new_with_remote();
     let published = test_repo.commit("A1", "a.txt");

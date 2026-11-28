@@ -33,8 +33,9 @@ export struct ChangeRow {
     role: DragRole,
 }
 
-// How a branch stands against its remote one; mirrors `RemoteStatus`.
-export enum Remote { none, synced, different, gone }
+// How a branch stands against its remote one: as `RemoteStatus` says, and
+// `behind` when the remote is at another tip the branch has nothing over.
+export enum Remote { none, synced, different, behind, gone }
 
 // What a piece of the board stands for; mirrors `board::PieceKind`.
 export enum PieceKind { tip, tag, card, base, slot }
@@ -72,6 +73,8 @@ export struct Piece {
     // What it holds: the commits of a branch, the files of a commit.
     hint: string,
     remote: Remote,
+    // How a branch stands against its remote, in words.
+    standing: string,
     // Whether it opens: a card onto its files, a tag onto its commits.
     expandable: bool,
     expanded: bool,

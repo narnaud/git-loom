@@ -7,7 +7,7 @@ use std::time::Instant;
 use anyhow::Result;
 
 use crate::core::graph;
-use crate::core::repo;
+use crate::core::repo::{self, RemoteStatus};
 use crate::core::trace_log;
 use crate::core::ui::{Hint, Level};
 use crate::gui::board::Board;
@@ -82,6 +82,9 @@ pub(crate) struct State {
     collapsed: HashSet<String>,
     /// How many commits each branch row owns, in the tree or not.
     owned: HashMap<String, usize>,
+    /// How many commits each branch whose remote is at another tip has that
+    /// its remote does not, by name; none where it cannot be told.
+    pub(super) unpushed: HashMap<String, usize>,
     /// Keys of the selected rows, all of one class (Spec 020): no command
     /// takes a mix.
     selected: HashSet<String>,
@@ -174,6 +177,7 @@ impl State {
             expanded: HashSet::from([tree::LOCAL_CHANGES_KEY.to_string()]),
             collapsed: HashSet::new(),
             owned: HashMap::new(),
+            unpushed: HashMap::new(),
             selected: HashSet::new(),
             cursor: None,
             board: Board::default(),
@@ -199,6 +203,7 @@ impl State {
             paused_presses: Default::default(),
         };
         state.select_first_paused();
+        state.unpushed = unpushed(&state.snapshot);
         state.rebuild_rows();
         state
     }
@@ -248,6 +253,12 @@ impl State {
     /// How many commits the branch `row` names owns.
     pub(crate) fn owned(&self, row: &Row) -> usize {
         self.owned.get(&row.key).copied().unwrap_or(0)
+    }
+
+    /// How many commits the branch `name` has that its remote does not,
+    /// where that is told.
+    pub(crate) fn unpushed(&self, name: &str) -> Option<usize> {
+        self.unpushed.get(name).copied()
     }
 
     pub(crate) fn board(&self) -> &Board {
@@ -810,6 +821,7 @@ impl State {
         let cursor = self.cursor.clone();
         let kept = std::mem::take(&mut self.selected);
         self.snapshot = snapshot;
+        self.unpushed = unpushed(&self.snapshot);
         self.diffs.clear();
         self.reads += 1;
         self.rebuild_rows();
@@ -904,6 +916,22 @@ impl State {
         }
         !self.busy()
     }
+}
+
+/// What each branch of `snapshot` whose remote is at another tip has that
+/// its remote does not, by name.
+fn unpushed(snapshot: &Snapshot) -> HashMap<String, usize> {
+    let Ok(repo) = git2::Repository::open(&snapshot.workdir) else {
+        return HashMap::new();
+    };
+    let base = snapshot.info.upstream.merge_base_oid;
+    let branches = snapshot.info.branches.iter();
+    let apart = branches.filter(|branch| matches!(branch.remote, Some(RemoteStatus::Different)));
+    let counted = apart.filter_map(|branch| {
+        let count = repo::unpushed_commits(&repo, &branch.name, branch.tip_oid, base)?;
+        Some((branch.name.clone(), count))
+    });
+    counted.collect()
 }
 
 /// How the window words what a command hints at.
