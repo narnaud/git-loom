@@ -132,7 +132,6 @@ component Line inherits HorizontalLayout {
     }
     if !root.onto && data.hint != "": Hint {
         text: data.hint;
-        color: data.kind == PieceKind.base ? Theme.warn : Theme.dim;
     }
 
     if data.expandable: Fold {

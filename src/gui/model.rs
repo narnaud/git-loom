@@ -252,14 +252,11 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
             label,
             base_short_id,
             base_message,
-            commits_ahead,
+            ..
         } => {
             out.title = label.as_str().into();
             out.sid = base_short_id.as_str().into();
             out.text = base_message.as_str().into();
-            if *commits_ahead > 0 {
-                out.hint = counted(*commits_ahead, "new commit").into();
-            }
         }
         _ => {}
     }

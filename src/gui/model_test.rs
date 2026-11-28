@@ -298,19 +298,6 @@ fn the_base_reads_the_upstream_and_the_commit_the_line_stands_on() {
         (base.sid.as_str(), base.text.as_str()),
         ("aaa0000", "Initial commit")
     );
-    assert_eq!(base.hint, "", "nothing is new upstream");
-}
-
-#[test]
-fn the_base_says_how_many_commits_are_new_upstream() {
-    let behind = |commits_ahead| {
-        let mut info: RepoInfo = base_info();
-        info.upstream.commits_ahead = commits_ahead;
-        pieces(&state_of(info))
-    };
-
-    assert_eq!(find(&behind(1), "origin/main").hint, "1 new commit");
-    assert_eq!(find(&behind(3), "origin/main").hint, "3 new commits");
 }
 
 #[test]

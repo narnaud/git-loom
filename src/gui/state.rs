@@ -226,6 +226,16 @@ impl State {
         &self.snapshot.info.branch_name
     }
 
+    /// How many commits the upstream has that the integration branch does
+    /// not, as of the last fetch.
+    pub(crate) fn upstream_ahead(&self) -> usize {
+        let ahead = self.rows.iter().find_map(|row| match row.kind {
+            RowKind::Upstream { commits_ahead, .. } => Some(commits_ahead),
+            _ => None,
+        });
+        ahead.unwrap_or(0)
+    }
+
     /// The directory the paths the window shows are relative to.
     pub(crate) fn cwd_prefix(&self) -> &str {
         &self.snapshot.cwd_prefix
