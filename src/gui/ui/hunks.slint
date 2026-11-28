@@ -1,8 +1,8 @@
-import { Button, ListView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ChangeKind, HunkFile, HunkLine, Picking, TextKind } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
-import { Tick } from "controls.slint";
+import { Button, Tick } from "controls.slint";
 
 // A hunk's box, which `Tab` reaches and `Space` toggles.
 component HunkTick inherits FocusScope {
@@ -218,6 +218,7 @@ export component HunkPicker inherits Rectangle {
                                     }
                                     if file.kind == ChangeKind.untracked: Icon {
                                         x: 1px;
+                                        size: 12px;
                                         kind: IconKind.asterisk;
                                         ink: Theme.dim;
                                     }

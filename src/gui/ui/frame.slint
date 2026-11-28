@@ -1,8 +1,10 @@
 import { Theme } from "theme.slint";
-import { Icon, IconKind } from "icons.slint";
+
+// What a caption button shows.
+enum Glyph { minimize, maximize, restore, close }
 
 component CaptionButton inherits Rectangle {
-    in property <IconKind> kind;
+    in property <Glyph> glyph;
     // The one that closes: red under the pointer, as the system's is.
     in property <bool> closes;
 
@@ -13,10 +15,21 @@ component CaptionButton inherits Rectangle {
         : root.closes ? (area.pressed ? Theme.close.darker(0.1) : Theme.close)
         : area.pressed ? Theme.selection : Theme.hover;
 
-    Icon {
-        kind: root.kind;
-        ink: root.closes && area.has-hover ? white : Theme.text;
+    // Thin and square, as Windows draws them.
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.closes && area.has-hover ? white : Theme.text;
         stroke-width: 1px;
+        fill: transparent;
+        commands: root.glyph == Glyph.minimize ? "M 0.5 5.5 L 9.5 5.5"
+            : root.glyph == Glyph.maximize ? "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z"
+            : root.glyph == Glyph.restore ? "M 0.5 2.5 L 7.5 2.5 L 7.5 9.5 L 0.5 9.5 Z M 2.5 2.5 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 7.5 7.5"
+            : "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
     }
 
     area := TouchArea {
@@ -38,21 +51,21 @@ export component Caption inherits HorizontalLayout {
     padding-left: 4px;
 
     CaptionButton {
-        kind: IconKind.minimize;
+        glyph: Glyph.minimize;
         clicked => {
             root.minimize();
         }
     }
 
     CaptionButton {
-        kind: root.maximized ? IconKind.restore : IconKind.maximize;
+        glyph: root.maximized ? Glyph.restore : Glyph.maximize;
         clicked => {
             root.toggle-maximized();
         }
     }
 
     CaptionButton {
-        kind: IconKind.close;
+        glyph: Glyph.close;
         closes: true;
         clicked => {
             root.close();

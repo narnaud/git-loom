@@ -1,8 +1,8 @@
-import { Button, ListView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ChangeRow, ChangeKind, LocalChanges, DragRole, MenuEntry } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
-import { Grip, Landing } from "controls.slint";
+import { Button, Grip, Landing } from "controls.slint";
 
 // The local changes pane: a header standing for all of them, then a line
 // per file, then the buttons that take the ones selected, or the paused
@@ -221,6 +221,7 @@ export component ChangesView inherits Rectangle {
                         if change.kind == ChangeKind.untracked: Icon {
                             // Under the middle of two letters.
                             x: 1px;
+                            size: 12px;
                             kind: IconKind.asterisk;
                             ink: Theme.dim;
                         }

@@ -1,7 +1,8 @@
-import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Dialog, DialogInput, TextRow } from "types.slint";
 import { TextView } from "text.slint";
+import { Area, Button, Field, Select, Tick } from "controls.slint";
 
 // The dimmed layer a dialog sits on: the panes take no pointer under it.
 component Backdrop inherits Rectangle {
@@ -15,8 +16,8 @@ component Backdrop inherits Rectangle {
 component Panel inherits Rectangle {
     background: Theme.panel;
     border-width: 1px;
-    border-color: Theme.border;
-    border-radius: 8px;
+    border-color: Theme.edge;
+    border-radius: 10px;
     drop-shadow-blur: 24px;
     drop-shadow-color: #00000080;
 
@@ -95,12 +96,17 @@ export component DialogView inherits Rectangle {
                 root.submit();
                 return accept;
             }
-            if !root.dialog.multi && event.text == Key.DownArrow {
+            if event.text == Key.DownArrow {
                 root.step(1);
                 return accept;
             }
-            if !root.dialog.multi && event.text == Key.UpArrow {
+            if event.text == Key.UpArrow {
                 root.step(-1);
+                return accept;
+            }
+            // Where each choice has a box, `Space` ticks the current one.
+            if root.dialog.multi && event.text == " " && root.listed(root.current) {
+                root.toggled(root.current);
                 return accept;
             }
             reject
@@ -157,7 +163,7 @@ export component DialogView inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    combo := ComboBox {
+                    combo := Select {
                         model: root.dialog.destinations;
                         horizontal-stretch: 1;
                     }
@@ -181,17 +187,16 @@ export component DialogView inherits Rectangle {
                         height: 28px;
                         border-radius: 4px;
                         background: choice.heading ? transparent
-                            : !root.dialog.multi && i == root.current ? Theme.selection
+                            : i == root.current ? Theme.selection
                             : pick.has-hover ? Theme.hover
                             : transparent;
 
                         pick := TouchArea {
                             enabled: !choice.heading;
                             clicked => {
+                                root.current = i;
                                 if root.dialog.multi {
                                     root.toggled(i);
-                                } else {
-                                    root.current = i;
                                 }
                             }
                             double-clicked => {
@@ -207,7 +212,7 @@ export component DialogView inherits Rectangle {
                             padding-right: 10px;
                             spacing: 8px;
 
-                            if root.dialog.multi && !choice.heading: CheckBox {
+                            if root.dialog.multi && !choice.heading: Tick {
                                 checked: choice.checked;
                                 toggled => {
                                     root.toggled(i);
@@ -226,7 +231,7 @@ export component DialogView inherits Rectangle {
                     }
                 }
 
-                line := LineEdit {
+                line := Field {
                     visible: root.dialog.input == DialogInput.line;
                     height: self.visible ? 32px : 0;
                     placeholder-text: root.dialog.placeholder;
@@ -235,11 +240,10 @@ export component DialogView inherits Rectangle {
                     }
                 }
 
-                area := TextEdit {
+                area := Area {
                     visible: root.dialog.input == DialogInput.text;
                     height: self.visible ? 160px : 0;
                     font-family: Theme.mono-family;
-                    wrap: word-wrap;
                     placeholder-text: root.dialog.placeholder;
                 }
 
