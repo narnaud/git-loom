@@ -1,0 +1,389 @@
+//! A diff as the viewer shows it (Spec 024): the text git printed, read into
+//! files, hunks and numbered lines. Text that is no diff is all lead.
+
+use std::iter::Peekable;
+use std::str::Lines;
+
+/// What heads the text of an untracked file (`session::diff_text`).
+const UNTRACKED: &str = "untracked file: ";
+
+/// What heads a submodule under `diff.submodule=log`, which is the user's
+/// to set for what they read.
+const SUBMODULE: &str = "Submodule ";
+
+/// What a diff does to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    Untracked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineKind {
+    Context,
+    Added,
+    Removed,
+    /// What git says of the lines around it: no newline at the end of the
+    /// file.
+    Note,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Line {
+    pub kind: LineKind,
+    /// Its number before the change, and after it.
+    pub old: Option<usize>,
+    pub new: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Hunk {
+    pub old_start: usize,
+    pub old_len: usize,
+    pub new_start: usize,
+    pub new_len: usize,
+    /// The function git names for it; empty when it names none, or when the
+    /// hunk opens on a later one, which git's name is then not.
+    pub name: String,
+    pub lines: Vec<Line>,
+}
+
+impl Hunk {
+    /// The lines it covers once the change is in.
+    pub(crate) fn label(&self) -> String {
+        let lines = |count: usize| match count {
+            1 => "1 line".to_string(),
+            count => format!("{count} lines"),
+        };
+        let (start, len) = (self.new_start, self.new_len);
+        if (self.old_start, self.old_len) == (0, 0) {
+            format!("New file, {}", lines(len))
+        } else if (start, len) == (0, 0) {
+            format!("Deleted, {}", lines(self.old_len))
+        } else if len == 0 {
+            format!("After line {start}")
+        } else if len == 1 {
+            format!("Line {start}")
+        } else {
+            format!("Lines {start}–{}", start + len - 1)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileDiff {
+    pub change: Change,
+    pub path: String,
+    /// Where a renamed or copied file comes from.
+    pub from: Option<String>,
+    /// What its header says that no hunk shows: a mode, a binary file.
+    pub note: String,
+    pub hunks: Vec<Hunk>,
+}
+
+impl FileDiff {
+    fn new(path: String) -> FileDiff {
+        FileDiff {
+            change: Change::Modified,
+            path,
+            from: None,
+            note: String::new(),
+            hunks: Vec::new(),
+        }
+    }
+
+    /// How many lines it adds, and removes.
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        let lines = self.hunks.iter().flat_map(|hunk| &hunk.lines);
+        lines.fold((0, 0), |(added, removed), line| match line.kind {
+            LineKind::Added => (added + 1, removed),
+            LineKind::Removed => (added, removed + 1),
+            _ => (added, removed),
+        })
+    }
+
+    fn remark(&mut self, note: &str) {
+        if !self.note.is_empty() {
+            self.note.push_str(", ");
+        }
+        self.note.push_str(note);
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Diff {
+    /// What comes before the first file: the header of `git show`, or all
+    /// of a text that is no diff.
+    pub lead: Vec<String>,
+    pub files: Vec<FileDiff>,
+}
+
+/// Read `text`, as `session::diff_text` gives it: `git diff` or `git show`
+/// output, the text of untracked files, or a line saying there is none. A
+/// combined diff, of a merge, is not read: it stays lead.
+pub(crate) fn parse(text: &str) -> Diff {
+    let mut diff = Diff::default();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next_if(|line| !starts_file(line)) {
+        diff.lead.push(line.to_string());
+    }
+    while let Some(line) = lines.next() {
+        if let Some(path) = line.strip_prefix(UNTRACKED) {
+            diff.files.push(untracked(path, &mut lines));
+        } else if let Some(names) = line.strip_prefix("diff --git ") {
+            diff.files.push(file(names, &mut lines));
+        } else if let Some(said) = line.strip_prefix(SUBMODULE) {
+            diff.files.push(submodule(said));
+        } else if let Some(last) = diff.files.last_mut() {
+            // What followed a file and is none: an error where a diff was
+            // expected.
+            last.remark(line.trim());
+        }
+    }
+    diff
+}
+
+fn starts_file(line: &str) -> bool {
+    [UNTRACKED, SUBMODULE, "diff --git "]
+        .iter()
+        .any(|start| line.starts_with(start))
+}
+
+/// The submodule a line of `diff.submodule=log` names, with the commits it
+/// goes from and to: the commits it lists after it are remarks on it.
+fn submodule(said: &str) -> FileDiff {
+    let (path, moved) = said.split_once(' ').unwrap_or((said, ""));
+    let mut file = FileDiff::new(path.to_string());
+    file.remark(&format!("submodule {}", moved.trim_end_matches(':')));
+    file
+}
+
+/// The file `diff --git <names>` opens, read up to the next one.
+fn file(names: &str, lines: &mut Peekable<Lines>) -> FileDiff {
+    let mut file = FileDiff::new(name_of(names));
+    let side = |rest: &str| {
+        let path = unquote(rest.strip_suffix('\t').unwrap_or(rest));
+        (rest != "/dev/null").then_some(unprefixed(&path))
+    };
+    let mut modes = (String::new(), String::new());
+    let (mut old_path, mut new_path) = (None, None);
+    while let Some(line) = lines.next_if(|line| !line.starts_with("@@ ") && !starts_file(line)) {
+        if line.starts_with("new file mode ") {
+            file.change = Change::Added;
+        } else if line.starts_with("deleted file mode ") {
+            file.change = Change::Deleted;
+        } else if let Some(from) = line.strip_prefix("rename from ") {
+            file.change = Change::Renamed;
+            file.from = Some(unquote(from));
+        } else if let Some(from) = line.strip_prefix("copy from ") {
+            file.change = Change::Copied;
+            file.from = Some(unquote(from));
+        } else if let Some(to) = (line.strip_prefix("rename to ")).or(line.strip_prefix("copy to "))
+        {
+            file.path = unquote(to);
+        } else if let Some(mode) = line.strip_prefix("old mode ") {
+            modes.0 = mode.to_string();
+        } else if let Some(mode) = line.strip_prefix("new mode ") {
+            modes.1 = mode.to_string();
+        } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            if !file.note.contains("binary") {
+                file.remark("binary");
+            }
+        } else if let Some(rest) = line.strip_prefix("--- ") {
+            old_path = side(rest);
+        } else if let Some(rest) = line.strip_prefix("+++ ") {
+            new_path = side(rest);
+        }
+    }
+    if !modes.1.is_empty() {
+        file.remark(&format!("mode {} → {}", modes.0, modes.1));
+    }
+    // Where both are given they are the surest: `diff --git` runs two names
+    // together.
+    if file.from.is_none()
+        && let Some(path) = new_path.or(old_path)
+    {
+        file.path = path;
+    }
+    while let Some(header) = lines.next_if(|line| line.starts_with("@@ ")) {
+        file.hunks.push(hunk(header, lines));
+    }
+    file
+}
+
+/// The file a `diff --git` line names, where the line alone tells it: one
+/// name quoted, or the same name twice. Empty for a rename, whose two names
+/// run together, and which says them on lines of their own.
+fn name_of(names: &str) -> String {
+    if let Some(quoted) = names.strip_prefix('"') {
+        let mut escaped = false;
+        let closes = |byte: u8| {
+            let closes = byte == b'"' && !escaped;
+            escaped = byte == b'\\' && !escaped;
+            closes
+        };
+        let end = quoted.bytes().position(closes).unwrap_or(quoted.len());
+        return unprefixed(&unquote(&names[..(end + 2).min(names.len())]));
+    }
+    let middle = names.len() / 2;
+    let halves = names.is_char_boundary(middle) && names.as_bytes().get(middle) == Some(&b' ');
+    match halves {
+        true if names[..middle].get(2..) == names[middle + 1..].get(2..) => {
+            unprefixed(&names[..middle])
+        }
+        _ => String::new(),
+    }
+}
+
+/// A name without the `a/` or `b/` git is made to put before it
+/// (`git::FORCED_CONFIG`).
+fn unprefixed(name: &str) -> String {
+    name.get(2..).unwrap_or_default().to_string()
+}
+
+/// A path as git quotes it when it holds bytes it will not print: between
+/// double quotes, with C escapes.
+fn unquote(path: &str) -> String {
+    let Some(inner) = path
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return path.to_string();
+    };
+    let mut bytes = Vec::with_capacity(inner.len());
+    let mut rest = inner.bytes().peekable();
+    while let Some(byte) = rest.next() {
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        match rest.next() {
+            Some(b'n') => bytes.push(b'\n'),
+            Some(b't') => bytes.push(b'\t'),
+            Some(digit @ b'0'..=b'7') => {
+                let mut value = u32::from(digit - b'0');
+                for _ in 0..2 {
+                    if let Some(next) = rest.next_if(|next| (b'0'..=b'7').contains(next)) {
+                        value = value * 8 + u32::from(next - b'0');
+                    }
+                }
+                bytes.push(value as u8);
+            }
+            Some(other) => bytes.push(other),
+            None => {}
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The hunk `header` opens: as many lines as it counts, numbered. A line of
+/// the file is told from what follows the hunk by the count, not by how it
+/// starts: one removed that reads `-- x` starts as a file header does.
+fn hunk(header: &str, lines: &mut Peekable<Lines>) -> Hunk {
+    let (ranges, name) = match header[3..].split_once(" @@") {
+        Some((ranges, name)) => (ranges, name.trim()),
+        None => (&header[3..], ""),
+    };
+    let range = |side: Option<&str>| {
+        let side = side.unwrap_or_default().get(1..).unwrap_or_default();
+        let (start, len) = side.split_once(',').unwrap_or((side, "1"));
+        (start.parse().unwrap_or(0), len.parse().unwrap_or(1))
+    };
+    let mut sides = ranges.split(' ');
+    let (old_start, old_len) = range(sides.next());
+    let (new_start, new_len) = range(sides.next());
+    let mut hunk = Hunk {
+        old_start,
+        old_len,
+        new_start,
+        new_len,
+        name: name.to_string(),
+        lines: Vec::new(),
+    };
+    let (mut old, mut new) = (old_start, new_start);
+    let (old_end, new_end) = (old_start + old_len, new_start + new_len);
+    while let Some(line) = lines.peek().copied() {
+        let (kind, text) = match line.as_bytes().first() {
+            Some(b'\\') => (LineKind::Note, line),
+            _ if old == old_end && new == new_end => break,
+            Some(b'+') => (LineKind::Added, &line[1..]),
+            Some(b'-') => (LineKind::Removed, &line[1..]),
+            Some(b' ') => (LineKind::Context, &line[1..]),
+            // A blank context line whose one space something stripped.
+            None => (LineKind::Context, line),
+            Some(_) => break,
+        };
+        lines.next();
+        let numbered = |on: bool, at: &mut usize| {
+            let number = on.then_some(*at);
+            *at += usize::from(on);
+            number
+        };
+        hunk.lines.push(Line {
+            kind,
+            old: numbered(
+                matches!(kind, LineKind::Context | LineKind::Removed),
+                &mut old,
+            ),
+            new: numbered(
+                matches!(kind, LineKind::Context | LineKind::Added),
+                &mut new,
+            ),
+            text: text.to_string(),
+        });
+    }
+    if opens_on_a_later_function(&hunk.lines) {
+        hunk.name.clear();
+    }
+    hunk
+}
+
+/// Whether a line before the first change starts as a function does to git
+/// with no pattern of the language: a letter, `_` or `$` in its first
+/// column. Git names the last such line above the hunk, which is then the
+/// function before the one changed.
+fn opens_on_a_later_function(lines: &[Line]) -> bool {
+    let leading = lines
+        .iter()
+        .take_while(|line| line.kind == LineKind::Context);
+    let mut starts = leading.filter_map(|line| line.text.chars().next());
+    starts.any(|first| first.is_alphabetic() || first == '_' || first == '$')
+}
+
+/// The text of an untracked file at `path`: every line of it added, or a
+/// word in brackets for one that is not shown.
+fn untracked(path: &str, lines: &mut Peekable<Lines>) -> FileDiff {
+    let mut file = FileDiff::new(path.to_string());
+    file.change = Change::Untracked;
+    let mut added = Vec::new();
+    while let Some(line) = lines.next_if(|line| !starts_file(line)) {
+        match line.strip_prefix('+') {
+            Some(text) => added.push(Line {
+                kind: LineKind::Added,
+                old: None,
+                new: Some(added.len() + 1),
+                text: text.to_string(),
+            }),
+            None if line == "..." => file.remark("cut short"),
+            None => file.remark(line.trim()),
+        }
+    }
+    if !added.is_empty() {
+        file.hunks.push(Hunk {
+            new_start: 1,
+            new_len: added.len(),
+            lines: added,
+            ..Hunk::default()
+        });
+    }
+    file
+}
+
+#[cfg(test)]
+#[path = "diff_test.rs"]
+mod tests;

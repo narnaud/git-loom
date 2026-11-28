@@ -99,6 +99,10 @@ pub(crate) struct State {
     /// How many times the repository was read: the diff of a row the
     /// inspector still shows may have changed with it.
     pub(super) reads: u64,
+    /// The files closed in the diff of one row, by its key then their paths
+    /// as the diff has them, and how many times one closed or opened.
+    closed: (String, HashSet<String>),
+    closes: u64,
     /// Spaces each tab of a diff shows as.
     tab_width: usize,
     /// The command running, and the log of those that ran.
@@ -183,6 +187,8 @@ impl State {
             room: 0.0,
             diffs: HashMap::new(),
             reads: 0,
+            closed: (String::new(), HashSet::new()),
+            closes: 0,
             tab_width,
             worker: Worker::new("gui", hint_words),
             notice: None,
@@ -508,6 +514,32 @@ impl State {
             title: self.title(row),
             diff: &self.diffs[&row.key],
         })
+    }
+
+    /// Close the file at `path` in the diff of the row `key`, or open it
+    /// again. The diff of another row starts with every file open.
+    pub(crate) fn diff_file_toggled(&mut self, key: &str, path: &str) {
+        if self.closed.0 != key {
+            self.closed = (key.to_string(), HashSet::new());
+        }
+        if !self.closed.1.remove(path) {
+            self.closed.1.insert(path.to_string());
+        }
+        self.closes += 1;
+    }
+
+    /// The paths of the files closed in the diff of the row `key`.
+    pub(crate) fn closed_files(&self, key: &str) -> HashSet<String> {
+        match self.closed.0 == key {
+            true => self.closed.1.clone(),
+            false => HashSet::new(),
+        }
+    }
+
+    /// How many times a file of a diff closed or opened: the window draws
+    /// the diff again then.
+    pub(crate) fn diff_closes(&self) -> u64 {
+        self.closes
     }
 
     /// How the inspector names `row`.

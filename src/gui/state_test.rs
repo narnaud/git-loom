@@ -440,6 +440,30 @@ fn a_branch_ahead_of_its_remote_counts_what_it_has_left_to_push() {
 }
 
 #[test]
+fn a_file_of_a_diff_closes_and_opens_in_the_diff_of_its_row_alone() {
+    let mut state = state();
+    let closed = |state: &State, key: &str| {
+        let mut paths: Vec<String> = state.closed_files(key).into_iter().collect();
+        paths.sort();
+        paths
+    };
+
+    state.diff_file_toggled("a", "x.rs");
+    state.diff_file_toggled("a", "y.rs");
+    assert_eq!(closed(&state, "a"), ["x.rs", "y.rs"]);
+    assert!(closed(&state, "b").is_empty());
+    state.diff_file_toggled("a", "x.rs");
+    assert_eq!(closed(&state, "a"), ["y.rs"], "open again");
+    assert_eq!(state.diff_closes(), 3);
+
+    state.diff_file_toggled("b", "z.rs");
+    assert!(
+        closed(&state, "a").is_empty(),
+        "another row's diff starts open"
+    );
+}
+
+#[test]
 fn nothing_is_selected_when_the_window_opens() {
     let state = state();
 

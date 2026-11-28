@@ -1,6 +1,7 @@
 //! The local changes, the board and diff text as the window's models hold
 //! them.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -12,17 +13,18 @@ use crate::core::ui::Level;
 use crate::git::raw_text;
 use crate::gui::board::{self, Board, LineKind, PieceKind, Zone};
 use crate::gui::commands::Entry;
+use crate::gui::diff::{Change, Diff, LineKind as DiffLine};
 use crate::gui::drag::Role;
 use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
 use crate::gui::state::State;
 use crate::gui::ui::{
-    Beside, BoardLine, ChangeKind, ChangeRow, Choice, Dialog, DialogInput, DragRole, HunkFile,
-    HunkLine, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote, Strand, TextKind,
-    TextRow, Tone,
+    Beside, BoardLine, ChangeKind, ChangeRow, Choice, Dialog, DialogInput, DiffKind, DiffPage,
+    DiffRow, DragRole, HunkFile, HunkLine, LocalChanges, MenuEntry, Picking, Piece,
+    PieceKind as Kind, Remote, Strand, TextKind, TextRow, Tone,
 };
 use crate::session::action::LogEntry;
-use crate::session::diff_text::{self, DiffLine, expand_tabs};
+use crate::session::diff_text::expand_tabs;
 use crate::session::paused::PausedState;
 use crate::session::snapshot::CommitDest;
 use crate::session::tree::RowKind;
@@ -294,24 +296,172 @@ fn line(drawn: &board::Line) -> BoardLine {
     }
 }
 
-/// Diff text as the lines the window colors, each tab shown as `tab_width`
-/// spaces.
-pub(crate) fn diff_rows(text: &str, tab_width: usize) -> Vec<TextRow> {
-    let lines = diff_text::classify(text);
-    let rows = lines.map(|(kind, raw)| TextRow {
-        text: expand_tabs(raw, tab_width).into(),
-        kind: match kind {
-            DiffLine::FileHeader => TextKind::FileHeader,
-            DiffLine::Index => TextKind::Index,
-            DiffLine::Added => TextKind::Added,
-            DiffLine::Removed => TextKind::Removed,
-            DiffLine::HunkHeader => TextKind::HunkHeader,
-            DiffLine::Context => TextKind::Context,
-            DiffLine::CommitLine => TextKind::CommitLine,
-            DiffLine::CommitHeader => TextKind::CommitHeader,
-        },
+// How high the rows of the diff viewer are: a file's header, a hunk's, a
+// line, and the room between two files.
+const FILE_H: f32 = 32.0;
+const BAND_H: f32 = 24.0;
+const LINE_H: f32 = 20.0;
+const GAP_H: f32 = 10.0;
+
+/// The rows of the diff viewer for `diff`: what leads it line by line, then
+/// each file under its header, the hunks of those at the `closed` paths left
+/// out. Paths are relative to `cwd_prefix`, each tab is `tab_width` spaces.
+pub(crate) fn diff_rows(
+    diff: &Diff,
+    closed: &HashSet<String>,
+    cwd_prefix: &str,
+    tab_width: usize,
+) -> Vec<DiffRow> {
+    let row = |kind, h, text: &str| DiffRow {
+        kind,
+        h,
+        text: expand_tabs(text, tab_width).into(),
+        ..Default::default()
+    };
+    let shown = |path: &str| repo::cwd_relative_path(path, cwd_prefix);
+    let number = |at: Option<usize>| at.map_or(String::new(), |at| at.to_string());
+    let mut rows = Vec::new();
+    for line in &diff.lead {
+        rows.push(DiffRow {
+            // The line naming the commit, over what it says.
+            dim: line.starts_with("commit "),
+            ..row(DiffKind::Text, LINE_H, line)
+        });
+    }
+    for (index, file) in diff.files.iter().enumerate() {
+        if !rows.is_empty() {
+            rows.push(row(DiffKind::Gap, GAP_H, ""));
+        }
+        let (added, removed) = file.counts();
+        let from = file.from.as_ref().map(|from| match file.change {
+            Change::Copied => format!("copied from {}", shown(from)),
+            _ => format!("renamed from {}", shown(from)),
+        });
+        let notes = from.iter().map(String::as_str).chain([file.note.as_str()]);
+        let note: Vec<&str> = notes.filter(|note| !note.is_empty()).collect();
+        let open = !closed.contains(&file.path);
+        rows.push(DiffRow {
+            file: index as i32,
+            status: match file.change {
+                Change::Modified => "M",
+                Change::Added => "A",
+                Change::Deleted => "D",
+                Change::Renamed => "R",
+                Change::Copied => "C",
+                Change::Untracked => "?",
+            }
+            .into(),
+            note: note.join(", ").into(),
+            added: added as i32,
+            removed: removed as i32,
+            open,
+            ..row(DiffKind::File, FILE_H, &shown(&file.path))
+        });
+        if !open {
+            continue;
+        }
+        for hunk in &file.hunks {
+            rows.push(DiffRow {
+                file: index as i32,
+                old: hunk.label().into(),
+                ..row(DiffKind::Band, BAND_H, &hunk.name)
+            });
+            for line in &hunk.lines {
+                let kind = match line.kind {
+                    DiffLine::Context => DiffKind::Context,
+                    DiffLine::Added => DiffKind::Added,
+                    DiffLine::Removed => DiffKind::Removed,
+                    DiffLine::Note => DiffKind::Note,
+                };
+                rows.push(DiffRow {
+                    file: index as i32,
+                    old: number(line.old).into(),
+                    new: number(line.new).into(),
+                    ..row(kind, LINE_H, &line.text)
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// How high a page of the diff viewer is at most.
+const PAGE_H: f32 = 240.0;
+
+/// `rows` in pages of one height, given first: each page holds the rows that
+/// reach into it, placed down it. A list places its rows by their average
+/// height, which says where one is only when all are as high. That height is
+/// a whole number of pixels, which the list adds up exactly: with a fraction
+/// of one it never settles where its rows are, and builds them again and
+/// again. The last page ends less than a page below the last row.
+pub(crate) fn diff_pages(rows: &[DiffRow]) -> (f32, Vec<Vec<DiffRow>>) {
+    let total: f32 = rows.iter().map(|row| row.h).sum();
+    if total <= 0.0 {
+        return (0.0, Vec::new());
+    }
+    let count = (total / PAGE_H).ceil() as usize;
+    let h = (total / count as f32).ceil();
+    let mut pages = vec![Vec::new(); count];
+    let mut top = 0.0;
+    for row in rows {
+        let first = ((top / h) as usize).min(count - 1);
+        // A row ending where a page does is not in the next.
+        let last = (((top + row.h) / h - 0.001).ceil() as usize).clamp(first + 1, count);
+        for (page, held) in pages.iter_mut().enumerate().take(last).skip(first) {
+            held.push(DiffRow {
+                y: top - page as f32 * h,
+                ..row.clone()
+            });
+        }
+        top += row.h;
+    }
+    (h, pages)
+}
+
+/// The pages of `diff_pages` as the window takes them.
+pub(crate) fn pages_of((h, pages): (f32, Vec<Vec<DiffRow>>)) -> ModelRc<DiffPage> {
+    let pages = pages.into_iter().map(|rows| DiffPage {
+        h,
+        rows: model_of(rows),
     });
-    rows.collect()
+    model_of(pages.collect())
+}
+
+/// Give `model` the pages of `diff_pages`: each in place while their count
+/// and their height hold, so a row unchanged is not drawn again; `replace`
+/// installs a new model otherwise.
+pub(crate) fn update_pages(
+    model: &ModelRc<DiffPage>,
+    (h, pages): (f32, Vec<Vec<DiffRow>>),
+    replace: impl FnOnce(ModelRc<DiffPage>),
+) {
+    if model.row_count() != pages.len() || model.iter().any(|page| page.h != h) {
+        return replace(pages_of((h, pages)));
+    }
+    for (i, rows) in pages.into_iter().enumerate() {
+        if let Some(page) = model.row_data(i) {
+            update_model(&page.rows, rows, |rows| {
+                model.set_row_data(i, DiffPage { h, rows })
+            });
+        }
+    }
+}
+
+/// How many characters the longest line of `rows` has: a header keeps to the
+/// pane, whatever it holds.
+pub(crate) fn diff_columns(rows: &[DiffRow]) -> i32 {
+    let lines = rows
+        .iter()
+        .filter(|row| !matches!(row.kind, DiffKind::File | DiffKind::Band | DiffKind::Gap));
+    longest(lines.map(|row| row.text.as_str()))
+}
+
+/// How many digits the largest line number of `diff` has; two at least.
+pub(crate) fn diff_digits(diff: &Diff) -> i32 {
+    let hunks = diff.files.iter().flat_map(|file| &file.hunks);
+    let last = hunks.map(|hunk| (hunk.old_start + hunk.old_len).max(hunk.new_start + hunk.new_len));
+    let digits = last.max().unwrap_or(0).to_string().len();
+    digits.max(2) as i32
 }
 
 /// How many characters the longest of `rows` has.
@@ -661,6 +811,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Scroll the log, the trace or the help",
             ),
             ("Drag a divider", "Widen one pane and narrow the other"),
+            (
+                "Click a file of a diff",
+                "Close it onto its header, or open it again",
+            ),
             (
                 "Drag the title bar",
                 "Move the window; a double click maximizes or restores it",

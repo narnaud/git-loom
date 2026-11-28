@@ -2,7 +2,7 @@
 
 import "fonts/Inter.ttf";
 import { Theme } from "theme.slint";
-import { Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
+import { Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, DiffRow, DiffPage, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
@@ -12,7 +12,7 @@ import { DialogView, ReaderView } from "dialogs.slint";
 import { Caption } from "frame.slint";
 import { HunkPicker } from "hunks.slint";
 
-export { Theme, Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
+export { Theme, Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, DiffRow, DiffPage, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
 
 export component AppWindow inherits Window {
     // The directory of the working tree.
@@ -53,8 +53,9 @@ export component AppWindow inherits Window {
     // selection takes, and its diff.
     in property <string> inspector-title;
     in property <[MenuEntry]> actions;
-    in property <[TextRow]> diff;
+    in property <[DiffPage]> diff;
     in property <int> diff-columns;
+    in property <int> diff-digits;
 
     // A command runs: no other starts. The status bar says which, else how
     // the last one went.
@@ -91,6 +92,8 @@ export component AppWindow inherits Window {
     callback row-pressed(row: int, control: bool, shift: bool);
     // The right button did, at `x`, `y` of the window.
     callback row-menu(row: int, x: length, y: length);
+    // The header of the file at `file` of the inspector's diff was clicked.
+    callback diff-file-toggled(file: int);
     // A button asks for the menu of the selection as it is, there.
     callback selection-menu(x: length, y: length);
     // The left button was let go on it, with no drag.
@@ -449,6 +452,10 @@ export component AppWindow inherits Window {
                 busy: root.busy;
                 diff: root.diff;
                 columns: root.diff-columns;
+                digits: root.diff-digits;
+                file-toggled(file) => {
+                    root.diff-file-toggled(file);
+                }
                 // Nothing to invite while the board is bare.
                 placeholder: root.pieces.length > 0 ? "Select a branch, a commit or a file to see its diff." : "";
                 command(id) => {
