@@ -96,7 +96,7 @@ fn only_the_commands_of_the_pause_apply() {
         .collect();
     assert_eq!(
         buttons,
-        [("Stage", true), ("Abort…", true), ("Continue", true)]
+        [("Continue", true), ("Stage", true), ("Abort…", true)]
     );
     assert!(state.row_menu(0));
     let menu: Vec<_> = (state.menu().into_iter())

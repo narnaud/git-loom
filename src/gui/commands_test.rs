@@ -11,7 +11,7 @@ fn target(state: &State, text: &str) -> String {
 
 /// The action `cmd` makes of the selection; none picks hunks or a place.
 fn action(state: &State, cmd: Cmd) -> Result<Action, Refusal> {
-    state.make(cmd).map(|made| match made {
+    state.make(cmd, &state.selection()).map(|made| match made {
         Made::Run(action) => action,
         Made::Pick(_) => panic!("{cmd:?} picks hunks"),
         Made::Aim(_) => panic!("{cmd:?} waits for a click"),
@@ -153,7 +153,7 @@ fn a_file_of_a_commit_splits_out_while_the_commit_keeps_another() {
     state.row_toggled(row(&state, "Second on b"));
 
     select(&mut state, "y.rs", &["x.rs"]);
-    let refusal = state.make(Cmd::Uncommit).err();
+    let refusal = state.make(Cmd::Uncommit, &state.selection()).err();
     assert_eq!(refusal, Some("one commit file at a time"));
     select(&mut state, "z.rs", &[]);
     assert_eq!(
@@ -588,30 +588,63 @@ fn a_new_branch_on_a_branch_names_it() {
     );
 }
 
+fn pane_buttons(state: &State) -> Vec<(&'static str, bool)> {
+    let entries = state.pane_buttons().into_iter();
+    entries.map(|entry| (entry.title, entry.enabled)).collect()
+}
+
 #[test]
-fn the_buttons_under_the_local_changes_take_the_ones_selected() {
+fn the_buttons_over_the_local_changes_take_the_files_selected_else_them_all() {
     let mut state = state();
-    let buttons = |state: &State| {
-        let entries = state.pane_buttons().into_iter();
-        entries
-            .map(|entry| (entry.title, entry.enabled))
-            .collect::<Vec<_>>()
-    };
-    let all = |enabled| {
-        [
-            ("Absorb", enabled),
-            ("Hunks…", enabled),
-            ("Commit…", enabled),
-        ]
+    let all = [
+        ("Commit all…", true),
+        ("Hunks…", true),
+        ("Absorb all", true),
+    ];
+    let files = [("Commit…", true), ("Hunks…", true), ("Absorb", true)];
+
+    assert_eq!(pane_buttons(&state), all, "nothing selected");
+    select(&mut state, "b.rs", &[]);
+    assert_eq!(pane_buttons(&state), files);
+    select(&mut state, "local changes", &[]);
+    assert_eq!(pane_buttons(&state), all);
+    select(&mut state, "Loose", &[]);
+    assert_eq!(pane_buttons(&state), all, "a commit is no local change");
+}
+
+#[test]
+fn a_button_over_the_local_changes_commits_them_all_with_none_selected() {
+    let mut state = state();
+    let commit = |state: &mut State| {
+        assert_eq!(state.prepare_pane(Cmd::Commit), None, "its dialog opens");
+        let body = state.form().unwrap().body.clone();
+        state.form_cancelled();
+        body
     };
 
-    assert_eq!(buttons(&state), all(false), "nothing selected");
-    select(&mut state, "b.rs", &[]);
-    assert_eq!(buttons(&state), all(true));
-    select(&mut state, "local changes", &[]);
-    assert_eq!(buttons(&state), all(true));
     select(&mut state, "Loose", &[]);
-    assert_eq!(buttons(&state), all(false));
+    assert_eq!(commit(&mut state), "Commit every local change");
+    assert_eq!(state.prepare_pane(Cmd::Absorb), None, "it asks first");
+    assert_eq!(state.form().unwrap().body, "Absorb every local change?");
+    state.form_cancelled();
+    assert_eq!(state.prepare(Cmd::Absorb), None, "the selection's refuses");
+
+    select(&mut state, "b.rs", &[]);
+    assert_eq!(commit(&mut state), "Commit 1 file");
+}
+
+#[test]
+fn the_buttons_over_the_local_changes_are_greyed_out_with_no_local_change() {
+    let mut info = info();
+    info.working_changes.clear();
+    let state = state_of(info);
+
+    let all = [
+        ("Commit all…", false),
+        ("Hunks…", false),
+        ("Absorb all", false),
+    ];
+    assert_eq!(pane_buttons(&state), all);
 }
 
 /// `Tab` still reaches the panes under what is over them.

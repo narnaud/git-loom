@@ -1195,6 +1195,19 @@ fn a_read_of_the_windows_own_keeps_what_is_selected_and_still_shown() {
 }
 
 #[test]
+fn a_read_that_takes_the_files_selected_away_absorbs_none_unasked() {
+    let mut state = state();
+    select(&mut state, "b.rs", &[]);
+    let mut gone = info();
+    gone.working_changes.retain(|change| change.path != "b.rs");
+    state.apply(snapshot_in(gone, ""), Read::Watched);
+
+    assert_eq!(state.prepare_pane(Cmd::Absorb), None);
+    let body = state.form().map(|form| form.body.as_str());
+    assert_eq!(body, Some("Absorb every local change?"));
+}
+
+#[test]
 fn a_read_of_the_windows_own_leaves_the_cursor_on_its_row() {
     let mut state = state();
     // Control-clicked twice, b.rs keeps the cursor but not the selection.

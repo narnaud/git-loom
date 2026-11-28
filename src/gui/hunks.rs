@@ -26,7 +26,7 @@ pub(super) enum Pick {
 pub(super) enum Keep {
     /// Those read kept.
     AsRead,
-    /// Every one read, the header being selected: a file changed since the
+    /// Every one read, no local file being selected: one changed since the
     /// window read the repository too.
     All,
     /// Those of the files at these paths only.
@@ -91,17 +91,21 @@ impl State {
         });
     }
 
-    /// What a pick of local changes keeps of those selected.
+    /// What a pick of local changes keeps: the hunks of the local files
+    /// selected, else every one, the header or nothing of the local changes
+    /// being selected.
     fn keep_selected(&self) -> Keep {
-        let rows = self.selection();
-        if (rows.iter()).any(|row| matches!(row.kind, RowKind::LocalChanges { .. })) {
-            return Keep::All;
+        let rows = self.selection().into_iter();
+        let paths: Vec<String> = rows
+            .filter_map(|row| match &row.kind {
+                RowKind::WorkingFile { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        match paths.is_empty() {
+            true => Keep::All,
+            false => Keep::Paths(paths),
         }
-        let paths = rows.into_iter().filter_map(|row| match &row.kind {
-            RowKind::WorkingFile { path, .. } => Some(path.clone()),
-            _ => None,
-        });
-        Keep::Paths(paths.collect())
     }
 
     /// The command whose hunks are being read, if any.

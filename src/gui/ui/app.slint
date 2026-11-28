@@ -25,7 +25,7 @@ export component AppWindow inherits Window {
     in property <LocalChanges> local-changes;
     in property <[ChangeRow]> changes;
 
-    // The buttons under them: the commit buttons, or the paused operation's.
+    // The buttons over them: the commit buttons, or the paused operation's.
     in property <[MenuEntry]> pane-buttons;
     // An operation is paused: the local changes pane lists the files it
     // leaves, and the inspector takes the board's room.
@@ -105,6 +105,9 @@ export component AppWindow inherits Window {
     callback menu-picked(id: int);
     // The button of the command `id` was clicked.
     callback command(id: int);
+    // One over the local changes was: it takes what is selected there, else
+    // them all.
+    callback pane-command(id: int);
     // The entry of the menu the keys go to from `from`, down or up.
     callback menu-step(from: int, down: bool) -> int;
     callback dialog-accepted(text: string, choice: int, destination: int);
@@ -199,8 +202,8 @@ export component AppWindow inherits Window {
     preferred-height: 760px;
     // The local changes, the board and the inspector at their narrowest,
     // and the dividers.
-    min-width: 882px;
-    // Room for a few local files and the buttons under them.
+    min-width: 910px;
+    // Room for the buttons over the local changes and a few files.
     min-height: 480px;
     background: Theme.board;
     forward-focus: keys;
@@ -287,8 +290,8 @@ export component AppWindow inherits Window {
             // where it is: no nearer than their buttons need, nor further
             // than leaves the board and the inspector their narrowest and the
             // dividers.
-            property <length> changes-dragged: 260px;
-            property <length> changes-width: Math.max(260px, Math.min(self.changes-dragged, self.width - 622px));
+            property <length> changes-dragged: 288px;
+            property <length> changes-width: Math.max(288px, Math.min(self.changes-dragged, self.width - 622px));
             // What the board and the inspector share.
             property <length> room: self.width - self.changes-width - 1px;
             // Where the inspector starts. The board keeps room for its narrowest
@@ -335,7 +338,7 @@ export component AppWindow inherits Window {
                     board.scroll-by(dx, dy);
                 }
                 command(id) => {
-                    root.command(id);
+                    root.pane-command(id);
                 }
             }
 
@@ -420,7 +423,7 @@ export component AppWindow inherits Window {
                 mouse-cursor: MouseCursor.col-resize;
                 moved => {
                     if self.pressed {
-                        keys.changes-dragged = Math.max(260px, Math.min(keys.width - 622px, self.x + self.mouse-x));
+                        keys.changes-dragged = Math.max(288px, Math.min(keys.width - 622px, self.x + self.mouse-x));
                     }
                 }
 
