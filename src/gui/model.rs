@@ -625,6 +625,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Enter", "Confirm; a message takes Ctrl+Enter"),
             ("Esc", "Cancel"),
             ("Up, Down", "Pick the previous or next item of a list"),
+            ("Space", "Tick the item, in a list of boxes"),
             ("Double click", "Pick an item of a list and confirm"),
         ],
     ),

@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { MenuEntry, TextRow } from "types.slint";
 import { TextView } from "text.slint";
-import { ToolButton } from "controls.slint";
+import { Button } from "controls.slint";
 
 // The inspector's pane: one piece, named, the commands of the selection,
 // and the piece's diff.
@@ -77,12 +77,11 @@ export component InspectorView inherits Rectangle {
                 height: Math.ceil(root.actions.length / self.columns) * self.step + 6px;
                 background: Theme.panel;
 
-                for action[i] in root.actions: ToolButton {
+                for action[i] in root.actions: Button {
                     x: 10px + Math.mod(i, parent.columns) * parent.cell;
                     y: Math.floor(i / parent.columns) * parent.step;
                     width: parent.cell - 6px;
                     height: parent.step - 6px;
-                    outlined: true;
                     text: action.title;
                     enabled: action.enabled && !root.busy;
                     clicked => {
