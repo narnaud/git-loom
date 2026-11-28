@@ -446,6 +446,77 @@ untracked file: b.txt
 }
 
 #[test]
+fn the_header_of_git_show_says_who_made_the_commit_when_and_why() {
+    let text = "\
+commit b2e13ae94516dc0591d783bf9a226ee11ef2362f
+Author: Demo <demo@example.com>
+Date:   Sun Nov 22 16:37:06 2026 +0100
+
+    Report the average word length
+\x20\x20\x20\x20
+    Rounded down, as the count is.
+    Author: not this line
+\x20\x20\x20\x20
+    Change-Id: I6194b518140f95c76361b06b4287be416fb0b9d9
+---
+ src/stats.rs | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/stats.rs b/src/stats.rs
+";
+    let diff = parse(text);
+
+    let commit = commit(&diff.lead).unwrap();
+
+    assert_eq!(commit.hash, "b2e13ae94516dc0591d783bf9a226ee11ef2362f");
+    assert_eq!(commit.author, "Demo");
+    assert_eq!(commit.date, "22 Nov 2026, 16:37");
+    assert_eq!(
+        commit.body,
+        ["Rounded down, as the count is.", "Author: not this line"],
+        "neither its subject nor its Change-Id"
+    );
+}
+
+#[test]
+fn a_merge_is_read_to_the_end_of_its_message_and_its_combined_diff_as_text() {
+    let text = "\
+commit 9f0c3a1d2e4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d
+Merge: aaa1111 bbb2222
+Author: Demo <demo@example.com>
+Date:   Sun Nov 22 16:37:06 2026 +0100
+
+    Merge branch 'side'
+\x20\x20\x20\x20
+    Both sides kept.
+
+ a.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --cc a.rs
+index 1,2..3
+";
+
+    let commit = commit(&parse(text).lead).unwrap();
+
+    assert_eq!(commit.body, ["Both sides kept."]);
+    assert_eq!(commit.rest, ["diff --cc a.rs", "index 1,2..3"]);
+}
+
+#[test]
+fn text_that_is_not_the_header_of_git_show_is_no_commit() {
+    let lead = |text: &str| parse(text).lead;
+
+    assert_eq!(commit(&lead("no changes")), None);
+    assert_eq!(commit(&lead("")), None);
+    let bare = commit(&lead(
+        "commit abc\nAuthor: A\nDate:   someday\n\n    Subject\n",
+    ))
+    .unwrap();
+    assert_eq!((bare.date.as_str(), bare.body.len()), ("someday", 0));
+}
+
+#[test]
 fn what_is_no_diff_is_all_lead() {
     for text in [
         "no changes",

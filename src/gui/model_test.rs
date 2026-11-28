@@ -76,10 +76,7 @@ fn a_drag_marks_what_it_carries_where_it_can_land_and_where_it_would() {
         (header.role, header.landing.as_str()),
         (DragRole::Target, "UNCOMMIT")
     );
-    assert_eq!(
-        carried(&state),
-        format!("{}  Loose  →  UNCOMMIT", state.rows()[loose].sid)
-    );
+    assert_eq!(carried(&state), "Loose  →  UNCOMMIT",);
 
     state.dragged_over(Spot::Board {
         x: on_a.x + 1.0,
@@ -93,10 +90,7 @@ fn a_drag_marks_what_it_carries_where_it_can_land_and_where_it_would() {
 
     state.dragged_over(Spot::Elsewhere);
     assert!(!beside(&state).shown);
-    assert_eq!(
-        carried(&state),
-        format!("{}  Loose", state.rows()[loose].sid)
-    );
+    assert_eq!(carried(&state), "Loose",);
 }
 
 fn find<'a>(pieces: &'a [Piece], reading: &str) -> &'a Piece {
@@ -407,7 +401,13 @@ rename to src/c.rs
 
 fn viewed(closed: &[&str], cwd_prefix: &str) -> Vec<DiffRow> {
     let closed = closed.iter().map(|path| path.to_string()).collect();
-    diff_rows(&crate::gui::diff::parse(TWO_FILES), &closed, cwd_prefix, 2)
+    diff_rows(
+        &crate::gui::diff::parse(TWO_FILES),
+        "",
+        &closed,
+        cwd_prefix,
+        2,
+    )
 }
 
 #[test]
@@ -418,11 +418,8 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
     assert_eq!(
         kinds,
         [
-            DiffKind::Text,
-            DiffKind::Text,
-            DiffKind::Text,
-            DiffKind::Text,
-            DiffKind::Text,
+            DiffKind::Gap,
+            DiffKind::Prose,
             DiffKind::Gap,
             DiffKind::File,
             DiffKind::Band,
@@ -435,27 +432,25 @@ fn a_diff_is_a_header_per_file_a_band_per_hunk_and_numbered_lines() {
             DiffKind::File,
         ]
     );
-    assert!(rows[0].dim && !rows[1].dim, "the line naming the commit");
-    let file = &rows[6];
+    assert!(rows[1].dim, "who made the commit, and which it is");
+    assert_eq!(rows[1].text, "A · abc");
+    let file = &rows[3];
     assert_eq!(
         (file.text.as_str(), file.status, file.added, file.removed),
         ("src/a.rs", FileStatus::Modified, 2, 1)
     );
     assert!(file.open);
-    let band = &rows[7];
+    let band = &rows[4];
     assert_eq!(
         (band.old.as_str(), band.text.as_str()),
         ("Lines 98–101", "fn far() {")
     );
     let numbers = |row: &DiffRow| (row.old.to_string(), row.new.to_string());
-    assert_eq!(numbers(&rows[8]), ("98".to_string(), "98".to_string()));
-    assert_eq!(numbers(&rows[9]), ("99".to_string(), String::new()));
-    assert_eq!(numbers(&rows[10]), (String::new(), "99".to_string()));
-    assert_eq!(
-        rows[10].text, "  new",
-        "its sign apart, a tab as two spaces"
-    );
-    let renamed = &rows[14];
+    assert_eq!(numbers(&rows[5]), ("98".to_string(), "98".to_string()));
+    assert_eq!(numbers(&rows[6]), ("99".to_string(), String::new()));
+    assert_eq!(numbers(&rows[7]), (String::new(), "99".to_string()));
+    assert_eq!(rows[7].text, "  new", "its sign apart, a tab as two spaces");
+    let renamed = &rows[11];
     assert_eq!(
         (renamed.text.as_str(), renamed.status, renamed.note.as_str()),
         ("src/c.rs", FileStatus::Renamed, "renamed from src/b.rs")
@@ -468,7 +463,7 @@ fn what_an_edit_changed_in_a_line_is_marked_by_its_columns() {
     let text = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-\t\tcount(a)\n+\t\tcount(a, b)\n";
     let diff = crate::gui::diff::parse(text);
 
-    let rows = diff_rows(&diff, &HashSet::new(), "", 4);
+    let rows = diff_rows(&diff, "", &HashSet::new(), "", 4);
 
     let marks: Vec<_> = (rows.iter())
         .filter(|row| matches!(row.kind, DiffKind::Removed | DiffKind::Added))
@@ -495,6 +490,32 @@ fn one_icon_says_what_happened_to_a_file_staged_or_not() {
     assert_eq!(status("R "), FileStatus::Renamed);
     assert_eq!(status("??"), FileStatus::Untracked);
     assert_eq!(status("T "), FileStatus::Modified, "a change of type");
+}
+
+#[test]
+fn a_commit_is_headed_by_who_made_it_then_the_rest_of_its_message() {
+    let text = "commit b2e13ae94516dc05\nAuthor: Demo <demo@example.com>\nDate:   Sun Nov 22 16:37:06 2026 +0100\n\n    Subject\n    \n    Why it is so.\n    \n    Change-Id: I6194\n---\n a.rs | 1 +\n";
+    let diff = crate::gui::diff::parse(text);
+
+    let rows = diff_rows(&diff, "pop", &HashSet::new(), "", 4);
+
+    let read: Vec<_> = (rows.iter())
+        .map(|row| (row.kind, row.dim, row.text.as_str()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (DiffKind::Gap, false, ""),
+            (
+                DiffKind::Prose,
+                true,
+                "Demo · 22 Nov 2026, 16:37 · b2e13ae · pop"
+            ),
+            (DiffKind::Gap, false, ""),
+            (DiffKind::Prose, false, "Why it is so."),
+        ],
+        "neither the subject, which the title has, nor the diffstat"
+    );
 }
 
 #[test]
@@ -525,14 +546,14 @@ fn the_paths_of_a_diff_are_relative_to_where_the_window_was_started() {
 fn text_that_is_no_diff_is_read_line_by_line() {
     let none = crate::gui::diff::parse("no changes");
 
-    let rows = diff_rows(&none, &HashSet::new(), "", 4);
+    let rows = diff_rows(&none, "", &HashSet::new(), "", 4);
 
     let read: Vec<_> = (rows.iter())
         .map(|row| (row.kind, row.text.as_str()))
         .collect();
     assert_eq!(read, [(DiffKind::Text, "no changes")]);
     let empty = crate::gui::diff::parse("");
-    assert!(diff_rows(&empty, &HashSet::new(), "", 4).is_empty());
+    assert!(diff_rows(&empty, "", &HashSet::new(), "", 4).is_empty());
 }
 
 fn tall(text: &str) -> DiffRow {
@@ -605,7 +626,7 @@ fn pages_are_updated_in_place_while_their_count_and_their_height_hold() {
 #[test]
 fn the_viewer_is_as_wide_as_the_longest_line_and_the_largest_number_take() {
     let diff = crate::gui::diff::parse(TWO_FILES);
-    let rows = diff_rows(&diff, &HashSet::new(), "", 4);
+    let rows = diff_rows(&diff, "", &HashSet::new(), "", 4);
 
     assert_eq!(diff_columns(&rows), 11, "characters, each tab four");
     assert_eq!(diff_digits(&rows), 3, "line 101 is the last numbered");

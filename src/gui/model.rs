@@ -331,6 +331,7 @@ const GAP_H: f32 = 10.0;
 /// out. Paths are relative to `cwd_prefix`, each tab is `tab_width` spaces.
 pub(crate) fn diff_rows(
     diff: &Diff,
+    id: &str,
     closed: &HashSet<String>,
     cwd_prefix: &str,
     tab_width: usize,
@@ -343,12 +344,36 @@ pub(crate) fn diff_rows(
     };
     let shown = |path: &str| repo::cwd_relative_path(path, cwd_prefix);
     let mut rows = Vec::new();
-    for line in &diff.lead {
-        rows.push(DiffRow {
-            // The line naming the commit, over what it says.
-            dim: line.starts_with("commit "),
-            ..row(DiffKind::Text, LINE_H, line)
-        });
+    match diff::commit(&diff.lead) {
+        // Who made the commit, when and which it is, over the rest of its
+        // message: its subject is the inspector's title.
+        Some(commit) => {
+            let hash: String = commit.hash.chars().take(7).collect();
+            let said = [commit.author.as_str(), commit.date.as_str(), &hash, id];
+            let said: Vec<&str> = said.into_iter().filter(|part| !part.is_empty()).collect();
+            rows.push(row(DiffKind::Gap, GAP_H, ""));
+            rows.push(DiffRow {
+                dim: true,
+                ..row(DiffKind::Prose, LINE_H, &said.join(" · "))
+            });
+            if !commit.body.is_empty() {
+                rows.push(row(DiffKind::Gap, GAP_H, ""));
+            }
+            for line in &commit.body {
+                rows.push(row(DiffKind::Prose, LINE_H, line));
+            }
+            if !commit.rest.is_empty() {
+                rows.push(row(DiffKind::Gap, GAP_H, ""));
+            }
+            for line in &commit.rest {
+                rows.push(row(DiffKind::Text, LINE_H, line));
+            }
+        }
+        None => {
+            for line in &diff.lead {
+                rows.push(row(DiffKind::Text, LINE_H, line));
+            }
+        }
     }
     for (index, file) in diff.files.iter().enumerate() {
         if !rows.is_empty() {

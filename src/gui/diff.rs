@@ -136,6 +136,68 @@ pub(crate) struct Diff {
     pub files: Vec<FileDiff>,
 }
 
+/// What `git show` says of a commit before its files.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Commit {
+    pub hash: String,
+    pub author: String,
+    pub date: String,
+    /// Its message, the subject and the `Change-Id` apart.
+    pub body: Vec<String>,
+    /// What follows the message and its diffstat: a merge's combined diff,
+    /// which has no file of its own.
+    pub rest: Vec<String>,
+}
+
+/// The commit `lead` is the header of, as `git show --stat` prints it; none
+/// for any other text.
+pub(crate) fn commit(lead: &[String]) -> Option<Commit> {
+    let named = lead.first()?.strip_prefix("commit ")?;
+    let hash = named.split(' ').next().unwrap_or_default();
+    let field = |name: &str| lead.iter().find_map(|line| line.strip_prefix(name));
+    let author = field("Author:").unwrap_or_default().trim();
+    let author = author.split(" <").next().unwrap_or_default();
+    let date = field("Date:").map(|date| short_date(date.trim()));
+    // The message follows the first blank line, each of its lines indented,
+    // blank ones too: a merge has no `---` to end it. Its first line is the
+    // subject.
+    let after = lead.iter().skip_while(|line| !line.is_empty()).skip(1);
+    let message = after.clone().take_while(|line| line.starts_with("    "));
+    let lines = message.map(|line| line.strip_prefix("    ").unwrap_or(line));
+    let combined = after.skip_while(|line| !line.starts_with("diff "));
+    let rest = lines
+        .skip(1)
+        .filter(|line| !line.starts_with("Change-Id: "));
+    let mut body: Vec<String> = rest.map(str::to_string).collect();
+    let blank = |line: Option<&String>| line.is_some_and(|line| line.trim().is_empty());
+    while blank(body.last()) {
+        body.pop();
+    }
+    while blank(body.first()) {
+        body.remove(0);
+    }
+    Some(Commit {
+        hash: hash.to_string(),
+        author: author.to_string(),
+        date: date.unwrap_or_default(),
+        body,
+        rest: combined.cloned().collect(),
+    })
+}
+
+/// Git's date, `Sun Nov 22 16:37:06 2026 +0100`, as `22 Nov 2026, 16:37`;
+/// one of another shape as it is.
+fn short_date(date: &str) -> String {
+    let parts: Vec<&str> = date.split_whitespace().collect();
+    match parts.as_slice() {
+        [_, month, day, time, year, _] => match time.get(..5) {
+            Some(minutes) => format!("{day} {month} {year}, {minutes}"),
+            None => date.to_string(),
+        },
+        _ => date.to_string(),
+    }
+}
+
 /// Read `text`, as `session::diff_text` gives it: `git diff` or `git show`
 /// output, the text of untracked files, or a line saying there is none. A
 /// combined diff, of a merge, is not read: it stays lead.

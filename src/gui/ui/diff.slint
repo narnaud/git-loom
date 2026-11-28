@@ -74,7 +74,7 @@ export component DiffView inherits Rectangle {
 
                 for row in page.rows: cell := Rectangle {
                     property <bool> heads: row.kind == DiffKind.file || row.kind == DiffKind.band;
-                    property <bool> plain: row.kind == DiffKind.text;
+                    property <bool> plain: row.kind == DiffKind.text || row.kind == DiffKind.prose;
 
                     y: row.y;
                     height: row.h;
@@ -272,12 +272,20 @@ export component DiffView inherits Rectangle {
                         background: row.kind == DiffKind.added ? Theme.added-mark : Theme.removed-mark;
                     }
 
-                    if !cell.heads && row.kind != DiffKind.gap: Text {
+                    if !cell.heads && row.kind != DiffKind.gap && row.kind != DiffKind.prose: Text {
                         x: cell.plain ? 12px : root.gutter;
                         text: row.text;
                         color: row.dim || row.kind == DiffKind.note ? Theme.dim : Theme.text;
                         font-family: Theme.mono-family;
                         font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    // What a commit says of itself, in the window's own face.
+                    if row.kind == DiffKind.prose: Text {
+                        x: 14px;
+                        text: row.text;
+                        color: row.dim ? Theme.dim : Theme.text;
+                        font-size: row.dim ? 12px : 13px;
                         vertical-alignment: center;
                     }
                 }

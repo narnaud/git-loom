@@ -124,6 +124,8 @@ struct Gui {
 struct Shown {
     reads: u64,
     key: String,
+    /// The short ID its header shows, a card's.
+    id: String,
     diff: Diff,
     /// How many times a file had closed or opened when its rows were built;
     /// none yet for a diff just read.
@@ -430,6 +432,7 @@ impl Gui {
             *held = inspected.as_ref().map(|shown| Shown {
                 reads,
                 key: shown.key.to_string(),
+                id: shown.id.clone(),
                 diff: diff::parse(shown.diff),
                 drawn: None,
             });
@@ -446,7 +449,7 @@ impl Gui {
         }
         shown.drawn = Some(closes);
         let closed = state.closed_files(&shown.key);
-        let rows = model::diff_rows(&shown.diff, &closed, &cwd_prefix, tab_width);
+        let rows = model::diff_rows(&shown.diff, &shown.id, &closed, &cwd_prefix, tab_width);
         window.set_diff_columns(model::diff_columns(&rows));
         window.set_diff_digits(model::diff_digits(&rows));
         let pages = model::diff_pages(&rows);
