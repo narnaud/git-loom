@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { MenuEntry, DiffPage } from "types.slint";
+import { MenuEntry, DiffHead, DiffPage } from "types.slint";
 import { DiffView } from "diff.slint";
 import { Button, More } from "controls.slint";
 
@@ -12,6 +12,7 @@ export component InspectorView inherits Rectangle {
     // A command runs: no other starts.
     in property <bool> busy;
     in property <[DiffPage]> diff;
+    in property <[DiffHead]> heads;
     // How many characters the longest line of the diff has, and how many
     // digits its largest line number.
     in property <int> columns;
@@ -101,6 +102,7 @@ export component InspectorView inherits Rectangle {
 
             diff-view := DiffView {
                 pages: root.diff;
+                heads: root.heads;
                 columns: root.columns;
                 digits: root.digits;
                 file-toggled(file) => {

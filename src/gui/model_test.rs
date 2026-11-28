@@ -593,6 +593,27 @@ fn text_that_is_no_diff_is_read_line_by_line() {
     assert!(diff_rows(&empty, "", &HashSet::new(), "", 4).is_empty());
 }
 
+#[test]
+fn a_file_with_lines_under_its_header_says_where_it_starts_and_ends() {
+    let rows = viewed(&[], "");
+    let before: f32 = rows[..3].iter().map(|row| row.h).sum();
+    assert_eq!(rows[3].kind, DiffKind::File);
+
+    let heads = diff_heads(&rows);
+
+    let read: Vec<_> = (heads.iter())
+        .map(|head| (head.data.text.as_str(), head.top, head.bottom))
+        .collect();
+    let lines = BAND_H + 5.0 * LINE_H;
+    assert_eq!(
+        read,
+        [("a.rs", before, before + FILE_H + lines)],
+        "not the renamed file, a header alone"
+    );
+    assert!(diff_heads(&viewed(&["src/a.rs"], "")).is_empty(), "closed");
+    assert!(diff_heads(&[]).is_empty());
+}
+
 fn tall(text: &str) -> DiffRow {
     DiffRow {
         kind: DiffKind::Context,

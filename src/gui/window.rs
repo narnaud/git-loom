@@ -441,6 +441,7 @@ impl Gui {
         let Some(shown) = held.as_mut() else {
             if was.is_some() {
                 window.set_diff(model_of(Vec::new()));
+                window.set_diff_heads(model_of(Vec::new()));
             }
             return;
         };
@@ -452,6 +453,7 @@ impl Gui {
         let rows = model::diff_rows(&shown.diff, &shown.id, &closed, &cwd_prefix, tab_width);
         window.set_diff_columns(model::diff_columns(&rows));
         window.set_diff_digits(model::diff_digits(&rows));
+        window.set_diff_heads(model_of(model::diff_heads(&rows)));
         let pages = model::diff_pages(&rows);
         if was.is_some_and(|(_, key)| key == shown.key) {
             // The repository read again, or a file closed: where it was
@@ -545,14 +547,19 @@ impl Gui {
         });
         window.set_hunk_file(pick.current as i32);
         let rows = model::pick_rows(pick, state.cwd_prefix(), state.tab_width());
+        let heads = model::diff_heads(&rows);
         let pages = model::diff_pages(&rows);
         let opened = state.picks_opened();
         if self.shown_hunks.replace(opened) != opened {
             window.set_pick_columns(model::diff_columns(&rows));
             window.set_pick_digits(model::diff_digits(&rows));
+            window.set_pick_heads(model_of(heads));
             window.set_pick_pages(model::pages_of(pages));
             window.invoke_hunks_to_top();
         } else {
+            update_model(&window.get_pick_heads(), heads, |heads| {
+                window.set_pick_heads(heads)
+            });
             model::update_pages(&window.get_pick_pages(), pages, |pages| {
                 window.set_pick_pages(pages)
             });

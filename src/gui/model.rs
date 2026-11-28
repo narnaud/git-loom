@@ -19,9 +19,9 @@ use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
 use crate::gui::state::State;
 use crate::gui::ui::{
-    Beside, BoardLine, ChangeRow, Choice, Dialog, DialogInput, DiffKind, DiffPage, DiffRow,
-    DragRole, FileStatus, HunkFile, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind,
-    Remote, Strand, TextKind, TextRow, Tone,
+    Beside, BoardLine, ChangeRow, Choice, Dialog, DialogInput, DiffHead, DiffKind, DiffPage,
+    DiffRow, DragRole, FileStatus, HunkFile, LocalChanges, MenuEntry, Picking, Piece,
+    PieceKind as Kind, Remote, Strand, TextKind, TextRow, Tone,
 };
 use crate::session::action::LogEntry;
 use crate::session::diff_text::expand_tabs;
@@ -550,6 +550,34 @@ pub(crate) fn pick_spot(rows: &[DiffRow]) -> Option<(f32, f32)> {
 pub(crate) fn pick_file_y(rows: &[DiffRow], file: usize) -> f32 {
     let header = |row: &&DiffRow| !(row.kind == DiffKind::File && row.file == file as i32);
     rows.iter().take_while(header).map(|row| row.h).sum()
+}
+
+/// Where each file of `rows` with lines under its header starts and ends:
+/// its header stays in the pane while they scroll.
+pub(crate) fn diff_heads(rows: &[DiffRow]) -> Vec<DiffHead> {
+    let mut heads: Vec<DiffHead> = Vec::new();
+    let mut within = false;
+    let mut y = 0.0;
+    for row in rows {
+        match row.kind {
+            DiffKind::File => {
+                within = true;
+                heads.push(DiffHead {
+                    data: row.clone(),
+                    top: y,
+                    bottom: y,
+                });
+            }
+            DiffKind::Gap => within = false,
+            _ => {}
+        }
+        y += row.h;
+        if let Some(head) = heads.last_mut().filter(|_| within) {
+            head.bottom = y;
+        }
+    }
+    heads.retain(|head| head.bottom - head.top > head.data.h);
+    heads
 }
 
 /// How high a page of the diff viewer is at most.

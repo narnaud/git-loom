@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { DiffPage, HunkFile, Picking } from "types.slint";
+import { DiffHead, DiffPage, HunkFile, Picking } from "types.slint";
 import { Button, Folder, Status, Tick } from "controls.slint";
 import { DiffView } from "diff.slint";
 
@@ -13,6 +13,7 @@ export component HunkPicker inherits Rectangle {
     // The file the cursor is in.
     in property <int> current;
     in property <[DiffPage]> pages;
+    in property <[DiffHead]> heads;
     // How many characters the longest line has, and how many digits the
     // largest line number.
     in property <int> columns;
@@ -222,6 +223,7 @@ export component HunkPicker inherits Rectangle {
                     horizontal-stretch: 1;
                     picking: true;
                     pages: root.pages;
+                    heads: root.heads;
                     columns: root.columns;
                     digits: root.digits;
                     file-toggled(file) => {
