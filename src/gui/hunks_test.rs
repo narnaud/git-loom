@@ -283,9 +283,35 @@ fn hunks_to_fold_are_read_with_those_of_the_files_selected_kept() {
 }
 
 #[test]
+fn hunks_to_commit_from_the_pane_are_all_kept_with_no_local_file_selected() {
+    let repo = TestRepo::new_with_remote();
+    repo.write_file("a.txt", "a\n");
+    repo.stage_files(&["a.txt"]);
+    repo.commit_staged("One file");
+    repo.write_file("a.txt", "a, changed\n");
+    repo.write_file("b.txt", "new\n");
+    let mut state = repo.in_dir(State::load).unwrap();
+    select(&mut state, "One file", &[]);
+
+    assert_eq!(state.prepare(Cmd::CommitHunks), None);
+    assert_eq!(state.reading(), None, "the selection's takes no commit");
+    assert_eq!(state.prepare_pane(Cmd::CommitHunks), None);
+
+    tick_until(&mut state, |state| state.hunk_pick().is_some());
+    let pick = state.hunk_pick().unwrap();
+    let kept: Vec<(&str, bool)> = (pick.files.iter())
+        .map(|file| (file.path.as_str(), file.hunks[0].selected))
+        .collect();
+    assert_eq!(kept, [("a.txt", true), ("b.txt", true)]);
+}
+
+#[test]
 fn a_pick_to_commit_keeps_everything_for_the_header() {
     let mut state = state();
 
+    assert_eq!(state.keep_selected(), Keep::All, "nothing selected");
+    select(&mut state, "Loose", &[]);
+    assert_eq!(state.keep_selected(), Keep::All, "no local change selected");
     select(&mut state, "local changes", &[]);
     assert_eq!(state.keep_selected(), Keep::All);
     select(&mut state, "b.rs", &["new.rs"]);

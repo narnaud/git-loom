@@ -4,9 +4,9 @@ import { ChangeRow, ChangeKind, LocalChanges, DragRole, MenuEntry } from "types.
 import { Icon, IconKind } from "icons.slint";
 import { Button, Grip, Landing } from "controls.slint";
 
-// The local changes pane: a header standing for all of them, then a line
-// per file, then the buttons that take the ones selected, or the paused
-// operation's.
+// The local changes pane: a header standing for all of them, the buttons
+// that take the files selected, else them all, or the paused operation's,
+// then a line per file.
 export component ChangesView inherits Rectangle {
     in property <LocalChanges> local;
     in property <[ChangeRow]> changes;
@@ -113,6 +113,25 @@ export component ChangesView inherits Rectangle {
                     text: root.local.hint;
                     color: Theme.dim;
                     vertical-alignment: center;
+                }
+            }
+        }
+
+        // The first confirms, and takes the room the others leave.
+        if root.local.row >= 0 || root.paused: HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 12px;
+            spacing: 6px;
+
+            for entry[index] in root.buttons: Button {
+                text: entry.title;
+                primary: index == 0;
+                fills: index == 0;
+                enabled: entry.enabled && !root.busy;
+                clicked => {
+                    root.command(entry.id);
                 }
             }
         }
@@ -232,27 +251,6 @@ export component ChangesView inherits Rectangle {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                }
-            }
-        }
-
-        if root.local.row >= 0 || root.paused: Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-        if root.local.row >= 0 || root.paused: HorizontalLayout {
-            vertical-stretch: 0;
-            padding: 12px;
-            spacing: 8px;
-            alignment: end;
-
-            for entry[index] in root.buttons: Button {
-                text: entry.title;
-                // The last, `Commit…` or `Continue`.
-                primary: index == root.buttons.length - 1;
-                enabled: entry.enabled && !root.busy;
-                clicked => {
-                    root.command(entry.id);
                 }
             }
         }

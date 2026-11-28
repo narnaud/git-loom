@@ -156,6 +156,12 @@ impl Gui {
             }
         });
         let gui = self.clone();
+        window.on_pane_command(move |id| {
+            if let Some(cmd) = Cmd::from_id(id) {
+                gui.update(|state| state.pane_command(cmd));
+            }
+        });
+        let gui = self.clone();
         window.on_menu_picked(move |id| {
             if let Some(cmd) = Cmd::from_id(id) {
                 gui.update(|state| state.menu_picked(cmd));

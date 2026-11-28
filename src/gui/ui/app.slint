@@ -23,7 +23,7 @@ export component AppWindow inherits Window {
     in property <LocalChanges> local-changes;
     in property <[ChangeRow]> changes;
 
-    // The buttons under them: the commit buttons, or the paused operation's.
+    // The buttons over them: the commit buttons, or the paused operation's.
     in property <[MenuEntry]> pane-buttons;
     // An operation is paused: the local changes pane lists the files it
     // leaves, and the inspector takes the board's room.
@@ -102,6 +102,9 @@ export component AppWindow inherits Window {
     callback menu-picked(id: int);
     // The button of the command `id` was clicked.
     callback command(id: int);
+    // One over the local changes was: it takes what is selected there, else
+    // them all.
+    callback pane-command(id: int);
     // The entry of the menu the keys go to from `from`, down or up.
     callback menu-step(from: int, down: bool) -> int;
     callback dialog-accepted(text: string, choice: int, destination: int);
@@ -245,7 +248,7 @@ export component AppWindow inherits Window {
     preferred-height: 760px;
     // The three panes at their narrowest, and the dividers.
     min-width: root.changes-least + 1px + board.least + 1px + root.inspector-least;
-    // Room for a few local files and the buttons under them.
+    // Room for the buttons over the local changes and a few files.
     min-height: 40rem;
     background: Theme.board;
     forward-focus: keys;
@@ -353,7 +356,7 @@ export component AppWindow inherits Window {
                     board.scroll-by(dx, dy);
                 }
                 command(id) => {
-                    root.command(id);
+                    root.pane-command(id);
                 }
             }
 

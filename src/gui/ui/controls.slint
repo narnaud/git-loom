@@ -58,12 +58,14 @@ export component Button inherits Rectangle {
     in property <bool> primary;
     // With no edge.
     in property <bool> quiet;
+    // Takes the room its row has left.
+    in property <bool> fills;
 
     callback clicked();
 
-    min-width: label.preferred-width + 24px;
+    min-width: label.preferred-width + 20px;
     preferred-width: self.min-width;
-    horizontal-stretch: 0;
+    horizontal-stretch: root.fills ? 1 : 0;
     vertical-stretch: 0;
     border-radius: 7px;
     border-width: root.primary || root.quiet ? 0 : 1px;
@@ -105,8 +107,8 @@ export component Button inherits Rectangle {
 
     HorizontalLayout {
         padding: 6px;
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
 
         label := Text {
             text: root.text;
