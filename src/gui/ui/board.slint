@@ -79,9 +79,9 @@ component PieceVisual inherits Rectangle {
 
     // ── A commit: one line, its files under it once open ──
     if data.kind == PieceKind.card: Rectangle {
-        border-radius: 6px;
+        border-radius: 7px;
         border-width: data.selected ? 2px : 1px;
-        border-color: data.selected ? Theme.accent : root.hovered ? Theme.dim : Theme.border;
+        border-color: data.selected ? Theme.accent : root.hovered ? Theme.dim : Theme.card-edge;
         background: root.onto ? Theme.card.mix(Theme.added, 0.7)
             : data.role == DragRole.target ? Theme.card.mix(Theme.added, 0.9)
             : Theme.card;
@@ -96,7 +96,7 @@ component PieceVisual inherits Rectangle {
 
             Text {
                 text: data.sid;
-                color: Theme.shortid;
+                color: Theme.dim;
                 font-family: Theme.mono-family;
                 font-size: 12px;
                 vertical-alignment: center;
@@ -320,15 +320,17 @@ export component BoardView inherits Rectangle {
         content-height: Math.max(root.board-height, self.visible-height);
 
         for line in root.lines: Rectangle {
-            property <color> ink: line.color < 0 ? Theme.graph : Theme.dots[Math.mod(line.color, Theme.dots.length)];
+            property <color> ink: line.color >= 0 ? Theme.dots[Math.mod(line.color, Theme.dots.length)]
+                : line.strand == Strand.thread ? Theme.trunk
+                : Theme.graph;
             // What a node is set off against: a branch's are in its frame.
             property <color> ground: line.color < 0 ? Theme.board : Theme.frame;
             property <bool> frame: line.strand == Strand.frame;
             property <bool> ring: line.strand == Strand.ring;
             property <bool> node: self.ring || line.strand == Strand.bead;
             // A frame is round where its stack starts and ends.
-            property <length> top-radius: self.frame ? (line.first ? 8px : 0) : line.w / 2;
-            property <length> bottom-radius: self.frame ? (line.last ? 8px : 0) : line.w / 2;
+            property <length> top-radius: self.frame ? (line.first ? 10px : 0) : line.w / 2;
+            property <length> bottom-radius: self.frame ? (line.last ? 10px : 0) : line.w / 2;
             // Joined frames share the line between them.
             property <length> lap: self.frame && !line.first ? 1px : 0;
 
@@ -341,7 +343,7 @@ export component BoardView inherits Rectangle {
             border-bottom-right-radius: self.bottom-radius;
             border-bottom-left-radius: self.bottom-radius;
             border-width: self.frame ? 1px : self.ring ? 2.5px : self.node ? 2px : 0;
-            border-color: self.frame ? Theme.border : self.ring ? self.ink : self.ground;
+            border-color: self.frame ? Theme.frame-edge : self.ring ? self.ink : self.ground;
             background: self.frame ? Theme.frame : self.ring ? self.ground : self.ink;
         }
 

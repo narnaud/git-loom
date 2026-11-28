@@ -219,7 +219,7 @@ export component HunkPicker inherits Rectangle {
                                     if file.kind == ChangeKind.untracked: Icon {
                                         x: 1px;
                                         kind: IconKind.asterisk;
-                                        ink: Theme.untracked;
+                                        ink: Theme.dim;
                                     }
                                 }
 
@@ -279,8 +279,7 @@ export component HunkPicker inherits Rectangle {
                                 opacity: line.kept ? 1 : 0.5;
                                 color: line.kind == TextKind.added ? Theme.added
                                     : line.kind == TextKind.removed ? Theme.removed
-                                    : line.kind == TextKind.hunk-header ? Theme.hunk
-                                    : line.kind == TextKind.index ? Theme.dim
+                                    : line.kind == TextKind.hunk-header || line.kind == TextKind.index ? Theme.dim
                                     : Theme.text;
                             }
                         }

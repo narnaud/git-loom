@@ -1,43 +1,54 @@
 import { Palette } from "std-widgets.slint";
 
 // Colors and fonts shared by every component. Light and dark follow the
-// widget palette, which follows the system.
+// widget palette, which follows the system. The chrome is neutral: only the
+// threads of the branches, the diff and what a drag can land on are colored.
 export global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
 
     // The family of short IDs, which each platform names its own way.
     in property <string> mono-family;
 
-    out property <color> background: dark ? #0d1117 : #ffffff;
-    out property <color> panel: dark ? #161b22 : #f6f8fa;
-    out property <color> board: dark ? #0d1117 : #eef1f5;
-    out property <color> card: dark ? #1c2128 : #ffffff;
-    out property <color> frame: dark ? #151a21 : #f6f8fa;
-    out property <color> border: dark ? #30363d : #d0d7de;
-    out property <color> text: dark ? #e6edf3 : #1f2328;
-    out property <color> dim: dark ? #8b949e : #6e7781;
-    out property <color> graph: dark ? #6e7681 : #afb8c1;
+    // The bars, and the panes either side of the board.
+    out property <color> panel: dark ? #19191c : #fafafb;
+    // What text is read on.
+    out property <color> background: dark ? #121215 : #ffffff;
+    out property <color> board: dark ? #121215 : #efeff3;
+    out property <color> card: dark ? #24242a : #ffffff;
+    out property <color> card-edge: dark ? #34343d : #d9d9e1;
+    out property <color> frame: dark ? #1b1b20 : #e5e5eb;
+    out property <color> frame-edge: dark ? #2a2a31 : #d9d9e1;
+    // Between panes.
+    out property <color> border: dark ? #2a2a31 : #e3e3e9;
+    // Around what is pressed or typed in.
+    out property <color> edge: dark ? #3a3a44 : #cfcfd9;
+    out property <color> text: dark ? #ededf0 : #1b1b1f;
+    out property <color> dim: dark ? #a3a3af : #676773;
+    out property <color> faint: dark ? #777783 : #85858f;
+    // The integration line, and the dots on it.
+    out property <color> trunk: dark ? #3a3a44 : #cfcfd9;
+    out property <color> graph: dark ? #777783 : #85858f;
     // Under the pointer, on what a click acts on.
-    out property <color> hover: dark ? #ffffff14 : #0000000d;
-    out property <color> selection: dark ? #388bfd47 : #0969da2e;
-    out property <color> accent: dark ? #58a6ff : #0969da;
+    out property <color> hover: dark ? #ffffff0e : #1818240c;
+    out property <color> selection: dark ? #ffffff1a : #18182416;
+    // What is selected, checked or confirms, and what is written on it.
+    out property <color> accent: dark ? #ededf0 : #1b1b1f;
+    out property <color> on-accent: dark ? #131316 : #ffffff;
     // What a drag can land on, and the one it is over.
-    out property <color> target: dark ? #2ea04333 : #1a7f3724;
-    out property <color> target-hover: dark ? #2ea04380 : #1a7f3759;
+    out property <color> target: dark ? #6bd98a2e : #17753a24;
+    out property <color> target-hover: dark ? #6bd98a70 : #17753a59;
     // The close button of the title bar under the pointer, as the system's.
     out property <color> close: #c42b1c;
 
-    out property <color> shortid: dark ? #79c0ff : #0550ae;
-    out property <color> added: dark ? #3fb950 : #1a7f37;
-    out property <color> removed: dark ? #f85149 : #cf222e;
-    out property <color> warn: dark ? #d29922 : #9a6700;
-    out property <color> untracked: dark ? #bc8cff : #8250df;
-    out property <color> hunk: dark ? #58a6ff : #0969da;
-    out property <color> added-bg: dark ? #2ea04326 : #dafbe1;
-    out property <color> removed-bg: dark ? #f8514926 : #ffebe9;
+    out property <color> added: dark ? #6bd98a : #17753a;
+    out property <color> removed: dark ? #ff8f8a : #c0362c;
+    out property <color> warn: dark ? #e3b341 : #9a6200;
+    out property <color> added-bg: dark ? #13281b : #e6f6ea;
+    out property <color> removed-bg: dark ? #2c1618 : #fdecea;
 
-    // Rotating colors of the threads of the branches.
+    // Rotating colors of the threads of the branches: none is the red or
+    // the green of a diff.
     out property <[color]> dots: dark
-        ? [#d29922, #39c5cf, #bc8cff, #58a6ff, #f85149, #3fb950]
-        : [#9a6700, #1b7c83, #8250df, #0969da, #cf222e, #1a7f37];
+        ? [#e2a41a, #2cc3d0, #a08cff, #6ea1ff, #ec7cc8, #c9a27e]
+        : [#c98a00, #0c97a3, #7a5af5, #2f6fed, #c2409c, #8a6a4a];
 }
