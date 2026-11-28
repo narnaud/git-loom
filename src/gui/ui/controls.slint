@@ -38,6 +38,42 @@ export component Status inherits Rectangle {
     }
 }
 
+// The folder a file is in, after its name: too long for the room it has, it
+// loses its head and keeps its tail, and shows nothing in next to no room.
+export component Folder inherits Rectangle {
+    in property <string> text;
+    // Whether it takes the room its line has left.
+    in property <bool> fills: true;
+
+    property <bool> cut: label.preferred-width > self.width;
+
+    visible: !root.cut || self.width >= 2.5rem;
+    min-width: 0px;
+    preferred-width: label.preferred-width;
+    horizontal-stretch: root.fills ? 1 : 0;
+
+    dots := Text {
+        x: 0;
+        visible: root.cut;
+        text: "…";
+        color: Theme.dim;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        x: root.cut ? dots.preferred-width + 2px : 0px;
+        width: Math.max(0px, parent.width - self.x);
+        clip: true;
+
+        label := Text {
+            x: root.cut ? parent.width - self.preferred-width : 0px;
+            text: root.text;
+            color: Theme.dim;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // A check box of a list, drawn from what Rust says alone: a clicked one
 // stays as it was until the model changes.
 export component Tick inherits Rectangle {

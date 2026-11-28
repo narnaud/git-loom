@@ -88,6 +88,8 @@ pub(crate) struct State {
     /// How many commits each branch whose remote is at another tip has that
     /// its remote does not, by name; none where it cannot be told.
     pub(super) unpushed: HashMap<String, usize>,
+    /// The lines each local change adds and removes.
+    pub(super) changed: LineCounts,
     /// Keys of the selected rows, all of one class (Spec 020): no command
     /// takes a mix.
     selected: HashSet<String>,
@@ -185,6 +187,7 @@ impl State {
             collapsed: HashSet::new(),
             owned: HashMap::new(),
             unpushed: HashMap::new(),
+            changed: LineCounts::default(),
             selected: HashSet::new(),
             cursor: None,
             board: Board::default(),
@@ -213,6 +216,7 @@ impl State {
         };
         state.select_first_paused();
         state.unpushed = unpushed(&state.snapshot);
+        state.changed.follow(&state.snapshot);
         state.rebuild_rows();
         state
     }
@@ -268,6 +272,12 @@ impl State {
     /// where that is told.
     pub(crate) fn unpushed(&self, name: &str) -> Option<usize> {
         self.unpushed.get(name).copied()
+    }
+
+    /// The lines the local change at `path` adds and removes: none of
+    /// either where they are not counted.
+    pub(crate) fn lines_changed(&self, path: &str) -> (usize, usize) {
+        self.changed.lines.get(path).copied().unwrap_or_default()
     }
 
     pub(crate) fn board(&self) -> &Board {
@@ -862,6 +872,7 @@ impl State {
         let kept = std::mem::take(&mut self.selected);
         self.snapshot = snapshot;
         self.unpushed = unpushed(&self.snapshot);
+        self.changed.follow(&self.snapshot);
         self.diffs.clear();
         self.reads += 1;
         self.rebuild_rows();
@@ -972,6 +983,114 @@ fn unpushed(snapshot: &Snapshot) -> HashMap<String, usize> {
         Some((branch.name.clone(), count))
     });
     counted.collect()
+}
+
+/// The lines each local change adds and removes, by path: a tracked file's
+/// against HEAD, an untracked one's own. A binary file, a folder, an untracked
+/// symlink and an untracked file over 256 KB have none. They are kept from one
+/// read of the repository to the next, which counts again only what differs or
+/// could not be read: every read runs where the window draws.
+#[derive(Default)]
+pub(super) struct LineCounts {
+    pub(super) lines: HashMap<String, (usize, usize)>,
+    stamps: HashMap<String, Stamp>,
+}
+
+/// What a local change was when its lines were counted.
+#[derive(PartialEq)]
+struct Stamp {
+    head: Option<git2::Oid>,
+    status: (char, char),
+    len: Option<u64>,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl LineCounts {
+    /// Count the local changes of `snapshot` whose file, status or HEAD
+    /// differs from when they were counted, and forget those that are gone.
+    /// How many were counted.
+    pub(super) fn follow(&mut self, snapshot: &Snapshot) -> usize {
+        let repo = git2::Repository::open(&snapshot.workdir).ok();
+        let head = repo.as_ref().and_then(|repo| repo.head().ok()?.target());
+        let mut stamps = HashMap::new();
+        let mut stale = Vec::new();
+        for change in &snapshot.info.working_changes {
+            let file = std::fs::metadata(snapshot.workdir.join(&change.path)).ok();
+            let stamp = Stamp {
+                head,
+                status: (change.index, change.worktree),
+                len: file.as_ref().map(|file| file.len()),
+                modified: file.and_then(|file| file.modified().ok()),
+            };
+            if self.stamps.get(&change.path) != Some(&stamp) {
+                self.lines.remove(&change.path);
+                stale.push(change);
+            }
+            stamps.insert(change.path.clone(), stamp);
+        }
+        self.lines.retain(|path, _| stamps.contains_key(path));
+        self.stamps = stamps;
+
+        let untracked = |change: &&repo::FileChange| (change.index, change.worktree) == ('?', '?');
+        let (untracked, tracked): (Vec<_>, Vec<_>) = stale.iter().copied().partition(untracked);
+        for change in untracked {
+            match untracked_lines(&snapshot.workdir.join(&change.path)) {
+                Ok(Some(lines)) => {
+                    self.lines.insert(change.path.clone(), (lines, 0));
+                }
+                Ok(None) => {}
+                // Unstamped, it is counted again at the next read.
+                Err(_) => {
+                    self.stamps.remove(&change.path);
+                }
+            }
+        }
+        // Only these paths are read: the whole tree is not walked again.
+        let mut only = git2::DiffOptions::new();
+        only.disable_pathspec_match(true);
+        for change in &tracked {
+            only.pathspec(&change.path);
+        }
+        let head = repo.as_ref().filter(|_| !tracked.is_empty());
+        let head = head.and_then(|repo| Some((repo, repo.head().ok()?.peel_to_tree().ok()?)));
+        let diff = head.and_then(|(repo, head)| {
+            repo.diff_tree_to_workdir_with_index(Some(&head), Some(&mut only))
+                .ok()
+        });
+        for index in 0..diff.as_ref().map_or(0, |diff| diff.deltas().len()) {
+            // No patch for a binary file.
+            let patch = diff
+                .as_ref()
+                .map(|diff| git2::Patch::from_diff(diff, index));
+            let Some(Ok(Some(patch))) = patch else {
+                continue;
+            };
+            let path = patch.delta().new_file().path();
+            let path = path.and_then(|path| path.to_str());
+            if let (Some(path), Ok((_, added, removed))) = (path, patch.line_stats()) {
+                self.lines.insert(path.to_string(), (added, removed));
+            }
+        }
+        stale.len()
+    }
+}
+
+/// How many lines the untracked file at `path` has; none for a binary one,
+/// one over 256 KB, or anything but a regular file: a folder, a symlink, a
+/// FIFO, whose read would block. An error when it could not be read.
+fn untracked_lines(path: &std::path::Path) -> std::io::Result<Option<usize>> {
+    use std::io::Read as _;
+    const MOST: u64 = 256 * 1024;
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path)?;
+    file.take(MOST + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MOST || bytes.contains(&0) {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).lines().count()))
 }
 
 /// How the window words what a command hints at.
