@@ -13,15 +13,15 @@ use crate::core::ui::Level;
 use crate::git::raw_text;
 use crate::gui::board::{self, Board, LineKind, PieceKind, Zone};
 use crate::gui::commands::Entry;
-use crate::gui::diff::{Change, Diff, LineKind as DiffLine};
+use crate::gui::diff::{self, Change, Diff, Hunk, LineKind as DiffLine};
 use crate::gui::drag::Role;
 use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
 use crate::gui::state::State;
 use crate::gui::ui::{
     Beside, BoardLine, ChangeKind, ChangeRow, Choice, Dialog, DialogInput, DiffKind, DiffPage,
-    DiffRow, DragRole, HunkFile, HunkLine, LocalChanges, MenuEntry, Picking, Piece,
-    PieceKind as Kind, Remote, Strand, TextKind, TextRow, Tone,
+    DiffRow, DragRole, HunkFile, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind,
+    Remote, Strand, TextKind, TextRow, Tone,
 };
 use crate::session::action::LogEntry;
 use crate::session::diff_text::expand_tabs;
@@ -319,7 +319,6 @@ pub(crate) fn diff_rows(
         ..Default::default()
     };
     let shown = |path: &str| repo::cwd_relative_path(path, cwd_prefix);
-    let number = |at: Option<usize>| at.map_or(String::new(), |at| at.to_string());
     let mut rows = Vec::new();
     for line in &diff.lead {
         rows.push(DiffRow {
@@ -360,29 +359,121 @@ pub(crate) fn diff_rows(
         if !open {
             continue;
         }
+        let of_file = DiffRow {
+            file: index as i32,
+            ..Default::default()
+        };
         for hunk in &file.hunks {
+            hunk_rows(&mut rows, hunk, Some(file.change), &of_file, tab_width);
+        }
+    }
+    rows
+}
+
+/// The band heading `hunk` and its lines, numbered, each as `of` but for
+/// what it reads.
+fn hunk_rows(
+    rows: &mut Vec<DiffRow>,
+    hunk: &Hunk,
+    change: Option<Change>,
+    of: &DiffRow,
+    tab_width: usize,
+) {
+    let number = |at: Option<usize>| at.map_or(String::new(), |at| at.to_string());
+    rows.push(DiffRow {
+        kind: DiffKind::Band,
+        h: BAND_H,
+        old: hunk.label(change).into(),
+        text: expand_tabs(&hunk.name, tab_width).into(),
+        ..of.clone()
+    });
+    for line in &hunk.lines {
+        rows.push(DiffRow {
+            kind: match line.kind {
+                DiffLine::Context => DiffKind::Context,
+                DiffLine::Added => DiffKind::Added,
+                DiffLine::Removed => DiffKind::Removed,
+                DiffLine::Note => DiffKind::Note,
+            },
+            h: LINE_H,
+            old: number(line.old).into(),
+            new: number(line.new).into(),
+            text: expand_tabs(&line.text, tab_width).into(),
+            ..of.clone()
+        });
+    }
+}
+
+/// The rows of the hunk picker: every file under its header, with how many
+/// of its hunks are kept, then each hunk under its band, kept or not. The
+/// hunk the cursor is on is marked.
+pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    for (index, file) in pick.files.iter().enumerate() {
+        if !rows.is_empty() {
             rows.push(DiffRow {
-                file: index as i32,
-                old: hunk.label().into(),
-                ..row(DiffKind::Band, BAND_H, &hunk.name)
+                kind: DiffKind::Gap,
+                h: GAP_H,
+                ..Default::default()
             });
-            for line in &hunk.lines {
-                let kind = match line.kind {
-                    DiffLine::Context => DiffKind::Context,
-                    DiffLine::Added => DiffKind::Added,
-                    DiffLine::Removed => DiffKind::Removed,
-                    DiffLine::Note => DiffKind::Note,
-                };
-                rows.push(DiffRow {
-                    file: index as i32,
-                    old: number(line.old).into(),
-                    new: number(line.new).into(),
-                    ..row(kind, LINE_H, &line.text)
-                });
+        }
+        let kept = file.hunks.iter().filter(|hunk| hunk.selected).count();
+        let status = match (file.is_untracked(), file.index_status) {
+            (true, _) => '?',
+            (false, ' ') => file.worktree_status,
+            (false, staged) => staged,
+        };
+        rows.push(DiffRow {
+            kind: DiffKind::File,
+            h: FILE_H,
+            file: index as i32,
+            text: repo::cwd_relative_path(&file.path, cwd_prefix).into(),
+            status: status.to_string().into(),
+            tally: format!("{kept} of {} kept", file.hunks.len()).into(),
+            kept: kept == file.hunks.len(),
+            mixed: kept > 0 && kept < file.hunks.len(),
+            open: true,
+            ..Default::default()
+        });
+        for (n, entry) in file.hunks.iter().enumerate() {
+            let of_hunk = DiffRow {
+                file: index as i32,
+                hunk: n as i32,
+                kept: entry.selected,
+                cursor: (index, n) == (pick.current, pick.hunk),
+                ..Default::default()
+            };
+            let text = raw_text::for_display(&entry.hunk.text);
+            match diff::hunk_of(&text) {
+                Some(hunk) => hunk_rows(&mut rows, &hunk, None, &of_hunk, tab_width),
+                // What stands in for a whole file is a label, not a line
+                // of it.
+                None => rows.push(DiffRow {
+                    kind: DiffKind::Band,
+                    h: BAND_H,
+                    old: text.trim().trim_matches(['(', ')']).into(),
+                    ..of_hunk
+                }),
             }
         }
     }
     rows
+}
+
+/// Where the hunk the cursor is on lies in the picker, and how high it is,
+/// band and lines.
+pub(crate) fn pick_spot(rows: &[DiffRow]) -> Option<(f32, f32)> {
+    let band = |row: &DiffRow| row.cursor && row.kind == DiffKind::Band;
+    let first = rows.iter().position(band)?;
+    let y: f32 = rows[..first].iter().map(|row| row.h).sum();
+    let of_it = rows[first..].iter().take_while(|row| row.cursor);
+    Some((y, of_it.map(|row| row.h).sum()))
+}
+
+/// Where the header of the file at `file` lies in the picker.
+pub(crate) fn pick_file_y(rows: &[DiffRow], file: usize) -> f32 {
+    let header = |row: &&DiffRow| !(row.kind == DiffKind::File && row.file == file as i32);
+    rows.iter().take_while(header).map(|row| row.h).sum()
 }
 
 /// How high a page of the diff viewer is at most.
@@ -456,12 +547,11 @@ pub(crate) fn diff_columns(rows: &[DiffRow]) -> i32 {
     longest(lines.map(|row| row.text.as_str()))
 }
 
-/// How many digits the largest line number of `diff` has; two at least.
-pub(crate) fn diff_digits(diff: &Diff) -> i32 {
-    let hunks = diff.files.iter().flat_map(|file| &file.hunks);
-    let last = hunks.map(|hunk| (hunk.old_start + hunk.old_len).max(hunk.new_start + hunk.new_len));
-    let digits = last.max().unwrap_or(0).to_string().len();
-    digits.max(2) as i32
+/// How many digits the largest line number of `rows` has; two at least.
+pub(crate) fn diff_digits(rows: &[DiffRow]) -> i32 {
+    let lines = (rows.iter()).filter(|row| !matches!(row.kind, DiffKind::File | DiffKind::Band));
+    let digits = lines.map(|row| row.old.len().max(row.new.len())).max();
+    digits.unwrap_or(0).max(2) as i32
 }
 
 /// How many characters the longest of `rows` has.
@@ -476,11 +566,6 @@ pub(crate) fn columns(rows: &[TextRow]) -> i32 {
 
 /// What `text.slint` writes after a command of the trace that failed.
 const FAILED: &str = " FAILED";
-
-/// How many characters the longest of `lines` has.
-pub(crate) fn hunk_columns(lines: &[HunkLine]) -> i32 {
-    longest(lines.iter().map(|line| line.text.as_str()))
-}
 
 fn longest<'a>(texts: impl Iterator<Item = &'a str>) -> i32 {
     let longest = texts.map(|text| text.chars().count()).max();
@@ -598,7 +683,7 @@ pub(crate) fn picking(pick: &HunkPick) -> Picking {
     let (kept, all) = pick.kept();
     Picking {
         title: pick.title.as_str().into(),
-        summary: format!("{kept} of {} kept", counted(all, "hunk")).into(),
+        summary: format!("{kept} of {}", counted(all, "hunk")).into(),
         confirm: pick.confirm().into(),
         error: pick.error.as_str().into(),
     }
@@ -610,6 +695,7 @@ pub(crate) fn hunk_files(pick: &HunkPick, cwd_prefix: &str) -> Vec<HunkFile> {
         let kept = file.hunks.iter().filter(|hunk| hunk.selected).count();
         let mut out = HunkFile {
             path: repo::cwd_relative_path(&file.path, cwd_prefix).into(),
+            kept: format!("{kept}/{}", file.hunks.len()).into(),
             checked: kept == file.hunks.len(),
             mixed: kept > 0 && kept < file.hunks.len(),
             ..Default::default()
@@ -623,37 +709,6 @@ pub(crate) fn hunk_files(pick: &HunkPick, cwd_prefix: &str) -> Vec<HunkFile> {
         out
     });
     files.collect()
-}
-
-/// The lines of the hunks of the file the picker shows, each tab as
-/// `tab_width` spaces.
-pub(crate) fn hunk_lines(pick: &HunkPick, tab_width: usize) -> Vec<HunkLine> {
-    let Some(file) = pick.files.get(pick.current) else {
-        return Vec::new();
-    };
-    let mut lines = Vec::new();
-    for (index, entry) in file.hunks.iter().enumerate() {
-        let text = raw_text::for_display(&entry.hunk.text);
-        for (n, line) in text.lines().enumerate() {
-            let kind = match line.chars().next() {
-                // A whole file's placeholder is a label, not a line of it.
-                _ if n == 0 && !entry.hunk.is_text() => TextKind::Index,
-                _ if n == 0 => TextKind::HunkHeader,
-                Some('+') => TextKind::Added,
-                Some('-') => TextKind::Removed,
-                Some('\\') => TextKind::Index,
-                _ => TextKind::Context,
-            };
-            lines.push(HunkLine {
-                text: expand_tabs(line, tab_width).into(),
-                kind,
-                hunk: index as i32,
-                first: n == 0,
-                kept: entry.selected,
-            });
-        }
-    }
-    lines
 }
 
 /// The log: each command's line, then what it said, a hint a line under
@@ -782,14 +837,14 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "Hunk picker",
         &[
-            ("Click a file", "Show its hunks"),
-            ("Up, Down", "Show the previous or next file"),
+            ("Click a file", "Go to its hunks"),
+            ("Up, Down", "Move to the previous or next hunk"),
+            ("Space", "Keep the hunk, or leave it out; as a click on it"),
             (
-                "Space",
-                "Keep every hunk of the file shown, or none; as its box does",
+                "F",
+                "Keep every hunk of its file, or none; as the file's box",
             ),
-            ("Click a hunk", "Keep it, or leave it out"),
-            ("Keep all, none", "Every hunk of every file"),
+            ("All, None", "Every hunk of every file"),
             ("Enter", "Confirm the pick"),
             ("Esc", "Cancel"),
         ],

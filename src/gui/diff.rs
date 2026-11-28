@@ -54,16 +54,26 @@ pub(crate) struct Hunk {
 }
 
 impl Hunk {
-    /// The lines it covers once the change is in.
-    pub(crate) fn label(&self) -> String {
+    /// The lines it covers once the change is in. The `change` of its file,
+    /// where known, says a file new or deleted: lines added to an empty one,
+    /// or atop one with no context around, read `-0,0` too.
+    pub(crate) fn label(&self, change: Option<Change>) -> String {
         let lines = |count: usize| match count {
             1 => "1 line".to_string(),
             count => format!("{count} lines"),
         };
         let (start, len) = (self.new_start, self.new_len);
-        if (self.old_start, self.old_len) == (0, 0) {
+        let new = match change {
+            Some(change) => matches!(change, Change::Added | Change::Untracked),
+            None => (self.old_start, self.old_len) == (0, 0),
+        };
+        let deleted = match change {
+            Some(change) => matches!(change, Change::Deleted),
+            None => (start, len) == (0, 0),
+        };
+        if new {
             format!("New file, {}", lines(len))
-        } else if (start, len) == (0, 0) {
+        } else if deleted {
             format!("Deleted, {}", lines(self.old_len))
         } else if len == 0 {
             format!("After line {start}")
@@ -341,6 +351,14 @@ fn hunk(header: &str, lines: &mut Peekable<Lines>) -> Hunk {
         hunk.name.clear();
     }
     hunk
+}
+
+/// The hunk `text` is, from its `@@` header down; none for what stands in
+/// for a whole file, which has no such header.
+pub(crate) fn hunk_of(text: &str) -> Option<Hunk> {
+    let mut lines = text.lines().peekable();
+    let header = lines.next_if(|line| line.starts_with("@@ "))?;
+    Some(hunk(header, &mut lines))
 }
 
 /// Whether a line before the first change starts as a function does to git

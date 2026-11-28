@@ -42,7 +42,7 @@ pub(super) fn run(state: State) -> Result<()> {
         state: RefCell::new(state),
         shown_diff: RefCell::new(None),
         shown_form: Cell::new(0),
-        shown_hunks: Cell::new((0, 0)),
+        shown_hunks: Cell::new(0),
         shown_reader: Cell::new((0, 0, 0)),
         top: Cell::new(Top::Panes),
     });
@@ -107,9 +107,9 @@ struct Gui {
     shown_diff: RefCell<Option<Shown>>,
     /// How many forms the window was given: each is filled in once.
     shown_form: Cell<u64>,
-    /// Which picker, and which of its files, the window shows the hunks of:
-    /// another starts at its top.
-    shown_hunks: Cell<(u64, usize)>,
+    /// Which picker the window shows the hunks of: another starts at its
+    /// top.
+    shown_hunks: Cell<u64>,
     /// Which reader the window holds the rows of, and how many entries the
     /// log had then and lines its last: they are built as it opens, and as
     /// the log grows under it.
@@ -276,6 +276,7 @@ impl Gui {
         window.on_hunk_file_picked(move |index| {
             if let Ok(index) = usize::try_from(index) {
                 gui.update(|state| state.hunk_file_picked(index));
+                gui.show_cursor_hunk(true);
             }
         });
         let gui = self.clone();
@@ -285,11 +286,20 @@ impl Gui {
             }
         });
         let gui = self.clone();
-        window.on_hunk_toggled(move |index| {
-            if let Ok(index) = usize::try_from(index) {
-                gui.update(|state| state.hunk_toggled(index));
+        window.on_hunk_clicked(move |file, hunk| {
+            if let (Ok(file), Ok(hunk)) = (usize::try_from(file), usize::try_from(hunk)) {
+                gui.update(|state| state.hunk_clicked(file, hunk));
             }
         });
+        let gui = self.clone();
+        window.on_hunk_cursor_moved(move |down| {
+            gui.update(|state| state.hunk_cursor_moved(down));
+            gui.show_cursor_hunk(false);
+        });
+        let gui = self.clone();
+        window.on_hunk_cursor_toggled(move || gui.update(State::hunk_cursor_toggled));
+        let gui = self.clone();
+        window.on_hunk_cursor_file_toggled(move || gui.update(State::hunk_cursor_file_toggled));
         let gui = self.clone();
         window.on_hunks_kept(move |keep| gui.update(|state| state.hunks_kept(keep)));
         let gui = self.clone();
@@ -438,7 +448,7 @@ impl Gui {
         let closed = state.closed_files(&shown.key);
         let rows = model::diff_rows(&shown.diff, &closed, &cwd_prefix, tab_width);
         window.set_diff_columns(model::diff_columns(&rows));
-        window.set_diff_digits(model::diff_digits(&shown.diff));
+        window.set_diff_digits(model::diff_digits(&rows));
         let pages = model::diff_pages(&rows);
         if was.is_some_and(|(_, key)| key == shown.key) {
             // The repository read again, or a file closed: where it was
@@ -523,7 +533,7 @@ impl Gui {
         }
     }
 
-    /// The hunk picker: another one, or another of its files, from its top.
+    /// The hunk picker: another one from its top.
     fn sync_picker(&self, window: &AppWindow, state: &State, pick: &HunkPick) {
         window.set_picking(model::picking(pick));
         let files = model::hunk_files(pick, state.cwd_prefix());
@@ -531,16 +541,36 @@ impl Gui {
             window.set_hunk_files(files)
         });
         window.set_hunk_file(pick.current as i32);
-        let lines = model::hunk_lines(pick, state.tab_width());
-        let shown = (state.picks_opened(), pick.current);
-        if self.shown_hunks.replace(shown) != shown {
-            window.set_hunk_columns(model::hunk_columns(&lines));
-            window.set_hunk_lines(model_of(lines));
+        let rows = model::pick_rows(pick, state.cwd_prefix(), state.tab_width());
+        let pages = model::diff_pages(&rows);
+        let opened = state.picks_opened();
+        if self.shown_hunks.replace(opened) != opened {
+            window.set_pick_columns(model::diff_columns(&rows));
+            window.set_pick_digits(model::diff_digits(&rows));
+            window.set_pick_pages(model::pages_of(pages));
             window.invoke_hunks_to_top();
         } else {
-            update_model(&window.get_hunk_lines(), lines, |lines| {
-                window.set_hunk_lines(lines)
+            model::update_pages(&window.get_pick_pages(), pages, |pages| {
+                window.set_pick_pages(pages)
             });
+        }
+    }
+
+    /// Scroll the picker to the hunk its cursor is on: no further than it
+    /// takes to show it, or the header of its file to the top, for a file
+    /// picked in the list.
+    fn show_cursor_hunk(&self, file: bool) {
+        let (Some(window), state) = (self.window.upgrade(), self.state.borrow()) else {
+            return;
+        };
+        let Some(pick) = state.hunk_pick() else {
+            return;
+        };
+        let rows = model::pick_rows(pick, state.cwd_prefix(), state.tab_width());
+        if file {
+            window.invoke_hunks_to_row(model::pick_file_y(&rows, pick.current));
+        } else if let Some((y, h)) = model::pick_spot(&rows) {
+            window.invoke_hunks_reveal(y, h);
         }
     }
 }
