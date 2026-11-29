@@ -2872,20 +2872,9 @@ fn row_line(
         } => {
             spans.push(Span::styled("│   ", theme.graph));
             spans.push(Span::styled(row.sid.clone(), theme.shortid));
-            let group = graph::file_group(*index, *worktree);
-            if group == graph::FileGroup::Untracked {
-                spans.push(Span::styled(" ⁕ ", theme.untracked));
-            } else if group == graph::FileGroup::Conflicted {
-                spans.push(Span::styled(
-                    " !! ",
-                    theme.unstaged_status.add_modifier(Modifier::BOLD),
-                ));
-            } else {
-                spans.push(Span::raw(" "));
-                spans.push(Span::styled(index.to_string(), theme.staged_status));
-                spans.push(Span::styled(worktree.to_string(), theme.unstaged_status));
-                spans.push(Span::raw(" "));
-            }
+            spans.push(Span::raw(" "));
+            spans.extend(status_spans(*index, *worktree, theme));
+            spans.push(Span::raw(" "));
             spans.push(Span::raw(display(path)));
         }
         RowKind::BranchName {
@@ -3013,22 +3002,27 @@ fn row_line(
 
 /// One file of the paused view, its status drawn as the tree draws it.
 fn paused_file_line(file: &FileChange, theme: &TuiTheme) -> Line<'static> {
-    let status = match graph::file_group(file.index, file.worktree) {
-        graph::FileGroup::Conflicted => vec![Span::styled(
-            "  !! ",
-            theme.unstaged_status.add_modifier(Modifier::BOLD),
-        )],
-        graph::FileGroup::Untracked => vec![Span::styled("  ⁕  ", theme.untracked)],
-        _ => vec![
-            Span::raw("  "),
-            Span::styled(file.index.to_string(), theme.staged_status),
-            Span::styled(file.worktree.to_string(), theme.unstaged_status),
-            Span::raw(" "),
-        ],
-    };
-    let mut spans = status;
+    let mut spans = vec![Span::raw("  ")];
+    spans.extend(status_spans(file.index, file.worktree, theme));
+    spans.push(Span::raw(" "));
     spans.push(Span::raw(file.path.clone()));
     Line::from(spans)
+}
+
+/// A working file's two status columns (Spec 001): `!!` for a conflict, `⁕`
+/// after a space for an untracked file, else its `XY`.
+fn status_spans(index: char, worktree: char, theme: &TuiTheme) -> Vec<Span<'static>> {
+    match graph::file_group(index, worktree) {
+        graph::FileGroup::Conflicted => vec![Span::styled(
+            "!!",
+            theme.unstaged_status.add_modifier(Modifier::BOLD),
+        )],
+        graph::FileGroup::Untracked => vec![Span::styled(" ⁕", theme.untracked)],
+        _ => vec![
+            Span::styled(index.to_string(), theme.staged_status),
+            Span::styled(worktree.to_string(), theme.unstaged_status),
+        ],
+    }
 }
 
 // ── Diff pane content ────────────────────────────────────────────────────
