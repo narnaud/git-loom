@@ -33,7 +33,9 @@ The TUI reloads by itself when the repository changes from another terminal, or 
 | Key | Effect |
 |-----|--------|
 | `↑`/`k`, `↓`/`j` | Move the cursor, or scroll the diff when it has focus |
-| `←`/`h`, `→`/`l`, `Enter` | Close / open the current row |
+| `←`/`h`, `→`/`l` (tree focused) | Close / open the current row |
+| `←`/`h`, `→`/`l` (diff focused) | Scroll the diff sideways |
+| `Enter` | Toggle the current row open or closed |
 | `Tab` | Switch focus between tree and diff |
 | `PgUp`/`PgDn` | Scroll the diff by a page |
 | `Ctrl-←` / `Ctrl-→` | Narrow / widen the tree pane |
