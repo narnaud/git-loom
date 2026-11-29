@@ -115,9 +115,13 @@ fn parse_worktree_list(porcelain: &str) -> Vec<WorktreeCheckout> {
 /// Refuse the operation if any of `branches` is checked out in another
 /// worktree, before anything has been rewritten.
 ///
-/// The worktree loom runs in is exempt: the rebase moves its ref, index and
-/// files together.
-pub fn ensure_not_checked_out_elsewhere(workdir: &Path, branches: &[String]) -> Result<()> {
+/// The worktree loom runs in, `workdir` with its `git_dir`, is exempt: the
+/// rebase moves its ref, index and files together.
+pub fn ensure_not_checked_out_elsewhere(
+    workdir: &Path,
+    git_dir: &Path,
+    branches: &[String],
+) -> Result<()> {
     if branches.is_empty() {
         return Ok(());
     }
@@ -128,7 +132,7 @@ pub fn ensure_not_checked_out_elsewhere(workdir: &Path, branches: &[String]) -> 
     // the checkout itself only when the git dir sits inside it (Spec 004).
     // Never the common dir: from a linked worktree that would exempt the main
     // worktree loom is not standing in.
-    let mut listed_as = super::absolute_git_dir(workdir)?;
+    let mut listed_as = git_dir.to_path_buf();
     if listed_as.file_name().is_some_and(|name| name == ".git") {
         listed_as.pop();
     }

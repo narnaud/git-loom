@@ -6,6 +6,12 @@ use crate::core::weave;
 use crate::core::weave::Weave;
 use crate::git::{self, RebaseOutcome};
 
+/// The check as `weave::run_rebase` makes it, with the git dir git reports.
+fn ensure_not_checked_out_elsewhere(workdir: &Path, branches: &[String]) -> anyhow::Result<()> {
+    let git_dir = git::absolute_git_dir(workdir).unwrap();
+    git::ensure_not_checked_out_elsewhere(workdir, &git_dir, branches)
+}
+
 #[test]
 fn name_of_strips_main_dir_prefix() {
     assert_eq!(super::name_of("work-foo", "work"), "foo");
@@ -59,7 +65,7 @@ fn current_worktree_is_exempt() {
     t.commit("C1", "c1.txt");
     // The integration branch is checked out right here, and the rebase moves
     // its ref, index and files together — that must not be refused.
-    git::ensure_not_checked_out_elsewhere(&t.workdir(), &["integration".to_string()]).unwrap();
+    ensure_not_checked_out_elsewhere(&t.workdir(), &["integration".to_string()]).unwrap();
 }
 
 /// Weave setup: `feature` (a1.txt) woven into `integration`, plus a `newbase`
@@ -177,7 +183,7 @@ fn submodule_own_worktree_is_exempt() {
     // current worktree must not compare paths alone.
     let (_t, sub) = setup_submodule_repo();
 
-    git::ensure_not_checked_out_elsewhere(&sub, &["integration".to_string()]).unwrap();
+    ensure_not_checked_out_elsewhere(&sub, &["integration".to_string()]).unwrap();
 }
 
 /// Add a linked worktree of the submodule, on a branch of its own.
@@ -200,7 +206,7 @@ fn a_submodules_linked_worktree_still_blocks_the_rewrite() {
     let (t, sub) = setup_submodule_repo();
     let wt = add_submodule_worktree(&t, &sub);
 
-    let err = git::ensure_not_checked_out_elsewhere(&sub, &["other".to_string()])
+    let err = ensure_not_checked_out_elsewhere(&sub, &["other".to_string()])
         .unwrap_err()
         .to_string();
     assert!(err.contains("other"), "{err}");
@@ -215,7 +221,7 @@ fn a_submodules_linked_worktree_does_not_exempt_the_submodule_itself() {
     let (t, sub) = setup_submodule_repo();
     let wt = add_submodule_worktree(&t, &sub);
 
-    let err = git::ensure_not_checked_out_elsewhere(&wt, &["integration".to_string()])
+    let err = ensure_not_checked_out_elsewhere(&wt, &["integration".to_string()])
         .unwrap_err()
         .to_string();
     assert!(err.contains("integration"), "{err}");
@@ -247,7 +253,7 @@ fn separate_git_dir_worktree_is_exempt() {
     let tmp = tempfile::tempdir().unwrap();
     let work = init_separate_git_dir(tmp.path(), &tmp.path().join("gitdir"));
 
-    git::ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
+    ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
 }
 
 #[test]
@@ -259,5 +265,5 @@ fn separate_git_dir_named_dot_git_is_exempt() {
     std::fs::create_dir(&elsewhere).unwrap();
     let work = init_separate_git_dir(tmp.path(), &elsewhere.join(".git"));
 
-    git::ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
+    ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
 }

@@ -1671,10 +1671,11 @@ pub fn run_rebase_expecting_edit(
     // rebase is as much the caller's as the one it stops at first. These are
     // the todo's own hashes, possibly abbreviated, which `shas_match` handles.
     let protected = git::Protected::named(&edited).targeting(&targets);
-    let outcome = halt_on_empty(workdir, upstream, todo_content, protected)?;
+    let git_dir = git::before_rebase_starts(git::absolute_git_dir(workdir))?;
+    let outcome = halt_on_empty(workdir, &git_dir, upstream, todo_content, protected)?;
 
     match outcome {
-        RebaseOutcome::Paused => git::verify_paused_at(workdir, &expected),
+        RebaseOutcome::Paused => git::verify_paused_at(workdir, &git_dir, &expected),
         RebaseOutcome::Completed => Err(git::finished_without_stopping(&expected)),
         RebaseOutcome::Stopped => Err(git::abort_after_failure(workdir)),
     }
@@ -1706,24 +1707,31 @@ pub fn run_rebase_protecting(
             "Internal error: `{bad}` is not a full object name"
         )));
     }
-    halt_on_empty(workdir, upstream, todo_content, protected)
+    let git_dir = git::before_rebase_starts(git::absolute_git_dir(workdir))?;
+    halt_on_empty(workdir, &git_dir, upstream, todo_content, protected)
 }
 
 /// Run the todo with `--empty=stop` and carry it past every empty replay that
 /// is not `protected` (Spec 004).
 fn halt_on_empty(
     workdir: &Path,
+    git_dir: &Path,
     upstream: Option<&str>,
     todo_content: &str,
     protected: git::Protected<'_>,
 ) -> Result<RebaseOutcome> {
-    let git_dir = git::absolute_git_dir(workdir)?;
     git::carry_past_known_stops(
         workdir,
-        &git_dir,
+        git_dir,
         protected,
         None,
-        run_rebase_with_empty(workdir, upstream, todo_content, git::empty_stop_value())?,
+        run_rebase_with_empty(
+            workdir,
+            git_dir,
+            upstream,
+            todo_content,
+            git::empty_stop_value(),
+        )?,
     )
 }
 
@@ -1791,14 +1799,18 @@ pub fn run_rebase(
 ) -> Result<RebaseOutcome> {
     // Tagged: a caller's undo must know this failure rewrote nothing.
     let git_dir = git::before_rebase_starts(git::absolute_git_dir(workdir))?;
-    let outcome = run_rebase_with_empty(workdir, upstream, todo_content, "drop")?;
+    let outcome = run_rebase_with_empty(workdir, &git_dir, upstream, todo_content, "drop")?;
     git::continue_rerere_stops(workdir, &git_dir, None, outcome)
 }
 
 /// [`run_rebase`] with git's `--empty` mode chosen: `stop` reports a commit
 /// that replayed empty instead of dropping it (see [`git::carry_past_known_stops`]).
+///
+/// `git_dir` is resolved by the caller before this starts: failing afterwards
+/// would strand a resumable command's state file with its rebase already done.
 fn run_rebase_with_empty(
     workdir: &Path,
+    git_dir: &Path,
     upstream: Option<&str>,
     todo_content: &str,
     empty: &str,
@@ -1814,23 +1826,23 @@ fn run_rebase_with_empty(
         // Neither way this rebase moves a branch ref goes through git's check
         // against moving a branch checked out in another worktree, so do it
         // here, before anything is rewritten.
-        git::ensure_not_checked_out_elsewhere(workdir, &rewritten_branches(workdir, todo_content))?;
+        git::ensure_not_checked_out_elsewhere(
+            workdir,
+            git_dir,
+            &rewritten_branches(workdir, todo_content),
+        )?;
         // The autostash would refuse to reset over it and leave the rebase
         // half-made (Spec 004).
         git::refuse_staged_deletions_on_disk(workdir)?;
 
-        // Resolve the git dir up front: both exits below need it, and failing
-        // afterwards would strand a resumable command's state file with its
-        // rebase already done.
-        let git_dir = git::absolute_git_dir(workdir)?;
         let self_exe = git::loom_exe_path()?;
 
         let mut temp_file = tempfile::NamedTempFile::new()?;
         temp_file.write_all(todo_content.as_bytes())?;
         temp_file.flush()?;
-        Ok((git_dir, self_exe, temp_file.into_temp_path()))
+        Ok((self_exe, temp_file.into_temp_path()))
     })())?;
-    let (git_dir, self_exe, temp_path) = prepared;
+    let (self_exe, temp_path) = prepared;
 
     let exe_str = self_exe.display().to_string().replace('\\', "/");
     let source_path = temp_path.display().to_string().replace('\\', "/");
@@ -1911,7 +1923,7 @@ fn run_rebase_with_empty(
     } else {
         Err(anyhow::anyhow!("git rebase failed"))
     };
-    git::rebase_outcome(&git_dir, result)
+    git::rebase_outcome(git_dir, result)
 }
 
 /// Branches this rebase will move: every `update-ref refs/heads/<name>` line in

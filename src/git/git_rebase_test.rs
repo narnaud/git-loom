@@ -22,7 +22,7 @@ fn continue_rebase_captures_output_to_trace() {
     let _ = trace_log::finalize();
     let git_dir = test_repo.repo.path().to_path_buf();
     trace_log::init(&git_dir, "git loom fold", false);
-    let outcome = super::continue_rebase(&workdir).unwrap();
+    let outcome = super::continue_rebase(&workdir, &git_dir).unwrap();
     let log_path = trace_log::finalize().expect("trace should have recorded an entry");
 
     assert!(matches!(outcome, super::RebaseOutcome::Completed));
@@ -57,14 +57,14 @@ fn continue_rebase_reports_paused_at_next_edit() {
     );
 
     assert_eq!(
-        super::continue_rebase(&workdir).unwrap(),
+        super::continue_rebase(&workdir, &git_dir).unwrap(),
         super::RebaseOutcome::Paused,
         "the second `edit` is still ahead — the rebase is not over"
     );
 
     // Only once the last `edit` is passed does it actually finish.
     assert_eq!(
-        super::continue_rebase(&workdir).unwrap(),
+        super::continue_rebase(&workdir, &git_dir).unwrap(),
         super::RebaseOutcome::Completed
     );
     assert!(!super::rebase_is_in_progress(&git_dir));
@@ -79,7 +79,7 @@ fn continue_rebase_without_a_rebase_is_an_error() {
     test_repo.commit("first", "a.txt");
     let workdir = test_repo.workdir();
 
-    let err = super::continue_rebase(&workdir).unwrap_err();
+    let err = super::continue_rebase(&workdir, test_repo.repo.path()).unwrap_err();
     assert!(
         err.to_string().contains("git rebase failed"),
         "expected the rebase failure itself, got: {err}"
@@ -393,7 +393,7 @@ fn two_stops_sharing_one_auto_merge_are_both_carried_past() {
     start();
     let first = super::stop_id(&workdir, &git_dir).expect("stopped on a conflict");
     assert_eq!(
-        super::continue_rebase(&workdir).unwrap(),
+        super::continue_rebase(&workdir, &git_dir).unwrap(),
         super::RebaseOutcome::Stopped
     );
     let second = super::stop_id(&workdir, &git_dir).expect("stopped on a conflict");
@@ -546,7 +546,7 @@ fn record_resolution_as(
     // commit would record it, and the next one would record its own tree.
     crate::git::run_git(&workdir, &["rerere"]).unwrap();
     assert_eq!(
-        super::continue_rebase(&workdir).unwrap(),
+        super::continue_rebase(&workdir, test_repo.repo.path()).unwrap(),
         super::RebaseOutcome::Completed
     );
 }
@@ -673,7 +673,7 @@ fn verify_paused_at_refuses_a_stop_on_another_commit() {
     assert!(crate::git::rebase_is_in_progress(&git_dir));
 
     // HEAD is the replay of c1, so verifying it against c2 must refuse.
-    let err = crate::git::verify_paused_at(&workdir, &c2.to_string())
+    let err = crate::git::verify_paused_at(&workdir, &git_dir, &c2.to_string())
         .unwrap_err()
         .to_string();
 
@@ -696,7 +696,7 @@ fn verify_paused_at_refuses_a_stop_on_a_commit_of_the_same_identity() {
     weave::run_rebase(&workdir, Some(&base.to_string()), &todo).unwrap();
     assert!(crate::git::rebase_is_in_progress(&git_dir));
 
-    let err = crate::git::verify_paused_at(&workdir, &c2.to_string())
+    let err = crate::git::verify_paused_at(&workdir, &git_dir, &c2.to_string())
         .unwrap_err()
         .to_string();
 
@@ -771,7 +771,7 @@ fn verify_paused_at_accepts_a_replay_with_a_new_hash() {
     assert!(crate::git::rebase_is_in_progress(&git_dir));
     assert_ne!(test_repo.head_oid(), target);
 
-    crate::git::verify_paused_at(&workdir, &target.to_string()).unwrap();
+    crate::git::verify_paused_at(&workdir, &git_dir, &target.to_string()).unwrap();
     crate::git::rebase_abort(&workdir).unwrap();
 }
 
@@ -897,7 +897,7 @@ fn a_protected_commit_is_refused_even_with_local_changes() {
     t.write_file("three.txt", "edited while paused\n");
     assert!(super::has_local_changes(&workdir));
 
-    let outcome = crate::git::continue_rebase(&workdir).unwrap();
+    let outcome = crate::git::continue_rebase(&workdir, &git_dir).unwrap();
     let stopped = super::stopped_sha(&git_dir).expect("a stop to classify");
     assert!(
         super::replays_empty(&workdir, &stopped),

@@ -21,13 +21,11 @@ pub enum RebaseOutcome {
 /// next `edit`/`break` step, or `Stopped` if it stopped again. A failure that
 /// leaves no rebase in progress is an error. Does NOT abort — the caller is
 /// responsible.
-pub fn continue_rebase(workdir: &Path) -> Result<RebaseOutcome> {
-    // Resolve this before continuing: failing afterwards would report an error
-    // for a rebase that already moved on, and the caller would keep its state
-    // file for a step that is done.
-    let git_dir = super::absolute_git_dir(workdir)?;
-
-    rebase_outcome(&git_dir, super::run_git(workdir, &["rebase", "--continue"]))
+///
+/// `git_dir` is where `git rebase` keeps its state; the caller resolves it once
+/// per operation.
+pub fn continue_rebase(workdir: &Path, git_dir: &Path) -> Result<RebaseOutcome> {
+    rebase_outcome(git_dir, super::run_git(workdir, &["rebase", "--continue"]))
 }
 
 /// Classify how a `git rebase …` command ended, from whether it succeeded and
@@ -108,8 +106,8 @@ fn replay_identity(workdir: &Path, rev: &str) -> Result<String> {
 ///
 /// A backstop behind [`skip_empty_stops`], for a stop landing elsewhere for any
 /// other reason, before the caller amends or resets whatever HEAD happens to be.
-pub fn verify_paused_at(workdir: &Path, expect_stop: &str) -> Result<()> {
-    match stopped_on_the_replay(workdir, expect_stop) {
+pub fn verify_paused_at(workdir: &Path, git_dir: &Path, expect_stop: &str) -> Result<()> {
+    match stopped_on_the_replay(workdir, git_dir, expect_stop) {
         Ok(true) => Ok(()),
         // A git that cannot answer is no more a license to rewrite than a
         // mismatch is, so both exits abort the rebase they leave running.
@@ -131,8 +129,8 @@ pub fn verify_paused_at(workdir: &Path, expect_stop: &str) -> Result<()> {
 /// cherry-picked upstream shares its author, date and message with its
 /// duplicate. Identity remains the fallback for a pause git recorded no
 /// `stopped-sha` for.
-fn stopped_on_the_replay(workdir: &Path, expect_stop: &str) -> Result<bool> {
-    if let Some(sha) = stopped_sha(&super::absolute_git_dir(workdir)?) {
+fn stopped_on_the_replay(workdir: &Path, git_dir: &Path, expect_stop: &str) -> Result<bool> {
+    if let Some(sha) = stopped_sha(git_dir) {
         return Ok(shas_match(&sha, expect_stop));
     }
     Ok(replay_identity(workdir, "HEAD")? == replay_identity(workdir, expect_stop)?)
@@ -356,7 +354,7 @@ fn rerere_continue_loop(
         // Read before the continue, which is about to leave that stop behind.
         let on =
             stopped_sha(git_dir).map(|sha| format!(" replaying `{}`", super::short_hash(&sha)));
-        outcome = match continue_rebase(workdir) {
+        outcome = match continue_rebase(workdir, git_dir) {
             Ok(next) => next,
             Err(e) => return Err(rebase_abort_then_cleanup(workdir, e, || {})),
         };
@@ -731,17 +729,21 @@ pub fn auto_merge_id(workdir: &Path) -> Option<String> {
 /// (`fold`'s edit-and-continue and multi-phase paths, `split`) — a caller whose
 /// todo has none would take a rebase left mid-flight for a finished one.
 ///
-/// `after` says whether this continue has a rewrite of its own to protect.
-pub fn continue_rebase_expecting_edit(workdir: &Path, after: AfterStop<'_>) -> Result<()> {
-    let git_dir = super::absolute_git_dir(workdir)?;
+/// `after` says whether this continue has a rewrite of its own to protect;
+/// `git_dir` is as [`continue_rebase`] takes it.
+pub fn continue_rebase_expecting_edit(
+    workdir: &Path,
+    git_dir: &Path,
+    after: AfterStop<'_>,
+) -> Result<()> {
     let mut named = after.protect.to_vec();
     named.extend(after.expect.map(str::to_string));
     let outcome = carry_past_known_stops(
         workdir,
-        &git_dir,
+        git_dir,
         Protected::named(&named).targeting(after.targets),
         None,
-        continue_rebase(workdir)?,
+        continue_rebase(workdir, git_dir)?,
     )?;
 
     let Some(expect_stop) = after.expect else {
@@ -752,7 +754,7 @@ pub fn continue_rebase_expecting_edit(workdir: &Path, after: AfterStop<'_>) -> R
     };
 
     match outcome {
-        RebaseOutcome::Paused => verify_paused_at(workdir, expect_stop),
+        RebaseOutcome::Paused => verify_paused_at(workdir, git_dir, expect_stop),
         RebaseOutcome::Completed => Err(finished_without_stopping(expect_stop)),
         RebaseOutcome::Stopped => Err(abort_after_failure(workdir)),
     }

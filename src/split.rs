@@ -280,6 +280,7 @@ fn perform_non_head_with(
     commit_oid: Oid,
     do_head_split: impl FnOnce() -> Result<(String, String)>,
 ) -> Result<(String, String)> {
+    let git_dir = git::absolute_git_dir(workdir)?;
     weave::start_edit_rebase(repo, workdir, commit_oid)?;
     let result = match do_head_split() {
         Ok(hashes) => hashes,
@@ -287,7 +288,7 @@ fn perform_non_head_with(
     };
     // Continue the rebase: later commits replay on top of the split commits, so
     // hash1/hash2 stay valid. Aborts on conflict — split saves no LoomState.
-    git::continue_rebase_expecting_edit(workdir, git::AfterStop::nothing())?;
+    git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())?;
     Ok(result)
 }
 
