@@ -260,6 +260,7 @@ const HELP: &[popup::HelpSection] = &[
             ("PgUp/PgDn", "scroll the diff by a page"),
             ("Tab", "switch pane"),
             ("Ctrl-←/→", "narrow / widen the left pane"),
+            ("Ctrl-D", "show / hide the diff pane"),
             ("+/-", "one more / one fewer context commit before the base"),
             ("Space", "select / unselect a row"),
             ("Esc", "cancel a pick or a mode, else clear the selection"),
@@ -344,6 +345,7 @@ pub fn run(theme: graph::Theme) -> Result<()> {
     expanded.insert(LOCAL_CHANGES_KEY.to_string());
 
     let mut app = App::new(snapshot, stamp, &tui_theme, theme, expanded, context);
+    app.show_diff_pane = crate::core::repo::tui_show_diff_pane(&repo);
     if !app.auto.watch_tree(&app.snapshot.workdir) {
         app.notice = Some("the working tree is not watched: R reloads it".to_string());
     }
@@ -409,6 +411,8 @@ struct App<'a> {
     paused: Option<Paused>,
     /// Auto-reload, holding the fingerprint taken before the last load.
     auto: AutoReload,
+    /// Whether the diff pane is shown; the shell seeds from it and reports toggles back.
+    show_diff_pane: bool,
 }
 
 impl<'a> App<'a> {
@@ -446,6 +450,7 @@ impl<'a> App<'a> {
             popup: None,
             paused: None,
             auto,
+            show_diff_pane: true,
         };
         app.rows = app.build_rows();
         let cursor = app.rows.iter().position(|r| r.focusable).unwrap_or(0);
@@ -2378,7 +2383,20 @@ impl ShellApp for App<'_> {
     type Exit = Outcome;
 
     fn config(&self) -> ShellConfig {
-        ShellConfig { split: (45, 55) }
+        ShellConfig {
+            split: (45, 55),
+            diff_pane: Some(self.show_diff_pane),
+        }
+    }
+
+    fn diff_pane_toggled(&mut self, shown: bool) {
+        self.show_diff_pane = shown;
+        let saved = git2::Repository::open(&self.snapshot.workdir)
+            .map_err(anyhow::Error::from)
+            .and_then(|repo| crate::core::repo::set_tui_show_diff_pane(&repo, shown));
+        if saved.is_err() {
+            self.notice = Some("could not save loom.tuiShowDiffPane".to_string());
+        }
     }
 
     fn theme(&self) -> &TuiTheme {

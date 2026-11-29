@@ -5193,6 +5193,32 @@ fn a_pause_auto_reload_finds_ended_leaves_no_diff_scroll_behind() {
 }
 
 #[test]
+fn toggling_the_diff_pane_saves_it() {
+    let repo = crate::core::test_helpers::TestRepo::new();
+    let theme = make_theme();
+    let mut app = app_over_repo(&repo, &theme);
+    app.diff_pane_toggled(false);
+    let reopened = git2::Repository::open(repo.workdir()).unwrap();
+    assert!(!crate::core::repo::tui_show_diff_pane(&reopened));
+    assert_eq!(app.config().diff_pane, Some(false));
+    assert!(app.notice.is_none());
+    app.diff_pane_toggled(true);
+    assert!(crate::core::repo::tui_show_diff_pane(&reopened));
+}
+
+#[test]
+fn a_diff_pane_toggle_that_cannot_be_saved_still_applies_and_says_so() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    app.diff_pane_toggled(false);
+    assert!(!app.show_diff_pane);
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("could not save loom.tuiShowDiffPane")
+    );
+}
+
+#[test]
 fn left_and_right_scroll_the_diff_when_it_has_focus() {
     let theme = make_theme();
     let mut app = make_app(make_snapshot(), &theme);

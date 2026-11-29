@@ -376,7 +376,10 @@ impl ShellApp for HunkSelectorApp {
 
     fn config(&self) -> ShellConfig {
         // Two panes: ~30% file list, ~70% diff view.
-        ShellConfig { split: (30, 70) }
+        ShellConfig {
+            split: (30, 70),
+            diff_pane: None,
+        }
     }
 
     fn theme(&self) -> &TuiTheme {

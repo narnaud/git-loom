@@ -5,7 +5,8 @@
 //! handling for what the shell doesn't consume, and status-bar hints; the
 //! shell owns everything the TUIs would otherwise duplicate. The shell
 //! consumes `q`/Ctrl-C (via [`ShellApp::quit_exit`]), Tab/BackTab (focus) and
-//! Ctrl-Left/Ctrl-Right (split width), and moves focus to a pane on
+//! Ctrl-Left/Ctrl-Right (split width), Ctrl-D (hides or shows the right pane
+//! when [`ShellConfig::diff_pane`] offers it), and moves focus to a pane on
 //! mouse-down inside it — unless the app reports a modal, which then gets
 //! every key.
 //!
@@ -76,6 +77,9 @@ pub(crate) struct ShellConfig {
     /// Initial horizontal split percentages (left, right). The user can
     /// resize the split at runtime with Ctrl-Left/Ctrl-Right.
     pub split: (u16, u16),
+    /// `Some(shown)` lets Ctrl-D hide the right pane, which starts shown or
+    /// not as given; `None` keeps it always shown and leaves Ctrl-D to the app.
+    pub diff_pane: Option<bool>,
 }
 
 /// Bounds and step for the user-resizable split, in percent of the width.
@@ -121,6 +125,8 @@ pub(crate) trait ShellApp {
     fn notice(&self) -> Option<&str> {
         None
     }
+    /// The right pane was shown or hidden with Ctrl-D.
+    fn diff_pane_toggled(&mut self, _shown: bool) {}
     /// Called by the shell on every key press, before dispatch.
     fn clear_notice(&mut self) {}
     /// Full status-bar override for a modal state (shown after `notice`).
@@ -212,6 +218,9 @@ pub(crate) struct Shell<A: ShellApp> {
     /// Left pane width in percent; `None` until the first render seeds it
     /// from [`ShellConfig::split`].
     split: Option<u16>,
+    /// Whether the right pane is hidden; `None` until seeded from
+    /// [`ShellConfig::diff_pane`].
+    hidden: Option<bool>,
     /// Pane rects of the last render, for mouse routing.
     areas: [Rect; 2],
 }
@@ -222,6 +231,7 @@ impl<A: ShellApp> Shell<A> {
             app,
             focus: PaneId::Left,
             split: None,
+            hidden: None,
             areas: [Rect::default(); 2],
         }
     }
@@ -294,23 +304,30 @@ impl<A: ShellApp> Shell<A> {
             }
         };
 
+        let hidden = self.pane_hidden();
         let outer = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Min(1), Constraint::Length(1)])
             .split(frame.area());
         let panes = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Percentage(left),
-                Constraint::Percentage(100 - left),
-            ])
+            .constraints(if hidden {
+                [Constraint::Percentage(100), Constraint::Length(0)]
+            } else {
+                [
+                    Constraint::Percentage(left),
+                    Constraint::Percentage(100 - left),
+                ]
+            })
             .split(outer[0]);
-        self.areas = [panes[0], panes[1]];
+        self.areas = [panes[0], if hidden { Rect::default() } else { panes[1] }];
 
         self.app
             .render_pane(frame, PaneId::Left, panes[0], self.focus == PaneId::Left);
-        self.app
-            .render_pane(frame, PaneId::Right, panes[1], self.focus == PaneId::Right);
+        if !hidden {
+            self.app
+                .render_pane(frame, PaneId::Right, panes[1], self.focus == PaneId::Right);
+        }
         self.render_status_bar(frame, outer[1]);
         self.app.render_overlay(frame, frame.area());
     }
@@ -353,17 +370,34 @@ impl<A: ShellApp> Shell<A> {
                 if key.modifiers.contains(KeyModifiers::CONTROL)
                     && matches!(key.code, KeyCode::Left | KeyCode::Right)
                 {
-                    self.resize_split(if key.code == KeyCode::Left {
-                        -(SPLIT_STEP as i32)
-                    } else {
-                        SPLIT_STEP as i32
-                    });
+                    if !self.pane_hidden() {
+                        self.resize_split(if key.code == KeyCode::Left {
+                            -(SPLIT_STEP as i32)
+                        } else {
+                            SPLIT_STEP as i32
+                        });
+                    }
+                    return None;
+                }
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && key.code == KeyCode::Char('d')
+                    && self.app.config().diff_pane.is_some()
+                {
+                    let hidden = !self.pane_hidden();
+                    self.hidden = Some(hidden);
+                    if hidden {
+                        self.focus = PaneId::Left;
+                    }
+                    self.app.diff_pane_toggled(!hidden);
                     return None;
                 }
                 match key.code {
                     KeyCode::Char('q') => Some(self.app.quit_exit()),
+                    KeyCode::PageUp | KeyCode::PageDown if self.pane_hidden() => None,
                     KeyCode::Tab | KeyCode::BackTab => {
-                        self.focus = self.focus.other();
+                        if !self.pane_hidden() {
+                            self.focus = self.focus.other();
+                        }
                         None
                     }
                     code => match self.app.handle_key(self.focus, code, key.modifiers) {
@@ -393,6 +427,12 @@ impl<A: ShellApp> Shell<A> {
             }
             _ => None,
         }
+    }
+
+    fn pane_hidden(&mut self) -> bool {
+        *self
+            .hidden
+            .get_or_insert_with(|| self.app.config().diff_pane == Some(false))
     }
 
     /// Widen (positive) or narrow (negative) the left pane, clamped so both
