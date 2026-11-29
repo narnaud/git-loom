@@ -912,9 +912,7 @@ fn draft_is_refused_on_a_plain_remote_and_without_the_cli_that_marks_it() {
         assert!(super::refuse_unused_draft(&remote_type, true, true).is_ok());
     }
     // Gerrit takes it on the refspec, GitLab on a push option.
-    let gerrit = super::RemoteType::Gerrit {
-        target_branch: "main".to_string(),
-    };
+    let gerrit = super::RemoteType::Gerrit;
     for remote_type in [gerrit, super::RemoteType::GitLab] {
         assert!(super::refuse_unused_draft(&remote_type, true, false).is_ok());
     }
@@ -974,9 +972,7 @@ fn a_wip_gerrit_push_uploads_to_refs_for_wip() {
 
 #[test]
 fn a_title_is_refused_where_no_pr_takes_it() {
-    let gerrit = super::RemoteType::Gerrit {
-        target_branch: "main".to_string(),
-    };
+    let gerrit = super::RemoteType::Gerrit;
     for remote_type in [&super::RemoteType::Plain, &gerrit] {
         let err = super::refuse_unused_title(remote_type, Some("T")).unwrap_err();
         assert!(
@@ -1303,9 +1299,7 @@ fn a_gerrit_review_push_never_asks_about_a_force() {
     let (tx, rx) = std::sync::mpsc::channel();
     drop(rx);
     crate::core::ui::install(tx, crate::core::ui::test_words);
-    let gerrit = super::RemoteType::Gerrit {
-        target_branch: "main".to_string(),
-    };
+    let gerrit = super::RemoteType::Gerrit;
     let plan = super::PushPlan::single("feature-a");
     let asked = super::confirm_force(&gerrit, false, "origin", &plan);
     crate::core::ui::uninstall();

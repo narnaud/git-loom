@@ -5,59 +5,45 @@ use crate::core::test_helpers::TestRepo;
 #[test]
 fn detect_remote_type_plain_by_default() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::Plain);
 }
 
 #[test]
 fn detect_remote_type_gerrit_by_config() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     test_repo.set_config("loom.remoteType", "gerrit");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
-    assert_eq!(
-        result,
-        super::RemoteType::Gerrit {
-            target_branch: "main".to_string()
-        }
-    );
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
+    assert_eq!(result, super::RemoteType::Gerrit);
 }
 
 #[test]
 fn detect_remote_type_github_by_config() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     test_repo.set_config("loom.remoteType", "github");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::GitHub);
 }
 
 #[test]
 fn detect_remote_type_config_overrides_url() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     // Even though remote URL is a local path (not github.com),
     // explicit config should take priority
     test_repo.set_config("loom.remoteType", "gerrit");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
-    assert_eq!(
-        result,
-        super::RemoteType::Gerrit {
-            target_branch: "main".to_string()
-        }
-    );
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
+    assert_eq!(result, super::RemoteType::Gerrit);
 }
 
 #[test]
@@ -75,19 +61,13 @@ fn detect_remote_type_gerrit_by_hook() {
     )
     .unwrap();
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
-    assert_eq!(
-        result,
-        super::RemoteType::Gerrit {
-            target_branch: "main".to_string()
-        }
-    );
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
+    assert_eq!(result, super::RemoteType::Gerrit);
 }
 
 #[test]
 fn detect_remote_type_gerrit_by_ssh_port() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     for (url, gerrit) in [
         ("ssh://jane@review.example.com:29418/proj", true),
         ("ssh://review.example.com:29418/proj", true),
@@ -95,9 +75,9 @@ fn detect_remote_type_gerrit_by_ssh_port() {
         ("git@example.com:29418/proj", false),
     ] {
         test_repo.repo.remote_set_url("origin", url).unwrap();
-        let detected = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+        let detected = super::detect_remote_type(&test_repo.repo, "origin");
         assert_eq!(
-            matches!(detected, super::RemoteType::Gerrit { .. }),
+            matches!(detected, super::RemoteType::Gerrit),
             gerrit,
             "{}",
             url
@@ -108,22 +88,39 @@ fn detect_remote_type_gerrit_by_ssh_port() {
 #[test]
 fn detect_remote_type_plain_by_config() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     // A saved "plain" answer (from the remote type menu) must be honored
     // without warning about an unknown value
     test_repo.set_config("loom.remoteType", "plain");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::Plain);
 }
 
 #[test]
 fn remote_types_round_trip_through_their_config_value() {
-    for (value, _) in super::REMOTE_TYPES {
-        let remote_type = super::parse_remote_type(value, "main").unwrap();
+    for (remote_type, value, _) in super::REMOTE_TYPES {
+        assert_eq!(super::RemoteType::parse(value), Some(remote_type));
         assert_eq!(remote_type.config_value(), value);
+    }
+}
+
+/// `config_value` expects a row for every type; the match stops compiling
+/// when a type is added, until it is listed here.
+#[test]
+fn every_remote_type_has_a_row() {
+    use super::RemoteType::*;
+    for remote_type in [Plain, GitHub, GitLab, AzureDevOps, Gerrit] {
+        match remote_type {
+            Plain | GitHub | GitLab | AzureDevOps | Gerrit => {}
+        }
+        assert!(
+            super::REMOTE_TYPES
+                .iter()
+                .any(|(listed, ..)| *listed == remote_type),
+            "{remote_type:?}"
+        );
     }
 }
 
@@ -155,7 +152,7 @@ fn resolve_remote_type_under_tui(
         let worker = scope.spawn(|| {
             ui::install(tx, ui::test_words);
             let repo = git2::Repository::open(&workdir).unwrap();
-            let result = super::resolve_remote_type(&repo, &workdir, "origin", "main");
+            let result = super::resolve_remote_type(&repo, &workdir, "origin");
             ui::uninstall();
             result
         });
@@ -223,12 +220,7 @@ fn resolve_remote_type_asks_with_every_type_and_saves_the_pick() {
                 .to_vec()
         )]
     );
-    assert_eq!(
-        result.unwrap(),
-        super::RemoteType::Gerrit {
-            target_branch: "main".to_string()
-        }
-    );
+    assert_eq!(result.unwrap(), super::RemoteType::Gerrit);
     assert_eq!(remote_type_config(&test_repo).as_deref(), Some("gerrit"));
 }
 
@@ -243,7 +235,7 @@ fn resolve_remote_type_saves_nothing_when_the_menu_is_cancelled() {
         let worker = scope.spawn(|| {
             ui::install(tx, ui::test_words);
             let repo = git2::Repository::open(&workdir).unwrap();
-            let result = super::resolve_remote_type(&repo, &workdir, "origin", "main");
+            let result = super::resolve_remote_type(&repo, &workdir, "origin");
             ui::uninstall();
             result
         });
@@ -274,12 +266,8 @@ fn resolve_push_remote_github_fork_uses_origin() {
         .remote("upstream", remote_path.to_str().unwrap())
         .unwrap();
 
-    let result = super::resolve_push_remote(
-        &test_repo.repo,
-        &test_repo.workdir(),
-        "upstream",
-        &super::RemoteType::GitHub,
-    );
+    let result =
+        super::resolve_push_remote(&test_repo.repo, "upstream", &super::RemoteType::GitHub);
     assert_eq!(result, "origin");
 }
 
@@ -287,12 +275,7 @@ fn resolve_push_remote_github_fork_uses_origin() {
 fn resolve_push_remote_github_origin_stays_origin() {
     let test_repo = TestRepo::new_with_remote();
 
-    let result = super::resolve_push_remote(
-        &test_repo.repo,
-        &test_repo.workdir(),
-        "origin",
-        &super::RemoteType::GitHub,
-    );
+    let result = super::resolve_push_remote(&test_repo.repo, "origin", &super::RemoteType::GitHub);
     assert_eq!(result, "origin");
 }
 
@@ -306,12 +289,7 @@ fn resolve_push_remote_plain_upstream_stays_upstream() {
         .remote("upstream", remote_path.to_str().unwrap())
         .unwrap();
 
-    let result = super::resolve_push_remote(
-        &test_repo.repo,
-        &test_repo.workdir(),
-        "upstream",
-        &super::RemoteType::Plain,
-    );
+    let result = super::resolve_push_remote(&test_repo.repo, "upstream", &super::RemoteType::Plain);
     assert_eq!(result, "upstream");
 }
 
@@ -320,7 +298,7 @@ fn resolve_push_remote_plain_upstream_stays_upstream() {
 #[test]
 fn a_local_upstream_without_a_push_remote_is_refused() {
     let test_repo = TestRepo::new_with_remote();
-    let err = super::integration_remote(&test_repo.repo, &test_repo.workdir(), ".").unwrap_err();
+    let err = super::integration_remote(&test_repo.repo, ".").unwrap_err();
     assert!(err.to_string().contains("loom.pushRemote"), "{err}");
 }
 
@@ -328,7 +306,7 @@ fn a_local_upstream_without_a_push_remote_is_refused() {
 fn a_push_remote_naming_no_remote_is_named_in_the_refusal() {
     let test_repo = TestRepo::new_with_remote();
     test_repo.set_config("loom.pushRemote", "missing");
-    let err = super::integration_remote(&test_repo.repo, &test_repo.workdir(), ".").unwrap_err();
+    let err = super::integration_remote(&test_repo.repo, ".").unwrap_err();
     assert!(
         err.to_string().contains("`missing`, which names no remote"),
         "{err}"
@@ -338,20 +316,33 @@ fn a_push_remote_naming_no_remote_is_named_in_the_refusal() {
 #[test]
 fn the_push_remote_stands_for_a_local_upstream() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.set_config("loom.pushRemote", "origin");
 
     assert_eq!(
-        super::integration_remote(&test_repo.repo, &workdir, ".").unwrap(),
+        super::integration_remote(&test_repo.repo, ".").unwrap(),
         "origin"
     );
     assert_eq!(
-        super::fork_push_remote(&test_repo.repo, &workdir, ".", "main").as_deref(),
+        super::fork_push_remote(&test_repo.repo, ".").as_deref(),
         Some("origin")
     );
+    assert_eq!(super::fork_push_remote(&test_repo.repo, "origin"), None);
+}
+
+/// libgit2 does not resolve a `hasconfig:` include; `git config` does.
+#[test]
+fn a_push_remote_from_a_hasconfig_include_is_read() {
+    let test_repo = TestRepo::new_with_remote();
+    std::fs::write(
+        test_repo.repo.path().join("loom-extra.cfg"),
+        "[loom]\n\tpushRemote = origin\n",
+    )
+    .unwrap();
+    test_repo.set_config("includeIf.hasconfig:remote.*.url:**.path", "loom-extra.cfg");
+
     assert_eq!(
-        super::fork_push_remote(&test_repo.repo, &workdir, "origin", "main"),
-        None
+        super::integration_remote(&test_repo.repo, ".").unwrap(),
+        "origin"
     );
 }
 
@@ -359,15 +350,14 @@ fn the_push_remote_stands_for_a_local_upstream() {
 #[test]
 fn the_dashed_spellings_are_still_read() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.set_config("loom.remote-type", "gerrit");
     test_repo.set_config("loom.push-remote", "missing");
 
     assert!(matches!(
-        super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main"),
-        super::RemoteType::Gerrit { .. }
+        super::detect_remote_type(&test_repo.repo, "origin"),
+        super::RemoteType::Gerrit
     ));
-    let err = super::integration_remote(&test_repo.repo, &workdir, ".").unwrap_err();
+    let err = super::integration_remote(&test_repo.repo, ".").unwrap_err();
     assert!(
         err.to_string().contains("`missing`, which names no remote"),
         "{err}"
@@ -377,18 +367,17 @@ fn the_dashed_spellings_are_still_read() {
 #[test]
 fn the_camel_case_spellings_win_over_the_dashed_ones() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.set_config("loom.remote-type", "gerrit");
     test_repo.set_config("loom.remoteType", "github");
     test_repo.set_config("loom.push-remote", "missing");
     test_repo.set_config("loom.pushRemote", "origin");
 
     assert_eq!(
-        super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main"),
+        super::detect_remote_type(&test_repo.repo, "origin"),
         super::RemoteType::GitHub
     );
     assert_eq!(
-        super::integration_remote(&test_repo.repo, &workdir, ".").unwrap(),
+        super::integration_remote(&test_repo.repo, ".").unwrap(),
         "origin"
     );
 }
@@ -396,12 +385,11 @@ fn the_camel_case_spellings_win_over_the_dashed_ones() {
 #[test]
 fn detect_remote_type_azure_by_config() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     test_repo.set_config("loom.remoteType", "azure");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::AzureDevOps);
 }
 
@@ -437,12 +425,10 @@ fn detect_remote_type_gerrit_in_worktree() {
     );
 
     // detect_remote_type should still find the Gerrit hook via repo.path()
-    let result = super::detect_remote_type(&wt_repo, &wt_path, "origin", "main");
+    let result = super::detect_remote_type(&wt_repo, "origin");
     assert_eq!(
         result,
-        super::RemoteType::Gerrit {
-            target_branch: "main".to_string()
-        },
+        super::RemoteType::Gerrit,
         "Should detect Gerrit via hook even in a worktree"
     );
 }
@@ -450,19 +436,17 @@ fn detect_remote_type_gerrit_in_worktree() {
 #[test]
 fn detect_remote_type_gitlab_by_config() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     test_repo.set_config("loom.remoteType", "gitlab");
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::GitLab);
 }
 
 #[test]
 fn detect_remote_type_gitlab_by_url() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     test_repo
@@ -470,14 +454,13 @@ fn detect_remote_type_gitlab_by_url() {
         .remote_set_url("origin", "git@gitlab.com:group/repo.git")
         .unwrap();
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::GitLab);
 }
 
 #[test]
 fn detect_remote_type_azure_by_url() {
     let test_repo = TestRepo::new_with_remote();
-    let workdir = test_repo.workdir();
     test_repo.commit("C1", "c1.txt");
 
     test_repo
@@ -488,7 +471,7 @@ fn detect_remote_type_azure_by_url() {
         )
         .unwrap();
 
-    let result = super::detect_remote_type(&test_repo.repo, &workdir, "origin", "main");
+    let result = super::detect_remote_type(&test_repo.repo, "origin");
     assert_eq!(result, super::RemoteType::AzureDevOps);
 }
 

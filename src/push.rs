@@ -409,7 +409,7 @@ pub fn run(
 
     // Before the picker: a local upstream without a push remote is refused
     // without asking anything.
-    let integration = integration_remote(&repo, &workdir, &info.upstream.remote)?;
+    let integration = integration_remote(&repo, &info.upstream.remote)?;
 
     let branch_name = match branch {
         Some(b) => resolve_branch(&repo, &info, &b)?,
@@ -423,8 +423,8 @@ pub fn run(
     hidden::apply_hidden_branches(&repo, &mut info);
 
     let target_branch = &info.upstream.branch;
-    let remote_type = resolve_remote_type(&repo, &workdir, &integration, target_branch)?;
-    let remote_name = resolve_push_remote(&repo, &workdir, &integration, &remote_type);
+    let remote_type = resolve_remote_type(&repo, &workdir, &integration)?;
+    let remote_name = resolve_push_remote(&repo, &integration, &remote_type);
 
     let plan = plan_push(&info, &branch_name, target_branch);
 
@@ -447,7 +447,7 @@ pub fn run(
     let mut report = PushReport::new(&remote_name, &remote_type);
     let pushed = if no_pr {
         match remote_type {
-            RemoteType::Gerrit { .. } => {
+            RemoteType::Gerrit => {
                 push_gerrit_no_pr(&workdir, &remote_name, &branch_name, force, &mut report)
             }
             _ => push_plain(&workdir, &remote_name, &plan, force, &mut report),
@@ -469,12 +469,12 @@ pub fn run(
             RemoteType::GitLab => push_gitlab(&ctx, &mut report),
             RemoteType::AzureDevOps => push_azure(&ctx, has_cli, &mut report),
             // Gerrit uploads the whole ancestry as a relation chain by itself.
-            RemoteType::Gerrit { target_branch } => push_gerrit(
+            RemoteType::Gerrit => push_gerrit(
                 &workdir,
                 &remote_name,
                 &plan,
                 &info,
-                &target_branch,
+                target_branch,
                 draft,
                 &mut report,
             ),
@@ -528,7 +528,7 @@ fn refuse_unused_title(remote_type: &RemoteType, title: Option<&str>) -> Result<
             "a plain remote",
             "Push without `--title`, or set `loom.remoteType` to the forge",
         ),
-        RemoteType::Gerrit { .. } => (
+        RemoteType::Gerrit => (
             "Gerrit",
             "Push without `--title`: a review takes its commit's subject",
         ),
@@ -678,8 +678,8 @@ fn confirm_force(
     plan: &PushPlan,
 ) -> Result<()> {
     let branches = match remote_type {
-        RemoteType::Gerrit { .. } if !no_pr => return Ok(()),
-        RemoteType::Gerrit { .. } => vec![plan.requested()],
+        RemoteType::Gerrit if !no_pr => return Ok(()),
+        RemoteType::Gerrit => vec![plan.requested()],
         _ => plan.branches(),
     };
     let prompt = format!(
