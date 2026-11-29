@@ -297,7 +297,7 @@ pub(crate) fn place_moved_commit(info: &mut RepoInfo, oid: git2::Oid, slot: &Mov
     let known = match slot {
         MoveSlot::Stay => false,
         MoveSlot::Above(x) | MoveSlot::Below(x) => anchor_known(x),
-        MoveSlot::Branch(name) => info.branches.iter().any(|b| b.name == *name),
+        MoveSlot::Branch(name) => info.is_woven(name),
     };
     let Some(from) = info
         .commits

@@ -284,25 +284,20 @@ pub fn input<F>(prompt: &str, agent_hint: &str, validator: F) -> Result<String>
 where
     F: Fn(&str) -> std::result::Result<(), &'static str> + Clone + 'static,
 {
-    if agent_mode::enabled() {
-        return Err(agent_mode::respond_needs_input(
-            InputKind::Text,
-            prompt,
-            vec![],
-            false,
-            agent_hint,
-        ));
+    text_input(prompt, None, agent_hint, validator)
+}
+
+/// `validator` in the shape inquire takes.
+fn inquire_validator<F>(
+    validator: F,
+) -> impl Fn(&str) -> std::result::Result<Validation, inquire::CustomUserError> + Clone + 'static
+where
+    F: Fn(&str) -> std::result::Result<(), &'static str> + Clone + 'static,
+{
+    move |input: &str| match validator(input) {
+        Ok(()) => Ok(Validation::Valid),
+        Err(msg) => Ok(Validation::Invalid(msg.into())),
     }
-    if ui::active() {
-        return tui_text(PromptKind::Input { placeholder: None }, prompt, validator);
-    }
-    let answer = inquire::Text::new(prompt)
-        .with_validator(move |input: &str| match validator(input) {
-            Ok(()) => Ok(Validation::Valid),
-            Err(msg) => Ok(Validation::Invalid(msg.into())),
-        })
-        .prompt()?;
-    Ok(answer)
 }
 
 /// Prompt the user for text input with a default value and validation.
@@ -311,6 +306,19 @@ where
 pub fn input_with_placeholder<F>(
     prompt: &str,
     placeholder: &str,
+    agent_hint: &str,
+    validator: F,
+) -> Result<String>
+where
+    F: Fn(&str) -> std::result::Result<(), &'static str> + Clone + 'static,
+{
+    text_input(prompt, Some(placeholder), agent_hint, validator)
+}
+
+/// [`input`], with `placeholder` pre-filled when there is one.
+fn text_input<F>(
+    prompt: &str,
+    placeholder: Option<&str>,
     agent_hint: &str,
     validator: F,
 ) -> Result<String>
@@ -328,18 +336,15 @@ where
     }
     if ui::active() {
         let kind = PromptKind::Input {
-            placeholder: Some(placeholder.to_string()),
+            placeholder: placeholder.map(str::to_string),
         };
         return tui_text(kind, prompt, validator);
     }
-    let answer = inquire::Text::new(prompt)
-        .with_default(placeholder)
-        .with_validator(move |input: &str| match validator(input) {
-            Ok(()) => Ok(Validation::Valid),
-            Err(msg) => Ok(Validation::Invalid(msg.into())),
-        })
-        .prompt()?;
-    Ok(answer)
+    let mut text = inquire::Text::new(prompt).with_validator(inquire_validator(validator));
+    if let Some(placeholder) = placeholder {
+        text = text.with_default(placeholder);
+    }
+    Ok(text.prompt()?)
 }
 
 /// Prompt the user to select one item from a list.
@@ -416,10 +421,7 @@ where
     }
     let answer = inquire::Text::new(prompt)
         .with_autocomplete(SuggestionsHelper(suggestions))
-        .with_validator(move |input: &str| match validator(input) {
-            Ok(()) => Ok(Validation::Valid),
-            Err(msg) => Ok(Validation::Invalid(msg.into())),
-        })
+        .with_validator(inquire_validator(validator))
         .prompt()?;
     Ok(answer)
 }

@@ -472,7 +472,7 @@ fn resolve_non_woven_branch(
     branch_arg: &str,
 ) -> Result<String> {
     // Check if it's already woven
-    if info.branches.iter().any(|b| b.name == branch_arg) {
+    if info.is_woven(branch_arg) {
         bail!(
             "Branch '{}' is already woven into the integration branch",
             branch_arg

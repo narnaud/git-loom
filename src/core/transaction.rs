@@ -101,9 +101,6 @@ impl Rollback {
     }
 
     /// Remove the refs the operation created, and nothing else.
-    ///
-    /// For a failure that rewrote nothing: the temp branches are still loom's
-    /// to clean up, while the index and worktree were never touched.
     pub fn delete_temp_branches(&self, workdir: &Path) {
         for branch in &self.delete_branches {
             let _ = git::branch_delete(workdir, branch);
@@ -119,9 +116,7 @@ impl Rollback {
         if !self.reset_hard_to.is_empty() {
             git::reset_hard(workdir, &self.reset_hard_to)?;
         }
-        for branch in &self.delete_branches {
-            let _ = git::branch_delete(workdir, branch);
-        }
+        self.delete_temp_branches(workdir);
         if self.reset_mixed_to.is_empty() && self.reset_hard_to.is_empty() {
             git::restore_staged_after_rebase(workdir, &self.saved_staged_patch);
         } else {
@@ -344,6 +339,14 @@ pub fn delete(git_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// [`delete`], warning instead of failing: left behind, the file reports a
+/// paused operation to every later command.
+fn delete_or_warn(git_dir: &Path) {
+    if let Err(e) = delete(git_dir) {
+        crate::core::msg::warn(&format!("could not remove the loom state file: {e}"));
+    }
+}
+
 /// Parse the `context` a resumable command saved in its `LoomState`.
 pub fn resume_context<T: DeserializeOwned>(
     context: &serde_json::Value,
@@ -410,9 +413,7 @@ pub fn discard_state_after(
         if autostashed {
             git::restore_staged_after_rebase(workdir, saved_staged_patch);
         }
-        if let Err(e) = delete(git_dir) {
-            crate::core::msg::warn(&format!("could not remove the loom state file: {e}"));
-        }
+        delete_or_warn(git_dir);
     })
 }
 
@@ -540,19 +541,14 @@ pub fn roll_back_failed_rebase(
     // its own to take back either way.
     if git::rebase_never_started(&cause) && !state.rollback.takes_head_back() {
         state.rollback.delete_temp_branches(workdir);
-        if let Err(e) = delete(git_dir) {
-            crate::core::msg::warn(&format!("could not remove the loom state file: {e}"));
-        }
+        delete_or_warn(git_dir);
         return cause;
     }
     if let Err(e) = state.rollback.apply_abort(workdir) {
         crate::core::msg::warn(&format!("{ROLLBACK_FAILED_HINT} ({e})"));
         return cause;
     }
-    if let Err(e) = delete(git_dir) {
-        // Left behind, it reports a paused operation to every later command.
-        crate::core::msg::warn(&format!("could not remove the loom state file: {e}"));
-    }
+    delete_or_warn(git_dir);
     // The rollback may have taken the commit the refusal named with it —
     // `commit`'s does — and `loom drop` cannot find one history no longer has.
     match git::replayed_empty_hash(&cause) {

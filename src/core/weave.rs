@@ -657,10 +657,7 @@ impl Weave {
     /// Returns the branches left without a commit, parked at their base.
     pub fn move_commit(&mut self, oid: Oid, to_branch: &str) -> anyhow::Result<Vec<String>> {
         // Validate the target exists BEFORE removing the source
-        let mut section_idx = self
-            .branch_sections
-            .iter()
-            .position(|s| s.label == to_branch || s.branch_names.contains(&to_branch.to_string()));
+        let mut section_idx = self.section_index(to_branch);
         if section_idx.is_none() {
             let Some((s, pos)) = self.inner_ref_position(to_branch) else {
                 anyhow::bail!(
@@ -966,7 +963,7 @@ impl Weave {
     }
 
     /// Whether the weave holds `oid` as a commit it can rewrite.
-    pub fn contains_commit(&self, oid: Oid) -> bool {
+    fn contains_commit(&self, oid: Oid) -> bool {
         self.locate(oid).is_some()
     }
 
@@ -1025,7 +1022,7 @@ impl Weave {
         self.set_command(oid, Command::Edit)
     }
 
-    pub fn add_branch_section(
+    fn add_branch_section(
         &mut self,
         label: String,
         branch_names: Vec<String>,
@@ -1038,6 +1035,18 @@ impl Weave {
             label,
             branch_names,
         });
+    }
+
+    /// Weave `branch` in empty, at the base and merged after the other
+    /// branches, for commits to be moved into.
+    pub fn add_empty_branch_section(&mut self, branch: &str) {
+        self.add_branch_section(
+            branch.to_string(),
+            vec![branch.to_string()],
+            vec![],
+            "onto".to_string(),
+        );
+        self.add_merge(branch.to_string(), None, None);
     }
 
     /// Add a merge entry on the integration line, at `position` or — when
@@ -1105,13 +1114,10 @@ impl Weave {
     /// label and merge line. Returns false if no section matches `drop_branch`.
     #[must_use]
     pub fn reassign_branch(&mut self, drop_branch: &str, keep_branch: &str) -> bool {
-        let Some(section) = self
-            .branch_sections
-            .iter_mut()
-            .find(|s| s.label == drop_branch || s.branch_names.contains(&drop_branch.to_string()))
-        else {
+        let Some(idx) = self.section_index(drop_branch) else {
             return false;
         };
+        let section = &mut self.branch_sections[idx];
 
         let old_label = section.label.clone();
 

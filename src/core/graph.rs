@@ -285,18 +285,13 @@ fn canonical_name<'a>(info: &'a RepoInfo, branch: &'a str) -> &'a str {
         .unwrap_or(branch)
 }
 
-/// The feature branch `branch` is stacked on: the one whose tip is the parent
-/// of the oldest commit `branch` owns. `None` when that parent is a loose
-/// commit or the upstream base, or when `branch` owns no commits.
+/// Every branch's stack parent, keyed by branch name: the feature branch
+/// whose tip is the parent of the oldest commit the branch owns. A branch
+/// whose parent is a loose commit or the upstream base, or that owns no
+/// commits, has none.
 ///
-/// Co-located tips resolve to their canonical name, like the status graph.
-pub fn stack_parent(info: &RepoInfo, branch: &str) -> Option<String> {
-    let tip = info.branches.iter().find(|b| b.name == branch)?.tip_oid;
-    StackIndex::new(info).parent(tip).map(str::to_string)
-}
-
-/// Every branch's [`stack_parent`], keyed by branch name — co-located names
-/// included, each resolving to the same parent as its canonical one.
+/// Co-located tips resolve to their canonical name, like the status graph; a
+/// co-located name resolves to the same parent as its canonical one.
 ///
 /// Lets a caller holding only the section list answer what that list cannot:
 /// an empty branch below a stack owns no commits, so section adjacency misses
@@ -309,7 +304,7 @@ pub(crate) fn stack_parents(info: &RepoInfo) -> HashMap<String, String> {
         .collect()
 }
 
-/// The one assignment pass both stack-parent lookups share, so a whole-graph
+/// The one assignment pass every stack-parent lookup shares, so a whole-graph
 /// query stays linear instead of re-assigning commits per branch.
 struct StackIndex<'a> {
     /// Branch tip → canonical name, the first branch listed at that tip.
@@ -347,12 +342,21 @@ impl<'a> StackIndex<'a> {
 /// The branches `branch` depends on, bottom first, ending with `branch`
 /// itself. A branch that is not stacked yields just `[branch]`.
 pub fn downstack(info: &RepoInfo, branch: &str) -> Vec<String> {
+    let index = StackIndex::new(info);
+    let tip_of = |name: &str| {
+        info.branches
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| b.tip_oid)
+    };
     let mut chain = vec![branch.to_string()];
-    while let Some(parent) = stack_parent(info, chain.last().unwrap()) {
-        if chain.contains(&parent) {
+    let mut tip = tip_of(branch);
+    while let Some(parent) = tip.and_then(|tip| index.parent(tip)) {
+        if chain.iter().any(|name| name == parent) {
             break;
         }
-        chain.push(parent);
+        chain.push(parent.to_string());
+        tip = tip_of(parent);
     }
     chain.reverse();
     chain

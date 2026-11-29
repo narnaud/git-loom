@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use git2::Repository;
 
-pub const TRAILER: &str = "Change-Id";
+const TRAILER: &str = "Change-Id";
 /// Shortest displayed persistent commit ID.
 pub const MIN_LEN: usize = 3;
 /// Consonants of persistent IDs, the radix-13 digits at even positions
@@ -174,7 +174,7 @@ pub fn is_letters(s: &str) -> bool {
 /// Whether loom should add a Change-Id to the commits it creates: git config
 /// `loom.changeId` (default true), also off under the hook's own opt-out,
 /// `gerrit.createChangeId=false`.
-pub fn enabled(repo: &Repository) -> bool {
+fn enabled(repo: &Repository) -> bool {
     let Ok(config) = repo.config() else {
         return true;
     };
@@ -189,7 +189,7 @@ pub fn enabled(repo: &Repository) -> bool {
 
 /// `gerrit.reviewUrl` without its trailing slash, when set: the hook then
 /// writes a `Link:` trailer instead of `Change-Id:`.
-pub fn link_base(repo: &Repository) -> Option<String> {
+fn link_base(repo: &Repository) -> Option<String> {
     let url = repo.config().ok()?.get_string("gerrit.reviewUrl").ok()?;
     let url = url.trim().trim_end_matches('/');
     (!url.is_empty()).then(|| url.to_string())
@@ -201,7 +201,7 @@ pub fn link_base(repo: &Repository) -> Option<String> {
 /// HEAD or the empty tree. The value is opaque (Gerrit checks only its
 /// shape), so after an editor-path commit HEAD is the new commit itself.
 /// `git var` is asked, not libgit2, so `GIT_COMMITTER_*` overrides count.
-pub fn generate(repo: &Repository, workdir: &Path, message: &str) -> Result<String> {
+fn generate(repo: &Repository, workdir: &Path, message: &str) -> Result<String> {
     let refhash = repo
         .head()
         .ok()
@@ -237,7 +237,7 @@ pub(crate) fn generate_from(ident: &str, refhash: &str, message: &str) -> String
 }
 
 /// The trailer line carrying `change_id`.
-pub fn trailer_line(change_id: &str, link_base: Option<&str>) -> String {
+fn trailer_line(change_id: &str, link_base: Option<&str>) -> String {
     match link_base {
         Some(base) => format!("Link: {base}/id/{change_id}"),
         None => format!("{TRAILER}: {change_id}"),
