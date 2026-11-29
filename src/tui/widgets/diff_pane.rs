@@ -2,12 +2,16 @@
 
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::Rect,
-    text::Line,
+    style::{Modifier, Style},
+    text::{Line, Span},
     widgets::{Block, Paragraph},
 };
 
 use crate::tui::widgets::common::render_scrollbar;
+
+const CLIPPED_MARK: &str = "»";
 
 /// Scroll state for a text pane. Long lines clip; there is no wrapping.
 pub(crate) struct DiffPane {
@@ -66,8 +70,40 @@ impl DiffPane {
         let max_scroll = u16::try_from(total.saturating_sub(inner_height)).unwrap_or(u16::MAX);
         self.scroll = self.scroll.min(max_scroll);
 
+        let inner = block.inner(area);
+        let clipped: Vec<u16> = lines
+            .iter()
+            .skip(self.scroll as usize)
+            .take(inner_height)
+            .enumerate()
+            .filter(|(_, line)| inner.width > 0 && line.width() > inner.width as usize)
+            .map(|(row, _)| row as u16)
+            .collect();
+
         let paragraph = Paragraph::new(lines).block(block).scroll((self.scroll, 0));
         frame.render_widget(paragraph, area);
+        for row in clipped {
+            put_mark(
+                frame.buffer_mut(),
+                inner.right() - 1,
+                inner.y + row,
+                CLIPPED_MARK,
+            );
+        }
         render_scrollbar(frame, area, total, inner_height, self.scroll as usize);
     }
 }
+
+/// Paints `mark` at `x`, blanking the leading cell of a wide grapheme it cuts in two.
+fn put_mark(buffer: &mut Buffer, x: u16, y: u16, mark: &str) {
+    if let Some(prev) = x.checked_sub(1)
+        && Span::raw(buffer[(prev, y)].symbol()).width() > 1
+    {
+        buffer[(prev, y)].set_symbol(" ");
+    }
+    buffer.set_string(x, y, mark, Style::default().add_modifier(Modifier::DIM));
+}
+
+#[cfg(test)]
+#[path = "diff_pane_test.rs"]
+mod tests;
