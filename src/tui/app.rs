@@ -173,6 +173,7 @@ struct Paused {
 
 /// Rows above the files in the paused view: the headline and a gap.
 const PAUSED_HEADER_ROWS: usize = 2;
+const SIDEWAYS_STEP: i32 = 2;
 
 impl Paused {
     fn load(workdir: &std::path::Path, git_dir: &std::path::Path) -> Option<Paused> {
@@ -254,6 +255,7 @@ const HELP: &[popup::HelpSection] = &[
                 "←/h  →/l",
                 "close / open a row; ← on a file walks up to its commit",
             ),
+            ("←/h  →/l", "scroll the diff sideways when it has focus"),
             ("Enter", "toggle a row open or closed"),
             ("PgUp/PgDn", "scroll the diff by a page"),
             ("Tab", "switch pane"),
@@ -883,6 +885,7 @@ impl<'a> App<'a> {
     /// Rows that went away take their selection with them: an off-screen row
     /// would keep vetoing every other class with no marker in sight.
     fn rebuild_rows(&mut self, key: &str) {
+        let before = self.current_row().map(|r| r.key.clone());
         self.rows = self.build_rows();
         let visible: HashSet<&str> = self.rows.iter().map(|r| r.key.as_str()).collect();
         self.selected.retain(|k| visible.contains(k.as_str()));
@@ -893,6 +896,9 @@ impl<'a> App<'a> {
             self.tree.set_cursor(pos);
         } else if self.tree.cursor() >= self.rows.len() {
             self.tree.set_cursor(self.rows.len().saturating_sub(1));
+        }
+        if self.current_row().map(|r| &r.key) != before.as_ref() {
+            self.diff.reset();
         }
     }
 
@@ -946,11 +952,17 @@ impl<'a> App<'a> {
                 None
             }
             KeyCode::Right | KeyCode::Char('l') => {
-                self.expand_current();
+                match focused {
+                    PaneId::Left => self.expand_current(),
+                    PaneId::Right => self.scroll_diff_sideways(code),
+                }
                 None
             }
             KeyCode::Left | KeyCode::Char('h') => {
-                self.collapse_current();
+                match focused {
+                    PaneId::Left => self.collapse_current(),
+                    PaneId::Right => self.scroll_diff_sideways(code),
+                }
                 None
             }
             KeyCode::Enter => match &self.mode {
@@ -1038,6 +1050,15 @@ impl<'a> App<'a> {
         }
     }
 
+    fn scroll_diff_sideways(&mut self, code: KeyCode) {
+        let step = if matches!(code, KeyCode::Left | KeyCode::Char('h')) {
+            -SIDEWAYS_STEP
+        } else {
+            SIDEWAYS_STEP
+        };
+        self.diff.scroll_across(step);
+    }
+
     /// A key of the paused view, with no popup open and no action running.
     fn handle_paused_key(&mut self, focused: PaneId, code: KeyCode) {
         let Some(paused) = &mut self.paused else {
@@ -1065,6 +1086,12 @@ impl<'a> App<'a> {
             }
             KeyCode::PageDown => {
                 self.diff.scroll_page(1);
+                None
+            }
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l')
+                if focused == PaneId::Right =>
+            {
+                self.scroll_diff_sideways(code);
                 None
             }
             KeyCode::Char(' ') => {

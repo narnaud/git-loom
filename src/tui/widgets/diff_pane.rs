@@ -16,6 +16,8 @@ const CLIPPED_MARK: &str = "»";
 /// Scroll state for a text pane. Long lines clip; there is no wrapping.
 pub(crate) struct DiffPane {
     scroll: u16,
+    /// Leftmost visible column; clamped to the widest line on render.
+    across: u16,
     /// Visible content height of the last render, for page scrolling.
     page_height: u16,
 }
@@ -24,12 +26,18 @@ impl DiffPane {
     pub fn new() -> Self {
         DiffPane {
             scroll: 0,
+            across: 0,
             page_height: 0,
         }
     }
 
     pub fn scroll(&self) -> u16 {
         self.scroll
+    }
+
+    #[cfg(test)]
+    pub fn across(&self) -> u16 {
+        self.across
     }
 
     pub fn set_scroll(&mut self, scroll: u16) {
@@ -46,8 +54,19 @@ impl DiffPane {
         };
     }
 
+    /// Scroll sideways by a signed number of columns, saturating at zero (the
+    /// render clamps to the widest line).
+    pub fn scroll_across(&mut self, delta: i32) {
+        self.across = if delta < 0 {
+            self.across.saturating_sub(delta.unsigned_abs() as u16)
+        } else {
+            self.across.saturating_add(delta as u16)
+        };
+    }
+
     pub fn reset(&mut self) {
         self.scroll = 0;
+        self.across = 0;
     }
 
     /// Scroll by one page (the height rendered last frame), up or down.
@@ -64,23 +83,31 @@ impl DiffPane {
         lines: Vec<Line<'_>>,
         block: Block<'_>,
     ) {
+        let inner = block.inner(area);
         let inner_height = area.height.saturating_sub(2) as usize;
         self.page_height = inner_height as u16;
         let total = lines.len();
         let max_scroll = u16::try_from(total.saturating_sub(inner_height)).unwrap_or(u16::MAX);
         self.scroll = self.scroll.min(max_scroll);
+        let widest = lines.iter().map(Line::width).max().unwrap_or(0);
+        let max_across =
+            u16::try_from(widest.saturating_sub(inner.width as usize)).unwrap_or(u16::MAX);
+        self.across = self.across.min(max_across);
 
-        let inner = block.inner(area);
         let clipped: Vec<u16> = lines
             .iter()
             .skip(self.scroll as usize)
             .take(inner_height)
             .enumerate()
-            .filter(|(_, line)| inner.width > 0 && line.width() > inner.width as usize)
+            .filter(|(_, line)| {
+                inner.width > 0 && line.width() > self.across as usize + inner.width as usize
+            })
             .map(|(row, _)| row as u16)
             .collect();
 
-        let paragraph = Paragraph::new(lines).block(block).scroll((self.scroll, 0));
+        let paragraph = Paragraph::new(lines)
+            .block(block)
+            .scroll((self.scroll, self.across));
         frame.render_widget(paragraph, area);
         for row in clipped {
             put_mark(

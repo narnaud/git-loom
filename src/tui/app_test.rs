@@ -272,6 +272,32 @@ fn collapse_on_child_row_collapses_parent() {
 }
 
 #[test]
+fn walking_up_to_the_parent_starts_its_diff_at_column_0() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    move_cursor_to(&mut app, "wf:b.rs");
+    app.diff.set_scroll(3);
+    app.diff.scroll_across(4);
+
+    press(&mut app, KeyCode::Left);
+
+    assert_eq!(cursor_key(&app), LOCAL_CHANGES_KEY);
+    assert_eq!((app.diff.scroll(), app.diff.across()), (0, 0));
+}
+
+#[test]
+fn collapsing_the_cursor_row_keeps_its_diff_where_it_was() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    move_cursor_to(&mut app, LOCAL_CHANGES_KEY);
+    app.diff.scroll_across(4);
+
+    press(&mut app, KeyCode::Left);
+
+    assert_eq!(app.diff.across(), 4);
+}
+
+#[test]
 fn space_toggles_selection_and_advances() {
     let theme = make_theme();
     let mut app = make_app(make_snapshot(), &theme);
@@ -4651,6 +4677,22 @@ fn a_merge_paused_on_its_replay_headlines_the_conflicts() {
 }
 
 #[test]
+fn left_and_right_scroll_the_paused_diff_when_it_has_focus() {
+    let (repo, _) = repo_with_a_paused_drop();
+    let theme = make_theme();
+    let mut app = paused_app(&repo, &theme);
+
+    app.handle_key(PaneId::Right, KeyCode::Right, KeyModifiers::NONE);
+    assert_eq!(app.diff.across(), 2);
+    app.handle_key(PaneId::Right, KeyCode::Char('h'), KeyModifiers::NONE);
+    assert_eq!(app.diff.across(), 0);
+
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.diff.across(), 0);
+    assert!(app.notice.is_some(), "the tree's keys name what is paused");
+}
+
+#[test]
 fn a_clean_repo_is_not_paused() {
     let repo = crate::core::test_helpers::TestRepo::new();
     assert!(Paused::load(&repo.workdir(), repo.repo.path()).is_none());
@@ -5148,4 +5190,23 @@ fn a_pause_auto_reload_finds_ended_leaves_no_diff_scroll_behind() {
 
     assert!(app.paused.is_none());
     assert_eq!(app.diff.scroll(), 0);
+}
+
+#[test]
+fn left_and_right_scroll_the_diff_when_it_has_focus() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    let rows = app.rows.len();
+    app.handle_key(PaneId::Right, KeyCode::Right, KeyModifiers::NONE);
+    assert_eq!(app.rows.len(), rows, "the tree is left as it was");
+    assert_eq!(app.diff.across(), 2);
+    app.handle_key(PaneId::Right, KeyCode::Char('h'), KeyModifiers::NONE);
+    assert_eq!(app.diff.across(), 0);
+    app.handle_key(PaneId::Right, KeyCode::Right, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(
+        app.diff.across(),
+        0,
+        "another row's diff starts at column 0"
+    );
 }
