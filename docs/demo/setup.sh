@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: setup.sh <cli|tui> — rebuilds $DEMO_WORK/<mode> with a fake "taskflow" project.
+# Usage: setup.sh <cli|tui|gui> — rebuilds $DEMO_WORK/<mode> with a fake "taskflow" project.
 set -e
 source "$(dirname "$0")/env.sh"
 MODE=$1
@@ -154,5 +154,20 @@ if [ "$MODE" = tui ]; then
   printf '%s\n' "- [ ] dark mode: follow the system theme" > TODO.md
   git loom commit -b feature-search -m "Load the theme script" zz >/dev/null
   "$DEMO/scene.sh" tui-edits
+fi
+if [ "$MODE" = gui ]; then
+  # No forge behind the push the window makes.
+  git config loom.remoteType plain
+  "$DEMO/scene.sh" darkmode-edit
+  git loom commit -b dark-mode -m "Add dark mode toggle" zz >/dev/null
+  "$DEMO/scene.sh" theme-log
+  git loom commit -b dark-mode -m "WIP: log theme changes" zz >/dev/null
+  # On the wrong branch on purpose: the window drags it to dark-mode.
+  "$DEMO/scene.sh" toggle-button
+  git loom commit -b feature-search -m "Load the theme script" zz >/dev/null
+  # Upstream ends the stylesheet where dark mode does: the update pauses on it.
+  "$DEMO/scene.sh" teammate-style
+  git fetch -q
+  "$DEMO/scene.sh" gui-edits
 fi
 echo "ready: $W/taskflow"
