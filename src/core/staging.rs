@@ -483,26 +483,20 @@ fn collect_staged_hunks(
     hunks: &mut Vec<HunkEntry>,
 ) -> bool {
     if index_status == 'D' {
-        hunks.push(HunkEntry {
-            hunk: diff::DiffHunk {
-                text: String::from(diff::DELETED_ENTRY),
-                modified_lines: vec![],
-            },
-            selected: true,
-            origin: HunkOrigin::Staged,
-        });
+        hunks.push(placeholder_entry(
+            diff::DELETED_ENTRY,
+            true,
+            HunkOrigin::Staged,
+        ));
         return false;
     }
 
     if diffs.is_binary(path) {
-        hunks.push(HunkEntry {
-            hunk: diff::DiffHunk {
-                text: String::from(diff::BINARY_ENTRY),
-                modified_lines: vec![],
-            },
-            selected: true,
-            origin: HunkOrigin::Staged,
-        });
+        hunks.push(placeholder_entry(
+            diff::BINARY_ENTRY,
+            true,
+            HunkOrigin::Staged,
+        ));
         return true;
     }
 
@@ -515,14 +509,11 @@ fn collect_staged_hunks(
     // A staged empty file has no `@@` hunk. Without an entry the picker never
     // offers it, and `commit -p` sets aside what it did not offer.
     if parsed.is_empty() && index_status == 'A' {
-        hunks.push(HunkEntry {
-            hunk: diff::DiffHunk {
-                text: String::from(diff::EMPTY_ENTRY),
-                modified_lines: vec![],
-            },
-            selected: true,
-            origin: HunkOrigin::Staged,
-        });
+        hunks.push(placeholder_entry(
+            diff::EMPTY_ENTRY,
+            true,
+            HunkOrigin::Staged,
+        ));
         return false;
     }
     for h in parsed {
@@ -546,14 +537,11 @@ fn collect_unstaged_hunks(
     hunks: &mut Vec<HunkEntry>,
 ) -> bool {
     if worktree_status == 'D' {
-        hunks.push(HunkEntry {
-            hunk: diff::DiffHunk {
-                text: String::from(diff::DELETED_ENTRY),
-                modified_lines: vec![],
-            },
-            selected: false,
-            origin: HunkOrigin::Unstaged,
-        });
+        hunks.push(placeholder_entry(
+            diff::DELETED_ENTRY,
+            false,
+            HunkOrigin::Unstaged,
+        ));
         return false;
     }
 
@@ -567,26 +555,20 @@ fn collect_unstaged_hunks(
             }
         };
         if raw_bytes.is_empty() {
-            hunks.push(HunkEntry {
-                hunk: diff::DiffHunk {
-                    text: String::from(diff::EMPTY_ENTRY),
-                    modified_lines: vec![],
-                },
-                selected: false,
-                origin: HunkOrigin::Unstaged,
-            });
+            hunks.push(placeholder_entry(
+                diff::EMPTY_ENTRY,
+                false,
+                HunkOrigin::Unstaged,
+            ));
             return false;
         }
         let check_len = raw_bytes.len().min(8192);
         if raw_bytes[..check_len].contains(&0) {
-            hunks.push(HunkEntry {
-                hunk: diff::DiffHunk {
-                    text: String::from(diff::BINARY_ENTRY),
-                    modified_lines: vec![],
-                },
-                selected: false,
-                origin: HunkOrigin::Unstaged,
-            });
+            hunks.push(placeholder_entry(
+                diff::BINARY_ENTRY,
+                false,
+                HunkOrigin::Unstaged,
+            ));
             return true;
         }
         let content = String::from_utf8_lossy(&raw_bytes);
@@ -609,14 +591,11 @@ fn collect_unstaged_hunks(
     }
 
     if diffs.is_binary(path) {
-        hunks.push(HunkEntry {
-            hunk: diff::DiffHunk {
-                text: String::from(diff::BINARY_ENTRY),
-                modified_lines: vec![],
-            },
-            selected: false,
-            origin: HunkOrigin::Unstaged,
-        });
+        hunks.push(placeholder_entry(
+            diff::BINARY_ENTRY,
+            false,
+            HunkOrigin::Unstaged,
+        ));
         return true;
     }
 
@@ -710,26 +689,20 @@ pub(crate) fn collect_commit_hunks(
         let mut is_binary = false;
 
         if *status == 'D' {
-            hunks.push(HunkEntry {
-                hunk: diff::DiffHunk {
-                    text: String::from(diff::DELETED_ENTRY),
-                    modified_lines: vec![],
-                },
-                selected: false,
-                origin: HunkOrigin::Commit,
-            });
+            hunks.push(placeholder_entry(
+                diff::DELETED_ENTRY,
+                false,
+                HunkOrigin::Commit,
+            ));
         } else if gitlinks.contains_key(path) {
             hunks.push(submodule_entry(false, HunkOrigin::Commit));
             is_binary = true;
         } else if diffs.is_binary(path) {
-            hunks.push(HunkEntry {
-                hunk: diff::DiffHunk {
-                    text: String::from(diff::BINARY_ENTRY),
-                    modified_lines: vec![],
-                },
-                selected: false,
-                origin: HunkOrigin::Commit,
-            });
+            hunks.push(placeholder_entry(
+                diff::BINARY_ENTRY,
+                false,
+                HunkOrigin::Commit,
+            ));
             is_binary = true;
         } else {
             for h in diff::parse_hunks(diffs.patch(path)) {
@@ -903,9 +876,15 @@ pub(crate) fn save_and_unstage_other_staged<'a>(
 /// hunks to choose between. `binary` is the flag every caller already reads as
 /// "take or leave this one whole".
 fn submodule_entry(selected: bool, origin: HunkOrigin) -> HunkEntry {
+    placeholder_entry(diff::SUBMODULE_ENTRY, selected, origin)
+}
+
+/// An entry whose text is one of `diff`'s labels for a change with no lines
+/// to pick between: a deletion, a binary, an empty file or a submodule.
+fn placeholder_entry(text: &'static str, selected: bool, origin: HunkOrigin) -> HunkEntry {
     HunkEntry {
         hunk: diff::DiffHunk {
-            text: String::from(diff::SUBMODULE_ENTRY),
+            text: String::from(text),
             modified_lines: vec![],
         },
         selected,
