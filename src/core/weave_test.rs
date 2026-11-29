@@ -1799,6 +1799,31 @@ fn messages(commits: &[CommitEntry]) -> Vec<&str> {
 }
 
 #[test]
+fn track_commit_adds_the_ref_where_the_commit_is() {
+    let mut graph = two_sections();
+    graph
+        .integration_line
+        .push(IntegrationEntry::Pick(make_commit(OID_C1, "C1")));
+
+    assert!(graph.track_commit(oid(OID_B1), "_track-b1"));
+    assert!(graph.track_commit(oid(OID_C1), "_track-c1"));
+    assert!(
+        !graph.track_commit(oid(OID_INT), "_track-none"),
+        "a commit outside the graph cannot be tracked"
+    );
+
+    assert_eq!(
+        graph.branch_sections[1].commits[0].update_refs,
+        ["_track-b1"]
+    );
+    let IntegrationEntry::Pick(c1) = &graph.integration_line[2] else {
+        panic!("C1 is a pick");
+    };
+    assert_eq!(c1.update_refs, ["_track-c1"]);
+    assert!(!graph.to_todo().contains("_track-none"));
+}
+
+#[test]
 fn move_commit_above_within_section_reorders() {
     let mut graph = Weave {
         base_oid: oid(BASE),
