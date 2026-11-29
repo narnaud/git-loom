@@ -11,7 +11,8 @@ use ratatui::{
 
 use crate::tui::widgets::common::render_scrollbar;
 
-const CLIPPED_MARK: &str = "»";
+const MORE_RIGHT: &str = "»";
+const MORE_LEFT: &str = "«";
 
 /// Scroll state for a text pane. Long lines clip; there is no wrapping.
 pub(crate) struct DiffPane {
@@ -94,28 +95,32 @@ impl DiffPane {
             u16::try_from(widest.saturating_sub(inner.width as usize)).unwrap_or(u16::MAX);
         self.across = self.across.min(max_across);
 
-        let clipped: Vec<u16> = lines
-            .iter()
-            .skip(self.scroll as usize)
-            .take(inner_height)
-            .enumerate()
-            .filter(|(_, line)| {
-                inner.width > 0 && line.width() > self.across as usize + inner.width as usize
-            })
-            .map(|(row, _)| row as u16)
-            .collect();
+        let mut marks = Vec::new();
+        if inner.width > 0 {
+            let (across, width) = (self.across as usize, inner.width as usize);
+            for (row, line) in lines
+                .iter()
+                .skip(self.scroll as usize)
+                .take(inner_height)
+                .enumerate()
+            {
+                let y = inner.y + row as u16;
+                let text = line.width();
+                if across > 0 && text > 0 {
+                    marks.push((inner.x, y, MORE_LEFT));
+                }
+                if text > across + width {
+                    marks.push((inner.right() - 1, y, MORE_RIGHT));
+                }
+            }
+        }
 
         let paragraph = Paragraph::new(lines)
             .block(block)
             .scroll((self.scroll, self.across));
         frame.render_widget(paragraph, area);
-        for row in clipped {
-            put_mark(
-                frame.buffer_mut(),
-                inner.right() - 1,
-                inner.y + row,
-                CLIPPED_MARK,
-            );
+        for (x, y, mark) in marks {
+            put_mark(frame.buffer_mut(), x, y, mark);
         }
         render_scrollbar(frame, area, total, inner_height, self.scroll as usize);
     }
