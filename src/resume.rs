@@ -93,7 +93,7 @@ pub fn continue_cmd(workdir: &Path, git_dir: &Path) -> Result<()> {
             git_dir,
             state.protected(),
             stop_before.as_ref(),
-            git::continue_rebase(workdir)?,
+            git::continue_rebase(workdir, &git::absolute_git_dir(workdir)?)?,
         )
         .map_err(|e| match git::replayed_empty_hash(&e) {
             Some(_) if !git::rebase_is_in_progress(git_dir) => {
@@ -298,7 +298,7 @@ fn continue_without_state(workdir: &Path, git_dir: &Path) -> Result<()> {
         // No `skip_empty_stops` here: a rebase with no loom state behind it may
         // well be the user's own, and `rebase -i` halts on an empty replay on
         // purpose, to let them decide.
-        match git::continue_rebase(workdir)? {
+        match git::continue_rebase(workdir, &git::absolute_git_dir(workdir)?)? {
             git::RebaseOutcome::Paused => warn_paused_at_edit(None),
             git::RebaseOutcome::Stopped => {
                 warn_still_paused(workdir, GitOp::Rebase.as_str(), before)

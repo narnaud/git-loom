@@ -149,7 +149,7 @@ fn edit_stop_driven_in_process_keeps_mtimes() {
     set_mtime(&workdir, "b.txt", old);
 
     weave::start_edit_rebase(&t.repo, &workdir, c1).unwrap();
-    let outcome = git::continue_rebase(&workdir).unwrap();
+    let outcome = git::continue_rebase(&workdir, t.repo.path()).unwrap();
 
     assert_eq!(outcome, RebaseOutcome::Completed);
     assert_eq!(mtime(&workdir, "a.txt"), old);
@@ -183,7 +183,7 @@ fn a_reported_pause_drops_the_record() {
 
     t.write_file("a.txt", "C2");
     t.stage_files(&["a.txt"]);
-    let outcome = git::continue_rebase(&workdir).unwrap();
+    let outcome = git::continue_rebase(&workdir, t.repo.path()).unwrap();
 
     assert_eq!(outcome, RebaseOutcome::Completed);
     assert_eq!(t.read_file("b.txt"), "C3");

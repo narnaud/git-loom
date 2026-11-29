@@ -123,6 +123,7 @@ pub fn reword_commit(
     };
 
     let git_dir = repo.path().to_path_buf();
+    let rebase_git_dir = git::absolute_git_dir(workdir)?;
     // Restored whichever way the rebase ends (Spec 014).
     let saved_staged = git::diff_cached(workdir)?;
     let mut ctx = RewordContext {
@@ -155,13 +156,13 @@ pub fn reword_commit(
         &git_dir,
         git::Protected::default(),
         None,
-        git::continue_rebase(workdir)?,
+        git::continue_rebase(workdir, &rebase_git_dir)?,
     )
     .inspect_err(|_| {
         // The refusal aborted the rebase itself, so there is none to abort
         // here — but that abort can fail, and then the state file and the
         // index are both still `loom abort`'s to deal with.
-        if git::rebase_is_over(workdir) {
+        if !git::rebase_is_in_progress(&rebase_git_dir) {
             let _ = transaction::delete(&git_dir);
             git::restore_staged_after_rebase(workdir, &saved_staged);
         }

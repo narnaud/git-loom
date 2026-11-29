@@ -1070,6 +1070,7 @@ fn fold_selected_hunks_to_commit(
 
     let selected_patch = build_selected_patch(selections);
 
+    let git_dir = git::absolute_git_dir(workdir)?;
     let saved_head = repo::head_oid(repo)?.to_string();
     let saved_refs = repo::snapshot_branch_refs(repo)?;
     // Snapshot for `rollback_to_snapshot`.
@@ -1118,9 +1119,11 @@ fn fold_selected_hunks_to_commit(
     // The source replays during this continue; dropping it as empty would
     // leave the hash carried into phase 2 naming someone else's commit.
     let protect = [phase1_source_hash.clone()];
-    if let Err(e) =
-        git::continue_rebase_expecting_edit(workdir, git::AfterStop::nothing().protecting(&protect))
-    {
+    if let Err(e) = git::continue_rebase_expecting_edit(
+        workdir,
+        &git_dir,
+        git::AfterStop::nothing().protecting(&protect),
+    ) {
         let _ = git::branch_delete(workdir, TRACK_BRANCH);
         return Err(e);
     }
@@ -1190,9 +1193,11 @@ fn fold_selected_hunks_to_commit(
 
     // The source replays again here, tracked by TRACK_BRANCH: dropping it as
     // empty would slide that ref down onto the commit below.
-    if let Err(e) =
-        git::continue_rebase_expecting_edit(workdir, git::AfterStop::nothing().protecting(&protect))
-    {
+    if let Err(e) = git::continue_rebase_expecting_edit(
+        workdir,
+        &git_dir,
+        git::AfterStop::nothing().protecting(&protect),
+    ) {
         rollback();
         return Err(e);
     }
@@ -1319,6 +1324,7 @@ fn run_patch_fold_commit_to_unstaged(
                 .context("Failed to restore hunks to working directory, operation rolled back");
         }
     } else {
+        let git_dir = git::absolute_git_dir(workdir)?;
         let saved_head = head_oid.to_string();
         let saved_refs = repo::snapshot_branch_refs(repo)?;
 
@@ -1348,7 +1354,9 @@ fn run_patch_fold_commit_to_unstaged(
             // Still inside the paused rebase, so the abort comes first.
             git::rebase_abort_then_cleanup(workdir, e, || {})
         })?;
-        if let Err(e) = git::continue_rebase_expecting_edit(workdir, git::AfterStop::nothing()) {
+        if let Err(e) =
+            git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())
+        {
             return Err(git::rebase_abort_then_cleanup(workdir, e, || {
                 staged_aside.handed_over();
                 staging::rollback_to_snapshot(
@@ -2152,6 +2160,7 @@ fn fold_commit_file_to_unstaged(
         new_hash = git::rev_parse(workdir, "HEAD")?;
     } else {
         // Non-HEAD: edit+continue pattern with save-head rollback
+        let git_dir = git::absolute_git_dir(workdir)?;
         let saved_head = head_oid.to_string();
         let saved_refs = repo::snapshot_branch_refs(repo)?;
         // Snapshot for `rollback_to_snapshot`.
@@ -2185,9 +2194,10 @@ fn fold_commit_file_to_unstaged(
             e
         })?;
 
-        git::continue_rebase_expecting_edit(workdir, git::AfterStop::nothing()).inspect_err(
-            |e| git::restore_or_park_after_abort(workdir, &saved_worktree.staged, e),
-        )?;
+        git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())
+            .inspect_err(|e| {
+                git::restore_or_park_after_abort(workdir, &saved_worktree.staged, e)
+            })?;
 
         if !gitlink && let Err(e) = git::apply_patch_to_worktree(workdir, &file_diff) {
             staging::rollback_to_snapshot(workdir, &saved_head, Some(&saved_refs), &saved_worktree);
@@ -2247,6 +2257,7 @@ fn fold_commit_file_to_commit(
     let gitlink = git::commit_gitlinks(workdir, source_hash)?.contains_key(path);
 
     let source_is_newer = repo.graph_descendant_of(source_oid, target_oid)?;
+    let git_dir = git::absolute_git_dir(workdir)?;
 
     // Snapshot for `rollback_to_snapshot`: both branches below reset over a
     // working tree a rebase has put the user's uncommitted changes back into.
@@ -2316,6 +2327,7 @@ fn fold_commit_file_to_commit(
         let protect = [phase1_source_hash.clone()];
         if let Err(e) = git::continue_rebase_expecting_edit(
             workdir,
+            &git_dir,
             git::AfterStop::nothing().protecting(&protect),
         ) {
             let _ = git::branch_delete(workdir, TRACK_BRANCH);
@@ -2372,6 +2384,7 @@ fn fold_commit_file_to_commit(
 
         if let Err(e) = git::continue_rebase_expecting_edit(
             workdir,
+            &git_dir,
             git::AfterStop::nothing().protecting(&protect),
         ) {
             rollback();
@@ -2434,6 +2447,7 @@ fn fold_commit_file_to_commit(
         let targets = [target_oid.to_string()];
         if let Err(e) = git::continue_rebase_expecting_edit(
             workdir,
+            &git_dir,
             git::AfterStop::rewrite(&targets[0]).targeting(&targets),
         ) {
             return Err(git::rebase_abort_then_cleanup(workdir, e, || {
@@ -2469,7 +2483,9 @@ fn fold_commit_file_to_commit(
             })
         })?;
 
-        if let Err(e) = git::continue_rebase_expecting_edit(workdir, git::AfterStop::nothing()) {
+        if let Err(e) =
+            git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())
+        {
             return Err(git::rebase_abort_then_cleanup(workdir, e, || {
                 staging::rollback_to_snapshot(
                     workdir,

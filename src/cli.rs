@@ -533,6 +533,12 @@ pub fn run() -> ! {
         finish_and_exit(completions::run(shell));
     }
 
+    // The sequence-editor child of a rebase: its parent already checked git,
+    // and it is never trace-logged nor blocked by the paused operation.
+    if let Some(Command::InternalWriteTodo { source, todo_file }) = &cli.command {
+        finish_and_exit(handle_write_todo(source, todo_file));
+    }
+
     // Agent setup needs no git or repo either (unless --project), works while
     // an operation is paused, and is never trace-logged.
     if let Some(Command::Agent(cmd)) = cli.command {
@@ -552,13 +558,11 @@ pub fn run() -> ! {
     }
 
     // Initialize logger for commands that modify the repo (skip for
-    // InternalWriteTodo — it runs as a subprocess — and Status/Trace/Show which
-    // are read-only). Tui browsing is read-only too; it initializes the logger
-    // itself when an action runs.
+    // Status/Trace/Show which are read-only). Tui browsing is read-only too; it
+    // initializes the logger itself when an action runs.
     let should_log = !matches!(
         cli.command,
-        Some(Command::InternalWriteTodo { .. })
-            | Some(Command::Trace)
+        Some(Command::Trace)
             | Some(Command::Show { .. })
             | Some(Command::Diff { .. })
             | Some(Command::Tui)
@@ -572,7 +576,7 @@ pub fn run() -> ! {
 
     // Check for a paused loom operation and block most commands if one exists.
     // Exempt: show, trace, continue, abort, tui (it opens on the paused
-    // operation), completions, internal-write-todo, worktree list/path.
+    // operation), worktree list/path.
     let is_exempt = matches!(
         cli.command,
         Some(Command::Show { .. })
@@ -581,8 +585,6 @@ pub fn run() -> ! {
             | Some(Command::Trace)
             | Some(Command::Continue)
             | Some(Command::Abort)
-            | Some(Command::Completions { .. })
-            | Some(Command::InternalWriteTodo { .. })
             | Some(Command::Worktree {
                 action: None | Some(WorktreeAction::List | WorktreeAction::Path { .. })
             })
@@ -739,12 +741,10 @@ pub fn run() -> ! {
         Some(Command::Trace) => trace::run(),
         Some(Command::Continue) => resume::continue_run(),
         Some(Command::Abort) => resume::abort_run(),
-        Some(Command::Completions { .. }) | Some(Command::Agent(_)) | Some(Command::Gui) => {
-            unreachable!()
-        }
-        Some(Command::InternalWriteTodo { source, todo_file }) => {
-            handle_write_todo(&source, &todo_file)
-        }
+        Some(Command::Completions { .. })
+        | Some(Command::Agent(_))
+        | Some(Command::Gui)
+        | Some(Command::InternalWriteTodo { .. }) => unreachable!(),
     };
 
     trace_log::finalize();
