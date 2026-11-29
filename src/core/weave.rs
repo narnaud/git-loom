@@ -944,6 +944,17 @@ impl Weave {
             .map(Slot::Integration)
     }
 
+    /// The commit at `slot`, which [`Self::locate`] found.
+    fn entry_mut(&mut self, slot: Slot) -> &mut CommitEntry {
+        match slot {
+            Slot::Section(s, pos) => &mut self.branch_sections[s].commits[pos],
+            Slot::Integration(i) => match &mut self.integration_line[i] {
+                IntegrationEntry::Pick(c) => c,
+                IntegrationEntry::Merge { .. } => unreachable!("`locate` only finds picks"),
+            },
+        }
+    }
+
     fn find_commit(&self, oid: Oid) -> Option<&CommitEntry> {
         match self.locate(oid)? {
             Slot::Section(s, pos) => Some(&self.branch_sections[s].commits[pos]),
@@ -956,13 +967,7 @@ impl Weave {
 
     /// Whether the weave holds `oid` as a commit it can rewrite.
     pub fn contains_commit(&self, oid: Oid) -> bool {
-        self.branch_sections
-            .iter()
-            .any(|s| s.commits.iter().any(|c| c.oid == oid))
-            || self
-                .integration_line
-                .iter()
-                .any(|entry| matches!(entry, IntegrationEntry::Pick(c) if c.oid == oid))
+        self.locate(oid).is_some()
     }
 
     /// Error out unless the weave can rewrite `oid`.
@@ -996,27 +1001,17 @@ impl Weave {
         };
         commit.command = Command::Fixup;
 
-        for section in &mut self.branch_sections {
-            if let Some(pos) = section.commits.iter().position(|c| c.oid == target_oid) {
-                section.commits.insert(pos + 1, commit);
-                return Ok(());
-            }
+        match self.locate(target_oid) {
+            Some(Slot::Section(s, pos)) => self.branch_sections[s].commits.insert(pos + 1, commit),
+            Some(Slot::Integration(i)) => self
+                .integration_line
+                .insert(i + 1, IntegrationEntry::Pick(commit)),
+            None => anyhow::bail!(
+                "Cannot fixup commit: target commit {} disappeared during operation",
+                target_oid
+            ),
         }
-
-        for (i, entry) in self.integration_line.iter().enumerate() {
-            if let IntegrationEntry::Pick(c) = entry
-                && c.oid == target_oid
-            {
-                self.integration_line
-                    .insert(i + 1, IntegrationEntry::Pick(commit));
-                return Ok(());
-            }
-        }
-
-        anyhow::bail!(
-            "Cannot fixup commit: target commit {} disappeared during operation",
-            target_oid
-        )
+        Ok(())
     }
 
     /// Mark `oid` for an `edit` stop, reporting whether it is in the graph at
@@ -1210,18 +1205,12 @@ impl Weave {
 
     /// Take a commit out of the graph as is, `update_refs` included.
     fn take_commit(&mut self, oid: Oid) -> Option<CommitEntry> {
-        for section in &mut self.branch_sections {
-            if let Some(pos) = section.commits.iter().position(|c| c.oid == oid) {
-                return Some(section.commits.remove(pos));
-            }
-        }
-        let i = self
-            .integration_line
-            .iter()
-            .position(|e| matches!(e, IntegrationEntry::Pick(c) if c.oid == oid))?;
-        match self.integration_line.remove(i) {
-            IntegrationEntry::Pick(commit) => Some(commit),
-            _ => unreachable!("position matched a Pick"),
+        match self.locate(oid)? {
+            Slot::Section(s, pos) => Some(self.branch_sections[s].commits.remove(pos)),
+            Slot::Integration(i) => match self.integration_line.remove(i) {
+                IntegrationEntry::Pick(commit) => Some(commit),
+                IntegrationEntry::Merge { .. } => unreachable!("`locate` only finds picks"),
+            },
         }
     }
 
@@ -1232,45 +1221,19 @@ impl Weave {
     /// a caller reading it back would report the hash it started from.
     #[must_use]
     pub fn track_commit(&mut self, oid: Oid, ref_name: &str) -> bool {
-        for section in &mut self.branch_sections {
-            for commit in &mut section.commits {
-                if commit.oid == oid {
-                    commit.update_refs.push(ref_name.to_string());
-                    return true;
-                }
-            }
-        }
-
-        for entry in &mut self.integration_line {
-            if let IntegrationEntry::Pick(commit) = entry
-                && commit.oid == oid
-            {
-                commit.update_refs.push(ref_name.to_string());
-                return true;
-            }
-        }
-        false
+        let Some(slot) = self.locate(oid) else {
+            return false;
+        };
+        self.entry_mut(slot).update_refs.push(ref_name.to_string());
+        true
     }
 
     fn set_command(&mut self, oid: Oid, command: Command) -> bool {
-        for section in &mut self.branch_sections {
-            for commit in &mut section.commits {
-                if commit.oid == oid {
-                    commit.command = command;
-                    return true;
-                }
-            }
-        }
-
-        for entry in &mut self.integration_line {
-            if let IntegrationEntry::Pick(commit) = entry
-                && commit.oid == oid
-            {
-                commit.command = command;
-                return true;
-            }
-        }
-        false
+        let Some(slot) = self.locate(oid) else {
+            return false;
+        };
+        self.entry_mut(slot).command = command;
+        true
     }
 }
 
