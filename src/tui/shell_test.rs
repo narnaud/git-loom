@@ -20,6 +20,8 @@ struct StubApp {
     mode_hint: Option<String>,
     cleared: usize,
     modal: bool,
+    diff_pane: Option<bool>,
+    toggled: Vec<bool>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -38,6 +40,8 @@ impl StubApp {
             mode_hint: None,
             cleared: 0,
             modal: false,
+            diff_pane: None,
+            toggled: Vec::new(),
         }
     }
 }
@@ -46,7 +50,10 @@ impl ShellApp for StubApp {
     type Exit = StubExit;
 
     fn config(&self) -> ShellConfig {
-        ShellConfig { split: (50, 50) }
+        ShellConfig {
+            split: (50, 50),
+            diff_pane: self.diff_pane,
+        }
     }
 
     fn theme(&self) -> &TuiTheme {
@@ -98,6 +105,10 @@ impl ShellApp for StubApp {
 
     fn modal_active(&self) -> bool {
         self.modal
+    }
+
+    fn diff_pane_toggled(&mut self, shown: bool) {
+        self.toggled.push(shown);
     }
 }
 
@@ -316,4 +327,73 @@ fn hunk_selector_status_bar_matches_spec() {
         "got: {:?}",
         rows.last().unwrap()
     );
+}
+
+fn diff_pane_shell(shown: bool) -> Shell<StubApp> {
+    let mut app = StubApp::new();
+    app.diff_pane = Some(shown);
+    Shell::new(app)
+}
+
+#[test]
+fn hidden_diff_pane_gives_the_left_pane_the_full_width() {
+    let mut shell = diff_pane_shell(false);
+    render(&mut shell, 40, 10);
+    assert_eq!(shell.areas()[0].width, 40);
+    assert_eq!(shell.areas()[1].width, 0);
+    assert!(
+        shell
+            .handle_event(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 39,
+                row: 2,
+                modifiers: KeyModifiers::NONE,
+            }))
+            .is_none()
+    );
+    assert_eq!(shell.app.mouse[0].0, PaneId::Left);
+}
+
+#[test]
+fn ctrl_d_toggles_the_diff_pane_and_keeps_the_split() {
+    let mut shell = diff_pane_shell(true);
+    shell.handle_event(ctrl(KeyCode::Right));
+    shell.handle_event(key(KeyCode::Tab));
+    assert_eq!(shell.focus(), PaneId::Right);
+
+    assert!(shell.handle_event(ctrl(KeyCode::Char('d'))).is_none());
+    render(&mut shell, 40, 10);
+    assert_eq!(shell.focus(), PaneId::Left);
+    assert_eq!(shell.areas()[1].width, 0);
+
+    shell.handle_event(key(KeyCode::Tab));
+    shell.handle_event(ctrl(KeyCode::Right));
+    shell.handle_event(key(KeyCode::PageDown));
+    assert_eq!(shell.focus(), PaneId::Left);
+    assert_eq!(shell.split(), Some(52));
+
+    shell.handle_event(ctrl(KeyCode::Char('d')));
+    render(&mut shell, 50, 10);
+    assert_eq!(shell.areas()[0].width, 26);
+    assert_eq!(shell.app.toggled, vec![false, true]);
+    assert!(shell.app.keys.is_empty());
+}
+
+#[test]
+fn ctrl_d_is_left_to_the_app_without_a_diff_pane_setting() {
+    let mut shell = Shell::new(StubApp::new());
+    shell.handle_event(ctrl(KeyCode::Char('d')));
+    render(&mut shell, 40, 10);
+    assert_eq!(shell.areas()[1].width, 20);
+    assert!(shell.app.toggled.is_empty());
+}
+
+#[test]
+fn ctrl_d_does_nothing_while_a_modal_is_active() {
+    let mut shell = diff_pane_shell(true);
+    shell.app.modal = true;
+    shell.handle_event(ctrl(KeyCode::Char('d')));
+    render(&mut shell, 40, 10);
+    assert_eq!(shell.areas()[1].width, 20);
+    assert!(shell.app.toggled.is_empty());
 }

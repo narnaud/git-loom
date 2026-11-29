@@ -12,6 +12,7 @@ Set them with `git config <setting> <value>`.
 | `loom.statusContext` | An integer ≥ 1 | `1` | Commits shown at and before the base by `status` and `tui` |
 | `loom.pruneGoneBranches` | `true`, `false` | `false` | Let `git loom update` remove merged and gone branches without asking |
 | `loom.tuiTabWidth` | An integer ≥ 1 | `4` | Spaces each tab shows as in `git loom tui` diffs |
+| `loom.tuiShowDiffPane` | `true`, `false` | `true` | Whether `git loom tui` shows its diff pane; the last state saved by `Ctrl-D` |
 | `loom.changeId` | `true`, `false` | `true` | Add a `Change-Id` trailer to the commits loom creates |
 
 ### `loom.remoteType`
@@ -55,6 +56,14 @@ The diff pane of `git loom tui` and the hunk picker of `-p` show each tab as thi
 
 ```bash
 git config loom.tuiTabWidth 8
+```
+
+### `loom.tuiShowDiffPane`
+
+`git loom tui` starts with the diff pane shown or hidden as this says. It is the last state the TUI saved: `Ctrl-D` toggles the pane and writes `true` or `false` to the repository's config. The hunk picker of `-p` always shows its diff.
+
+```bash
+git config loom.tuiShowDiffPane false
 ```
 
 ### `loom.changeId`

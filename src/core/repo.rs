@@ -173,6 +173,23 @@ pub fn tui_tab_width(repo: &Repository) -> Option<usize> {
     usize::try_from(width).ok().filter(|n| *n >= 1)
 }
 
+/// Read git config `loom.tuiShowDiffPane`: whether the status TUI shows its
+/// diff pane, as the last toggle left it (spec 020). Shown if unset or unparsable.
+pub fn tui_show_diff_pane(repo: &Repository) -> bool {
+    repo.config()
+        .ok()
+        .and_then(|config| config.get_bool("loom.tuiShowDiffPane").ok())
+        .unwrap_or(true)
+}
+
+/// Save `loom.tuiShowDiffPane` to the repo's local config.
+pub fn set_tui_show_diff_pane(repo: &Repository, shown: bool) -> Result<()> {
+    repo.config()?
+        .open_level(git2::ConfigLevel::Local)?
+        .set_bool("loom.tuiShowDiffPane", shown)?;
+    Ok(())
+}
+
 /// Extract the local branch name from a remote tracking ref.
 ///
 /// e.g. `"origin/main"` → `"main"`, `"origin/feat/foo"` → `"feat/foo"`.

@@ -39,6 +39,7 @@ The TUI reloads by itself when the repository changes from another terminal, or 
 | `Tab` | Switch focus between tree and diff |
 | `PgUp`/`PgDn` | Scroll the diff by a page |
 | `Ctrl-←` / `Ctrl-→` | Narrow / widen the tree pane |
+| `Ctrl-D` | Show / hide the diff pane (remembered, see [`loom.tuiShowDiffPane`](../configuration.md#loomtuishowdiffpane)) |
 | Mouse | Click to focus and move, wheel to scroll |
 | `Space` | Select the row (`✓`) and move down |
 | `+` (or `=`) / `-` | One more / one fewer context commit before the base |

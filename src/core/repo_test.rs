@@ -1061,6 +1061,21 @@ fn tui_tab_width_comes_from_config_or_is_unset() {
     }
 }
 
+#[test]
+fn tui_show_diff_pane_is_shown_unless_set_false_and_saves_what_was_set() {
+    let test_repo = TestRepo::new_with_remote();
+    assert!(repo::tui_show_diff_pane(&reopen(&test_repo)));
+    test_repo.set_config("loom.tuiShowDiffPane", "false");
+    assert!(!repo::tui_show_diff_pane(&reopen(&test_repo)));
+    test_repo.set_config("loom.tuiShowDiffPane", "sometimes");
+    assert!(repo::tui_show_diff_pane(&reopen(&test_repo)));
+
+    repo::set_tui_show_diff_pane(&reopen(&test_repo), false).unwrap();
+    assert!(!repo::tui_show_diff_pane(&reopen(&test_repo)));
+    repo::set_tui_show_diff_pane(&reopen(&test_repo), true).unwrap();
+    assert!(repo::tui_show_diff_pane(&reopen(&test_repo)));
+}
+
 // ── Hash-shaped persistent IDs (Spec 002) ────────────────────────────────
 
 #[test]
