@@ -165,14 +165,15 @@ fn split_commit(
             bail!("Must leave at least one hunk for the second commit");
         }
 
-        return perform_split_by_hunks(
+        return run_split(
             repo,
             workdir,
             commit_oid,
-            &selections,
             message.as_deref(),
             &original_msg,
-            git_opts,
+            |msg1, msg2| {
+                perform_head_split_by_hunks(repo, workdir, &selections, msg1, msg2, git_opts)
+            },
         );
     }
 
@@ -196,15 +197,13 @@ fn split_commit(
         .filter(|f| !selected.contains(f))
         .collect();
 
-    perform_split(
+    run_split(
         repo,
         workdir,
         commit_oid,
-        &selected,
-        &remaining,
         message.as_deref(),
         &original_msg,
-        git_opts,
+        |msg1, msg2| perform_head_split(repo, workdir, &selected, &remaining, msg1, msg2, git_opts),
     )
 }
 
@@ -244,21 +243,29 @@ fn pick_files(files: &[String]) -> Result<Vec<String>> {
     Ok(selected)
 }
 
-/// Shared split dispatcher: save staged, run split logic, restore staged, print success.
-///
-/// `do_split` receives `is_head: bool` and returns `(hash1, hash2)`.
+/// Split `commit_oid` in two: stamp both messages, then run `head_split` on
+/// HEAD, in place or at an edit stop, for the two new hashes. Puts the staged
+/// work back and prints the result.
 fn run_split(
     repo: &Repository,
     workdir: &std::path::Path,
     commit_oid: Oid,
-    do_split: impl FnOnce(bool) -> Result<(String, String)>,
+    msg1: Option<&str>,
+    msg2: &str,
+    head_split: impl FnOnce(Option<&str>, &str) -> Result<(String, String)>,
 ) -> Result<()> {
+    let (msg1, msg2) = stamped_messages(repo, workdir, msg1, msg2)?;
+    let split = || head_split(msg1.as_deref(), &msg2);
     let is_head = repo::head_oid(repo)? == commit_oid;
     let oid_str = commit_oid.to_string();
     let short_hash = git::short_hash(&oid_str);
     // Save pre-existing staged changes so `reset --mixed` does not discard them.
     let saved_staged = staging::save_and_unstage_staged(repo, workdir)?;
-    let split_result = do_split(is_head);
+    let split_result = if is_head {
+        split()
+    } else {
+        perform_non_head_with(repo, workdir, commit_oid, split)
+    };
     // Restore pre-existing staged changes regardless of outcome.
     saved_staged.restore();
     let (h1, h2) = split_result?;
@@ -290,30 +297,6 @@ fn perform_non_head_with(
     // hash1/hash2 stay valid. Aborts on conflict — split saves no LoomState.
     git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())?;
     Ok(result)
-}
-
-/// Perform the file-based split operation.
-#[allow(clippy::too_many_arguments)]
-fn perform_split(
-    repo: &Repository,
-    workdir: &std::path::Path,
-    commit_oid: Oid,
-    selected: &[String],
-    remaining: &[String],
-    msg1: Option<&str>,
-    msg2: &str,
-    git_opts: &[&str],
-) -> Result<()> {
-    let (msg1, msg2) = stamped_messages(repo, workdir, msg1, msg2)?;
-    let (msg1, msg2) = (msg1.as_deref(), msg2.as_str());
-    let split = || perform_head_split(repo, workdir, selected, remaining, msg1, msg2, git_opts);
-    run_split(repo, workdir, commit_oid, |is_head| {
-        if is_head {
-            split()
-        } else {
-            perform_non_head_with(repo, workdir, commit_oid, split)
-        }
-    })
 }
 
 /// Both messages with their Change-Id (Spec 013), stamped before the split
@@ -397,28 +380,6 @@ fn split_head_or_undo(
         ));
     }
     result
-}
-
-/// Perform the hunk-based split operation.
-fn perform_split_by_hunks(
-    repo: &Repository,
-    workdir: &std::path::Path,
-    commit_oid: Oid,
-    selections: &[FileEntry],
-    msg1: Option<&str>,
-    msg2: &str,
-    git_opts: &[&str],
-) -> Result<()> {
-    let (msg1, msg2) = stamped_messages(repo, workdir, msg1, msg2)?;
-    let (msg1, msg2) = (msg1.as_deref(), msg2.as_str());
-    let split = || perform_head_split_by_hunks(repo, workdir, selections, msg1, msg2, git_opts);
-    run_split(repo, workdir, commit_oid, |is_head| {
-        if is_head {
-            split()
-        } else {
-            perform_non_head_with(repo, workdir, commit_oid, split)
-        }
-    })
 }
 
 /// HEAD hunk-based split.

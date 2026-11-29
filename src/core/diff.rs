@@ -91,24 +91,20 @@ pub(crate) fn parse_hunks(diff: &str) -> Vec<DiffHunk> {
         } else if !in_hunk {
             // File header lines (--- a/, +++ b/, diff --git, etc.) — skip
             continue;
-        } else if line.starts_with('-') {
-            current_text.push_str(line);
-            current_text.push('\n');
-            current_modified.push(current_orig_line);
-            current_orig_line += 1;
-        } else if line.starts_with('+') {
-            current_text.push_str(line);
-            current_text.push('\n');
-            // Added line — doesn't consume an original line number
-        } else if line.starts_with('\\') {
-            current_text.push_str(line);
-            current_text.push('\n');
-            // "\ No newline at end of file" — no line number change
         } else {
-            // Context line
             current_text.push_str(line);
             current_text.push('\n');
-            current_orig_line += 1;
+            match line.as_bytes().first() {
+                Some(b'-') => {
+                    current_modified.push(current_orig_line);
+                    current_orig_line += 1;
+                }
+                // An added line, or "\ No newline at end of file": no
+                // original line number consumed
+                Some(b'+' | b'\\') => {}
+                // Context line
+                _ => current_orig_line += 1,
+            }
         }
     }
 

@@ -1052,20 +1052,24 @@ fn three_level_stack() -> RepoInfo {
     info
 }
 
+fn stack_parent(info: &RepoInfo, branch: &str) -> Option<String> {
+    graph::stack_parents(info).get(branch).cloned()
+}
+
 #[test]
 fn stack_parent_follows_tip_adjacency() {
     let info = three_level_stack();
-    assert_eq!(graph::stack_parent(&info, "feature-a"), None);
+    assert_eq!(stack_parent(&info, "feature-a"), None);
     assert_eq!(
-        graph::stack_parent(&info, "feature-b"),
+        stack_parent(&info, "feature-b"),
         Some("feature-a".to_string())
     );
     assert_eq!(
-        graph::stack_parent(&info, "feature-c"),
+        stack_parent(&info, "feature-c"),
         Some("feature-b".to_string())
     );
-    assert_eq!(graph::stack_parent(&info, "feature-x"), None);
-    assert_eq!(graph::stack_parent(&info, "unknown"), None);
+    assert_eq!(stack_parent(&info, "feature-x"), None);
+    assert_eq!(stack_parent(&info, "unknown"), None);
 }
 
 #[test]
@@ -1074,7 +1078,7 @@ fn stack_parent_is_none_above_a_loose_commit() {
     // feature-a (A1) sits on top of a loose integration commit L1.
     info.commits = vec![commit(2, "A1", Some(1)), commit(1, "L1", None)];
     info.branches = vec![branch("feature-a", 2, None)];
-    assert_eq!(graph::stack_parent(&info, "feature-a"), None);
+    assert_eq!(stack_parent(&info, "feature-a"), None);
     assert_eq!(graph::downstack(&info, "feature-a"), vec!["feature-a"]);
 }
 
@@ -1083,7 +1087,7 @@ fn stack_parent_is_none_for_an_empty_branch() {
     let mut info = base_info();
     info.commits = vec![commit(1, "A1", None)];
     info.branches = vec![branch("feature-a", 1, None), branch("empty", 0xAA, None)];
-    assert_eq!(graph::stack_parent(&info, "empty"), None);
+    assert_eq!(stack_parent(&info, "empty"), None);
     assert_eq!(graph::downstack(&info, "empty"), vec!["empty"]);
     assert!(graph::upstack(&info, "empty").is_empty());
 }
@@ -1126,8 +1130,12 @@ fn stack_helpers_use_canonical_name_for_colocated_tips() {
         branch("alias-a", 1, None),
     ];
     assert_eq!(
-        graph::stack_parent(&info, "feature-b"),
+        stack_parent(&info, "feature-b"),
         Some("feature-a".to_string())
+    );
+    assert_eq!(
+        graph::downstack(&info, "feature-b"),
+        vec!["feature-a", "feature-b"]
     );
     assert_eq!(graph::upstack(&info, "alias-a"), vec!["feature-b"]);
     assert_eq!(graph::upstack(&info, "feature-a"), vec!["feature-b"]);
@@ -1244,12 +1252,4 @@ fn stack_parents_maps_every_stacked_name() {
     .map(|(b, p)| (b.to_string(), p.to_string()))
     .collect();
     assert_eq!(parents, expected);
-    for b in &info.branches {
-        assert_eq!(
-            parents.get(&b.name).cloned(),
-            graph::stack_parent(&info, &b.name),
-            "{}",
-            b.name
-        );
-    }
 }

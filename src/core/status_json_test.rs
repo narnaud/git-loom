@@ -20,7 +20,7 @@ fn assert_matches_stack_parent(info: &RepoInfo, j: &Value) {
         let canonical = group["names"].as_array().unwrap().last().unwrap()["name"]
             .as_str()
             .unwrap();
-        let expected = graph::stack_parent(info, canonical);
+        let expected = graph::stack_parents(info).get(canonical).cloned();
         assert_eq!(
             group["stacked_on"].as_str().map(str::to_string),
             expected,

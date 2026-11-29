@@ -1293,6 +1293,10 @@ fn run_patch_fold_commit_to_unstaged(
         let pre_amend_hash = head_oid.to_string();
         // Same rollback as below: a failure part-way through leaves the hunks
         // reverse-applied in the working tree, and the set-aside work unstaged.
+        let rollback = || {
+            staged_aside.handed_over();
+            staging::rollback_to_snapshot(workdir, &pre_amend_hash, None, &saved_worktree);
+        };
         if let Err(e) = apply_and_amend(
             workdir,
             &selections,
@@ -1301,14 +1305,12 @@ fn run_patch_fold_commit_to_unstaged(
             true,
             git_opts,
         ) {
-            staged_aside.handed_over();
-            staging::rollback_to_snapshot(workdir, &pre_amend_hash, None, &saved_worktree);
+            rollback();
             return Err(e).context("Failed to remove hunks from the commit, operation rolled back");
         }
         new_hash = git::rev_parse(workdir, "HEAD")?;
         if let Err(e) = restore_to_worktree(workdir, &selected_patch, &whole_files) {
-            staged_aside.handed_over();
-            staging::rollback_to_snapshot(workdir, &pre_amend_hash, None, &saved_worktree);
+            rollback();
             return Err(e)
                 .context("Failed to restore hunks to working directory, operation rolled back");
         }
@@ -1316,6 +1318,10 @@ fn run_patch_fold_commit_to_unstaged(
         let git_dir = git::absolute_git_dir(workdir)?;
         let saved_head = head_oid.to_string();
         let saved_refs = repo::snapshot_branch_refs(repo)?;
+        let rollback = || {
+            staged_aside.handed_over();
+            staging::rollback_to_snapshot(workdir, &saved_head, Some(&saved_refs), &saved_worktree);
+        };
 
         let mut graph = Weave::from_repo(repo)?;
         let _ = graph.edit_commit(target_oid);
@@ -1346,20 +1352,11 @@ fn run_patch_fold_commit_to_unstaged(
         if let Err(e) =
             git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())
         {
-            return Err(git::rebase_abort_then_cleanup(workdir, e, || {
-                staged_aside.handed_over();
-                staging::rollback_to_snapshot(
-                    workdir,
-                    &saved_head,
-                    Some(&saved_refs),
-                    &saved_worktree,
-                );
-            }));
+            return Err(git::rebase_abort_then_cleanup(workdir, e, rollback));
         }
 
         if let Err(e) = restore_to_worktree(workdir, &selected_patch, &whole_files) {
-            staged_aside.handed_over();
-            staging::rollback_to_snapshot(workdir, &saved_head, Some(&saved_refs), &saved_worktree);
+            rollback();
             return Err(e)
                 .context("Failed to apply changes to working directory, operation rolled back");
         }
@@ -1949,7 +1946,7 @@ fn report_moved(
 /// resulting history order should pass them oldest-first, as full object names
 /// (see [`weave::run_rebase_protecting`]). Returns the rebase outcome and the
 /// branches the move left empty — callers build and save their own `LoomState`.
-pub fn move_commits_to_branch(
+fn move_commits_to_branch(
     repo: &Repository,
     info: &repo::RepoInfo,
     commit_hashes: &[String],
@@ -1985,7 +1982,7 @@ fn plan_move(
     // A target branch that is neither a section nor an inner (stacked) ref
     // gets a section created for it. That happens when the branch sits at the
     // merge-base with no commits of its own: never woven, or a previous rebase
-    // dropped its degenerate merge. Same pattern as commit.rs.
+    // dropped its degenerate merge.
     let is_woven = graph.has_branch_section(branch_name) || graph.is_inner_branch(branch_name);
     if !is_woven {
         // Only a branch at the merge-base (empty) or not yet existing can get a
@@ -2005,13 +2002,7 @@ fn plan_move(
                 );
             }
         }
-        graph.add_branch_section(
-            branch_name.to_string(),
-            vec![branch_name.to_string()],
-            vec![],
-            "onto".to_string(),
-        );
-        graph.add_merge(branch_name.to_string(), None, None);
+        graph.add_empty_branch_section(branch_name);
     }
 
     let mut parked = Vec::new();
@@ -2390,6 +2381,9 @@ fn fold_commit_file_to_commit(
         // the file from source before target is replayed avoids conflicts.
         let saved_head = repo::head_oid(repo)?.to_string();
         let saved_refs = repo::snapshot_branch_refs(repo)?;
+        let rollback = || {
+            staging::rollback_to_snapshot(workdir, &saved_head, Some(&saved_refs), &saved_worktree);
+        };
 
         let mut graph = Weave::from_repo(repo)?;
         let _ = graph.edit_commit(source_oid);
@@ -2419,14 +2413,7 @@ fn fold_commit_file_to_commit(
 
         new_source_hash = git::rev_parse(workdir, "HEAD").map_err(|e| {
             // Still inside the paused rebase, so the abort comes first.
-            git::rebase_abort_then_cleanup(workdir, e, || {
-                staging::rollback_to_snapshot(
-                    workdir,
-                    &saved_head,
-                    Some(&saved_refs),
-                    &saved_worktree,
-                );
-            })
+            git::rebase_abort_then_cleanup(workdir, e, rollback)
         })?;
 
         // The source amend is already committed, so a continue that never
@@ -2438,50 +2425,22 @@ fn fold_commit_file_to_commit(
             &git_dir,
             git::AfterStop::rewrite(&targets[0]).targeting(&targets),
         ) {
-            return Err(git::rebase_abort_then_cleanup(workdir, e, || {
-                staging::rollback_to_snapshot(
-                    workdir,
-                    &saved_head,
-                    Some(&saved_refs),
-                    &saved_worktree,
-                );
-            }));
+            return Err(git::rebase_abort_then_cleanup(workdir, e, rollback));
         }
 
         if let Err(e) = apply_and_amend_path(workdir, &file_diff, path, gitlink, false, git_opts) {
-            return Err(git::rebase_abort_then_cleanup(workdir, e, || {
-                staging::rollback_to_snapshot(
-                    workdir,
-                    &saved_head,
-                    Some(&saved_refs),
-                    &saved_worktree,
-                );
-            }));
+            return Err(git::rebase_abort_then_cleanup(workdir, e, rollback));
         }
 
         new_target_hash = git::rev_parse(workdir, "HEAD").map_err(|e| {
             // Still inside the paused rebase, so the abort comes first.
-            git::rebase_abort_then_cleanup(workdir, e, || {
-                staging::rollback_to_snapshot(
-                    workdir,
-                    &saved_head,
-                    Some(&saved_refs),
-                    &saved_worktree,
-                );
-            })
+            git::rebase_abort_then_cleanup(workdir, e, rollback)
         })?;
 
         if let Err(e) =
             git::continue_rebase_expecting_edit(workdir, &git_dir, git::AfterStop::nothing())
         {
-            return Err(git::rebase_abort_then_cleanup(workdir, e, || {
-                staging::rollback_to_snapshot(
-                    workdir,
-                    &saved_head,
-                    Some(&saved_refs),
-                    &saved_worktree,
-                );
-            }));
+            return Err(git::rebase_abort_then_cleanup(workdir, e, rollback));
         }
     }
 

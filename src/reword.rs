@@ -93,7 +93,7 @@ pub fn run(target: String, message: Option<String>, git_args: Vec<String>) -> Re
 /// merge commit in the way has to be rebuilt, and a merge that was resolved by
 /// hand conflicts again. That is resumable work, so the reword pauses for
 /// `loom continue` rather than throwing the amend away.
-pub fn reword_commit(
+fn reword_commit(
     repo: &Repository,
     commit_hash: &str,
     message: Option<String>,
@@ -234,7 +234,7 @@ fn report_reworded(workdir: &Path, ctx: &RewordContext) {
 }
 
 /// Rename a branch using git branch -m.
-pub fn reword_branch(repo: &Repository, old_name: &str, new_name: &str) -> Result<()> {
+fn reword_branch(repo: &Repository, old_name: &str, new_name: &str) -> Result<()> {
     let workdir = repo::require_workdir(repo, "rename branch")?;
 
     git::branch_rename(workdir, old_name, new_name)?;

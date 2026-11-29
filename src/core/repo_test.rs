@@ -583,6 +583,71 @@ fn resolve_invalid_target_fails() {
     );
 }
 
+// ── resolve_woven_branch ─────────────────────────────────────────────────
+
+#[test]
+fn resolve_woven_branch_accepts_woven_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+
+    test_repo.create_branch_at("feature-a", &base_oid.to_string());
+
+    test_repo.switch_branch("feature-a");
+    test_repo.commit("A1", "a1.txt");
+    test_repo.switch_branch("integration");
+
+    test_repo.commit("Int", "int.txt");
+    test_repo.merge_no_ff("feature-a");
+
+    let result = repo::resolve_woven_branch(
+        &test_repo.repo,
+        &gather_repo_info(&test_repo.repo, false, 1).unwrap(),
+        "feature-a",
+    );
+    assert!(result.is_ok());
+    assert_eq!(result.unwrap(), "feature-a");
+}
+
+#[test]
+fn resolve_woven_branch_rejects_non_woven() {
+    let test_repo = TestRepo::new_with_remote();
+
+    // Create a branch whose tip is outside the integration range:
+    // advance main past origin/main, then create stray-branch there
+    test_repo.switch_branch("main");
+    test_repo.commit("Main-only", "main-only.txt");
+    test_repo.create_branch("stray-branch");
+    test_repo.switch_branch("integration");
+    test_repo.commit("C1", "c1.txt");
+
+    let result = repo::resolve_woven_branch(
+        &test_repo.repo,
+        &gather_repo_info(&test_repo.repo, false, 1).unwrap(),
+        "stray-branch",
+    );
+    assert!(result.is_err());
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("not woven into the integration branch")
+    );
+}
+
+#[test]
+fn resolve_woven_branch_rejects_commit_target() {
+    let test_repo = TestRepo::new_with_remote();
+    let c1_oid = test_repo.commit("C1", "c1.txt");
+
+    let result = repo::resolve_woven_branch(
+        &test_repo.repo,
+        &gather_repo_info(&test_repo.repo, false, 1).unwrap(),
+        &c1_oid.to_string(),
+    );
+    let err = result.unwrap_err().to_string();
+    assert!(err.contains("did not resolve to a branch"), "{err}");
+}
+
 // ── Tests for resolve_arg ───────────────────────────────────────────────
 
 #[test]

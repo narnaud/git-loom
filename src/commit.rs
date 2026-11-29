@@ -218,13 +218,7 @@ pub fn run(
     let mut graph = Weave::from_repo_with_info(&repo, &info)?;
 
     if branch_is_empty {
-        graph.add_branch_section(
-            branch_name.clone(),
-            vec![branch_name.clone()],
-            vec![],
-            "onto".to_string(),
-        );
-        graph.add_merge(branch_name.clone(), None, None);
+        graph.add_empty_branch_section(&branch_name);
     }
 
     graph.move_commit(head_oid, &branch_name)?;
@@ -389,7 +383,7 @@ fn check_explicit_branch(
     match repo::resolve_arg(repo, branch, &[repo::TargetKind::Branch]) {
         Ok(target) => {
             let name = target.expect_branch()?;
-            if info.branches.iter().any(|b| b.name == name) {
+            if info.is_woven(&name) {
                 Ok((name, false))
             } else {
                 bail!("Branch '{}' is not woven into the integration branch", name)
@@ -453,7 +447,7 @@ fn pick_branch(
     let name = name.trim().to_string();
 
     // A typed name that isn't an existing woven branch is a new branch
-    if !info.branches.iter().any(|b| b.name == name) {
+    if !info.is_woven(&name) {
         git::branch_validate_name(workdir, &name)?;
         repo::ensure_branch_not_exists(repo, &name)?;
         return Ok((name, true));

@@ -71,7 +71,7 @@ fn branch_revs(repo: &git2::Repository, branch: &str) -> Result<Vec<String>> {
     let commits = if branch == info.branch_name {
         hidden::apply_hidden_branches(repo, &mut info);
         graph::loose_commits(&info)
-    } else if info.branches.iter().any(|b| b.name == branch) {
+    } else if info.is_woven(branch) {
         graph::commits_in_branch(&info, branch)
     } else {
         return Ok(vec![branch.to_string()]);

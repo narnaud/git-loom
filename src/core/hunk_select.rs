@@ -162,7 +162,7 @@ fn new_file_summary(hunk: &DiffHunk) -> String {
 /// One JSON item per hunk, in the order the ids number them.
 ///
 /// Consumes `entries` so each hunk's text is moved into the response.
-pub fn items(entries: Vec<FileEntry>) -> Vec<HunkItem> {
+fn items(entries: Vec<FileEntry>) -> Vec<HunkItem> {
     let mut items = Vec::new();
     for file in entries {
         // The summary sends the agent to the file, so it may stand in only

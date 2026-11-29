@@ -154,42 +154,16 @@ pub fn latest_log_path(git_dir: &Path) -> Option<PathBuf> {
 
 /// Format log entries to append to an existing log (adds a sub-header for the new command).
 fn format_log_suffix(logger: &LoomLogger) -> String {
-    let mut out = String::new();
-    out.push('\n');
-    out.push_str(&format!(
-        "[{}] {}\n",
-        logger.start_time.format("%Y-%m-%d %H:%M:%S%.3f"),
-        logger.command_line
-    ));
-    out.push_str(&"-".repeat(80));
-    out.push('\n');
-    for entry in &logger.entries {
-        out.push('\n');
-        let status = if entry.success { "" } else { " FAILED" };
-        out.push_str(&format!(
-            "  [{}] {}  [{}ms]{}\n",
-            entry.program, entry.args, entry.duration_ms, status
-        ));
-        for (label, content) in &entry.annotations {
-            out.push_str(&format!("    [{}]\n", label));
-            for line in content.lines() {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-        if !entry.stderr.is_empty() {
-            out.push_str("    [stderr]\n");
-            for line in entry.stderr.lines() {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-    }
-    out
+    format!("\n{}", format_entries(logger, "-"))
 }
 
 /// Format the entire log content (plain text for file storage).
 fn format_log(logger: &LoomLogger) -> String {
+    format_entries(logger, "=")
+}
+
+/// The command line as a header ruled with `rule`, then every entry.
+fn format_entries(logger: &LoomLogger, rule: &str) -> String {
     let mut out = String::new();
 
     out.push_str(&format!(
@@ -197,7 +171,7 @@ fn format_log(logger: &LoomLogger) -> String {
         logger.start_time.format("%Y-%m-%d %H:%M:%S%.3f"),
         logger.command_line
     ));
-    out.push_str(&"=".repeat(80));
+    out.push_str(&rule.repeat(80));
     out.push('\n');
 
     for entry in &logger.entries {

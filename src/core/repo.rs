@@ -88,16 +88,7 @@ pub fn snapshot_branch_refs(repo: &Repository) -> Result<HashMap<String, git2::O
 /// Restore branches to snapshot OIDs, deleting any branches not in the snapshot.
 pub fn restore_branch_refs(workdir: &Path, snapshot: &HashMap<String, git2::Oid>) -> Result<()> {
     let repo = Repository::discover(workdir)?;
-
-    let mut current_branches: HashMap<String, git2::Oid> = HashMap::new();
-    for branch_result in repo.branches(Some(BranchType::Local))? {
-        let (branch, _) = branch_result?;
-        if let Some(name) = branch.name()?
-            && let Some(oid) = branch.get().target()
-        {
-            current_branches.insert(name.to_string(), oid);
-        }
-    }
+    let current_branches = snapshot_branch_refs(&repo)?;
 
     let head_branch = repo
         .head()
@@ -410,6 +401,20 @@ impl std::fmt::Display for TargetKind {
             TargetKind::CommitFile => write!(f, "commit file"),
             TargetKind::Unstaged => write!(f, "unstaged changes"),
         }
+    }
+}
+
+/// Resolve `branch_arg` to a branch woven into the integration branch.
+pub fn resolve_woven_branch(
+    repo: &Repository,
+    info: &RepoInfo,
+    branch_arg: &str,
+) -> Result<String> {
+    let name = resolve_arg(repo, branch_arg, &[TargetKind::Branch])?.expect_branch()?;
+    if info.is_woven(&name) {
+        Ok(name)
+    } else {
+        bail!("Branch '{}' is not woven into the integration branch", name)
     }
 }
 
@@ -840,6 +845,11 @@ pub struct RepoInfo {
 }
 
 impl RepoInfo {
+    /// Whether `name` is one of the woven feature branches.
+    pub fn is_woven(&self, name: &str) -> bool {
+        self.branches.iter().any(|b| b.name == name)
+    }
+
     /// Build a list of entities for shortid allocation.
     /// Returns entities in the order: Unstaged, Branches, Commits, Files.
     pub fn collect_entities(&self) -> Vec<crate::core::shortid::Entity> {

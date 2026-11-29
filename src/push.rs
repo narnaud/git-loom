@@ -412,7 +412,7 @@ pub fn run(
     let integration = integration_remote(&repo, &info.upstream.remote)?;
 
     let branch_name = match branch {
-        Some(b) => resolve_branch(&repo, &info, &b)?,
+        Some(b) => repo::resolve_woven_branch(&repo, &info, &b)?,
         None => pick_branch(&info, &hide_pattern)?,
     };
     refuse_hidden(&info, &branch_name, &hide_pattern)?;
@@ -567,15 +567,6 @@ fn refuse_unused_draft(remote_type: &RemoteType, draft: bool, has_cli: bool) -> 
         cli,
         url
     )
-}
-
-fn resolve_branch(repo: &Repository, info: &repo::RepoInfo, branch_arg: &str) -> Result<String> {
-    let name = repo::resolve_arg(repo, branch_arg, &[repo::TargetKind::Branch])?.expect_branch()?;
-    if info.branches.iter().any(|b| b.name == name) {
-        Ok(name)
-    } else {
-        bail!("Branch '{}' is not woven into the integration branch", name)
-    }
 }
 
 /// Refuse to publish a hidden branch (`loom.hideBranchPattern`, spec 001):

@@ -19,7 +19,7 @@ pub fn run(branch: Option<String>) -> Result<()> {
     let mut graph = Weave::from_repo_with_info(&repo, &info)?;
 
     let branch_name = match branch {
-        Some(name) => resolve_woven_branch(&repo, &info, &name)?,
+        Some(name) => repo::resolve_woven_branch(&repo, &info, &name)?,
         None => pick_woven_branch(&info, &graph)?,
     };
 
@@ -104,19 +104,6 @@ fn name_list(names: &[String]) -> String {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {}", rest.join(", "), last),
         None => String::new(),
-    }
-}
-
-fn resolve_woven_branch(
-    repo: &git2::Repository,
-    info: &repo::RepoInfo,
-    branch_arg: &str,
-) -> Result<String> {
-    let name = repo::resolve_arg(repo, branch_arg, &[repo::TargetKind::Branch])?.expect_branch()?;
-    if info.branches.iter().any(|b| b.name == name) {
-        Ok(name)
-    } else {
-        bail!("Branch '{}' is not woven into the integration branch", name)
     }
 }
 

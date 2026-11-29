@@ -799,14 +799,20 @@ fn an_aborted_first_commit_of_a_hunk_split_puts_the_head_commit_back() {
     test_repo.set_fake_editor("");
 
     assert!(
-        super::perform_split_by_hunks(
+        super::run_split(
             &test_repo.repo,
             &workdir,
             target_oid,
-            &selections,
             None,
             "Two files commit",
-            &[],
+            |msg1, msg2| super::perform_head_split_by_hunks(
+                &test_repo.repo,
+                &workdir,
+                &selections,
+                msg1,
+                msg2,
+                &[]
+            ),
         )
         .is_err()
     );
