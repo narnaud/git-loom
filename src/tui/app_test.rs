@@ -3564,6 +3564,57 @@ fn tui_row_marks_a_one_sided_conflict_as_conflicted() {
     assert!(line_text('M', ' ').contains("M"));
 }
 
+/// The untracked `⁕` fills the second of the two status columns (Spec 001),
+/// so its path lines up with the others in the tree and the paused view.
+#[test]
+fn a_file_path_starts_at_one_column_whatever_its_status() {
+    let theme = make_theme();
+    let path_column = |line: Line<'_>, untracked: bool| {
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text.ends_with("  ⁕ f.txt"), untracked, "{text:?}");
+        let (path, before) = line.spans.split_last().unwrap();
+        assert_eq!(path.content, "f.txt");
+        before.iter().map(|s| s.width()).sum::<usize>()
+    };
+    let statuses = [('M', ' '), ('?', '?'), ('!', '!')];
+    let tree: Vec<usize> = statuses
+        .iter()
+        .map(|&(index, worktree)| {
+            let kind = RowKind::WorkingFile {
+                path: "f.txt".to_string(),
+                index,
+                worktree,
+            };
+            path_column(
+                row_line(
+                    &row(kind, "wf"),
+                    &theme,
+                    "",
+                    RowMark::None,
+                    None,
+                    false,
+                    None,
+                ),
+                index == '?',
+            )
+        })
+        .collect();
+    let paused: Vec<usize> = statuses
+        .iter()
+        .map(|&(index, worktree)| {
+            let file = FileChange {
+                path: "f.txt".to_string(),
+                index,
+                worktree,
+            };
+            path_column(paused_file_line(&file, &theme), index == '?')
+        })
+        .collect();
+
+    assert!(tree.iter().all(|c| *c == tree[0]), "{tree:?}");
+    assert!(paused.iter().all(|c| *c == paused[0]), "{paused:?}");
+}
+
 /// Twenty lines, so a change to the first and one to the last are two hunks.
 fn twenty_lines(first: &str, last: &str) -> String {
     let mut lines = vec![first.to_string()];
