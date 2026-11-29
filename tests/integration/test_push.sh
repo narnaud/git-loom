@@ -194,6 +194,15 @@ assert_exit_ok "$CODE" "local_upstream_ok"
 assert_contains "$OUT" 'Pushed x to origin' "local_upstream_msg"
 remote_has x || fail "local_upstream: x should be on the remote"
 
+describe "a per-invocation loom.pushRemote is honored"
+build_stack
+git -C "$WORK" branch -q -u "$BASE_BRANCH" integration
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=loom.pushRemote GIT_CONFIG_VALUE_0=origin \
+    gl_capture push x
+assert_exit_ok "$CODE" "push_remote_override_ok"
+assert_contains "$OUT" 'Pushed x to origin' "push_remote_override_msg"
+remote_has x || fail "push_remote_override: x should be on the remote"
+
 # ── GITLAB (push options checked in the trace of the push) ────────────────────
 
 # Let the bare remote accept push options; the trace of the push records the

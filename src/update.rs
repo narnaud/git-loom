@@ -144,7 +144,7 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
         }
     }
 
-    let push_remote = fetch_push_remote(&repo, &workdir, &upstream_remote, &upstream_branch);
+    let push_remote = fetch_push_remote(&repo, &workdir, &upstream_remote);
     if let Some(target) = &target
         && target.remote_name != upstream_remote
         && push_remote.as_ref() != Some(&target.remote_name)
@@ -306,9 +306,8 @@ fn fetch_push_remote(
     repo: &git2::Repository,
     workdir: &Path,
     upstream_remote: &str,
-    upstream_branch: &str,
 ) -> Option<String> {
-    let remote = remote::fork_push_remote(repo, workdir, upstream_remote, upstream_branch)?;
+    let remote = remote::fork_push_remote(repo, upstream_remote)?;
 
     let spinner = msg::spinner();
     spinner.start(&format!("Fetching `{}`...", remote));
@@ -504,12 +503,12 @@ fn refresh_gerrit(workdir: &Path, repo: &Repository) {
         let head = repo.head().ok()?;
         let (remote, target_branch) =
             repo::upstream_remote_and_branch(repo, head.name().ok()?).ok()?;
-        let integration = remote::integration_remote(repo, workdir, &remote).ok()?;
-        let remote_type = remote::detect_remote_type(repo, workdir, &integration, &target_branch);
-        if !matches!(remote_type, remote::RemoteType::Gerrit { .. }) {
+        let integration = remote::integration_remote(repo, &remote).ok()?;
+        let remote_type = remote::detect_remote_type(repo, &integration);
+        if remote_type != remote::RemoteType::Gerrit {
             return None;
         }
-        let push = remote::resolve_push_remote(repo, workdir, &integration, &remote_type);
+        let push = remote::resolve_push_remote(repo, &integration, &remote_type);
         Some((gerrit::ssh_server(repo, &push)?, target_branch))
     };
     let Some((server, target_branch)) = gerrit_server() else {

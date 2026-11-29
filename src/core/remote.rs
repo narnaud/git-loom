@@ -12,64 +12,62 @@ use crate::core::{msg, process, trace_log};
 use crate::git;
 
 /// Remote type detected for the push operation.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteType {
     Plain,
     GitHub,
     GitLab,
     AzureDevOps,
-    Gerrit { target_branch: String },
+    Gerrit,
 }
+
+/// Every remote type with the `loom.remoteType` value naming it and the name
+/// the menu shows for it, in the menu's order.
+const REMOTE_TYPES: [(RemoteType, &str, &str); 5] = [
+    (RemoteType::GitHub, "github", "GitHub"),
+    (RemoteType::GitLab, "gitlab", "GitLab"),
+    (RemoteType::AzureDevOps, "azure", "Azure DevOps"),
+    (RemoteType::Gerrit, "gerrit", "Gerrit"),
+    (RemoteType::Plain, "plain", "Plain Git"),
+];
 
 impl RemoteType {
     /// The `loom.remoteType` value naming this type.
-    pub fn config_value(&self) -> &'static str {
-        match self {
-            RemoteType::Plain => "plain",
-            RemoteType::GitHub => "github",
-            RemoteType::GitLab => "gitlab",
-            RemoteType::AzureDevOps => "azure",
-            RemoteType::Gerrit { .. } => "gerrit",
-        }
+    pub fn config_value(self) -> &'static str {
+        REMOTE_TYPES
+            .iter()
+            .find(|(remote_type, ..)| *remote_type == self)
+            .map(|(_, value, _)| *value)
+            .expect("REMOTE_TYPES lists every remote type")
     }
-}
 
-/// The values `loom.remoteType` takes, with the name the menu shows for each.
-const REMOTE_TYPES: [(&str, &str); 5] = [
-    ("github", "GitHub"),
-    ("gitlab", "GitLab"),
-    ("azure", "Azure DevOps"),
-    ("gerrit", "Gerrit"),
-    ("plain", "Plain Git"),
-];
-
-fn parse_remote_type(value: &str, target_branch: &str) -> Option<RemoteType> {
-    Some(match value {
-        "github" => RemoteType::GitHub,
-        "gitlab" => RemoteType::GitLab,
-        "azure" => RemoteType::AzureDevOps,
-        "gerrit" => RemoteType::Gerrit {
-            target_branch: target_branch.to_string(),
-        },
-        "plain" => RemoteType::Plain,
-        _ => return None,
-    })
+    /// The type a `loom.remoteType` value names.
+    fn parse(value: &str) -> Option<Self> {
+        REMOTE_TYPES
+            .iter()
+            .find(|(_, known, _)| *known == value)
+            .map(|(remote_type, ..)| *remote_type)
+    }
 }
 
 /// `key`, else `legacy_key`, its pre-1.0 dashed spelling, read but deliberately
 /// never documented or named in messages.
-fn loom_setting(workdir: &Path, key: &str, legacy_key: &str) -> Option<String> {
+///
+/// Asks `git config`: libgit2 skips `git -c` and `GIT_CONFIG_*` overrides and
+/// `hasconfig:` includes.
+fn loom_setting(repo: &Repository, key: &str, legacy_key: &str) -> Option<String> {
+    let dir = repo.workdir().unwrap_or(repo.path());
     [key, legacy_key].into_iter().find_map(|name| {
-        let value = git::run_git_stdout(workdir, &["config", "--get", name]).ok()?;
+        let value = git::run_git_stdout(dir, &["config", "--get", name]).ok()?;
         Some(value.trim().to_string())
     })
 }
 
 /// The remote type `loom.remoteType` names; an unknown value is warned about
 /// and treated as unset.
-fn configured_remote_type(workdir: &Path, target_branch: &str) -> Option<RemoteType> {
-    let value = loom_setting(workdir, "loom.remoteType", "loom.remote-type")?;
-    let remote_type = parse_remote_type(&value.to_lowercase(), target_branch);
+fn configured_remote_type(repo: &Repository) -> Option<RemoteType> {
+    let value = loom_setting(repo, "loom.remoteType", "loom.remote-type")?;
+    let remote_type = RemoteType::parse(&value.to_lowercase());
     if remote_type.is_none() {
         msg::warn(&format!(
             "Unknown loom.remoteType '{}' — falling back to auto-detection.\n\
@@ -82,21 +80,21 @@ fn configured_remote_type(workdir: &Path, target_branch: &str) -> Option<RemoteT
 
 /// Guess the remote type from `remote`'s URL, then from a Gerrit
 /// `commit-msg` hook; `None` when neither tells.
-fn auto_detect_remote_type(repo: &Repository, remote: &str) -> Option<&'static str> {
+fn auto_detect_remote_type(repo: &Repository, remote: &str) -> Option<RemoteType> {
     if let Ok(remote) = repo.find_remote(remote)
         && let Ok(url) = remote.url()
     {
         if url.contains("github.com") {
-            return Some("github");
+            return Some(RemoteType::GitHub);
         }
         if url.contains("gitlab") {
-            return Some("gitlab");
+            return Some(RemoteType::GitLab);
         }
         if url.contains("dev.azure.com") {
-            return Some("azure");
+            return Some(RemoteType::AzureDevOps);
         }
         if on_gerrit_ssh_port(url) {
-            return Some("gerrit");
+            return Some(RemoteType::Gerrit);
         }
     }
 
@@ -105,24 +103,16 @@ fn auto_detect_remote_type(repo: &Repository, remote: &str) -> Option<&'static s
     if let Ok(content) = std::fs::read_to_string(&hook_path)
         && content.to_lowercase().contains("gerrit")
     {
-        return Some("gerrit");
+        return Some(RemoteType::Gerrit);
     }
     None
 }
 
 /// The remote type without asking or saving anything: config, then
 /// auto-detection, then Plain. For callers that cannot prompt.
-pub fn detect_remote_type(
-    repo: &Repository,
-    workdir: &Path,
-    remote: &str,
-    target_branch: &str,
-) -> RemoteType {
-    configured_remote_type(workdir, target_branch)
-        .or_else(|| {
-            auto_detect_remote_type(repo, remote)
-                .and_then(|value| parse_remote_type(value, target_branch))
-        })
+pub fn detect_remote_type(repo: &Repository, remote: &str) -> RemoteType {
+    configured_remote_type(repo)
+        .or_else(|| auto_detect_remote_type(repo, remote))
         .unwrap_or(RemoteType::Plain)
 }
 
@@ -130,25 +120,23 @@ pub fn detect_remote_type(
 /// auto-detection finds, else the user's pick from every type. A detected or
 /// picked type is saved as `loom.remoteType`, so it is settled once per
 /// repository.
-pub fn resolve_remote_type(
-    repo: &Repository,
-    workdir: &Path,
-    remote: &str,
-    target_branch: &str,
-) -> Result<RemoteType> {
-    if let Some(remote_type) = configured_remote_type(workdir, target_branch) {
+pub fn resolve_remote_type(repo: &Repository, workdir: &Path, remote: &str) -> Result<RemoteType> {
+    if let Some(remote_type) = configured_remote_type(repo) {
         return Ok(remote_type);
     }
-    let value = match auto_detect_remote_type(repo, remote) {
-        Some(value) => value,
+    let remote_type = match auto_detect_remote_type(repo, remote) {
+        Some(remote_type) => remote_type,
         None => ask_remote_type(remote)?,
     };
-    git::run_git(workdir, &["config", "loom.remoteType", value])?;
-    Ok(parse_remote_type(value, target_branch).expect("a known remote type"))
+    git::run_git(
+        workdir,
+        &["config", "loom.remoteType", remote_type.config_value()],
+    )?;
+    Ok(remote_type)
 }
 
 /// Ask which kind of server `remote` is, offering every type.
-fn ask_remote_type(remote: &str) -> Result<&'static str> {
+fn ask_remote_type(remote: &str) -> Result<RemoteType> {
     let picked = msg::select(
         &format!(
             "Which kind of remote is `{}`? (saved as `loom.remoteType`)",
@@ -156,14 +144,14 @@ fn ask_remote_type(remote: &str) -> Result<&'static str> {
         ),
         REMOTE_TYPES
             .iter()
-            .map(|(_, name)| name.to_string())
+            .map(|(.., name)| name.to_string())
             .collect(),
         "set `git config loom.remoteType <github|gitlab|azure|gerrit|plain>`, then re-run",
     )?;
     REMOTE_TYPES
         .iter()
-        .find(|(_, name)| *name == picked)
-        .map(|(value, _)| *value)
+        .find(|(.., name)| *name == picked)
+        .map(|(remote_type, ..)| *remote_type)
         .ok_or_else(|| anyhow!("Unknown remote type `{}`", picked))
 }
 
@@ -247,23 +235,23 @@ pub fn github_fork_parent(workdir: &Path, origin_repo: &str) -> Option<(String, 
 }
 
 /// `loom.pushRemote`, when set.
-fn push_remote_setting(workdir: &Path) -> Option<String> {
-    loom_setting(workdir, "loom.pushRemote", "loom.push-remote").filter(|value| !value.is_empty())
+fn push_remote_setting(repo: &Repository) -> Option<String> {
+    loom_setting(repo, "loom.pushRemote", "loom.push-remote").filter(|value| !value.is_empty())
 }
 
 /// `loom.pushRemote`, when it names an existing remote.
-fn configured_push_remote(repo: &Repository, workdir: &Path) -> Option<String> {
-    push_remote_setting(workdir).filter(|remote| repo.find_remote(remote).is_ok())
+fn configured_push_remote(repo: &Repository) -> Option<String> {
+    push_remote_setting(repo).filter(|remote| repo.find_remote(remote).is_ok())
 }
 
 /// The remote standing for `remote`, the one the integration branch tracks:
 /// itself, or `loom.pushRemote` when that is `.`, a local branch being on no
 /// remote at all.
-pub fn integration_remote(repo: &Repository, workdir: &Path, remote: &str) -> Result<String> {
+pub fn integration_remote(repo: &Repository, remote: &str) -> Result<String> {
     if remote != "." {
         return Ok(remote.to_string());
     }
-    match push_remote_setting(workdir) {
+    match push_remote_setting(repo) {
         Some(push_remote) if repo.find_remote(&push_remote).is_ok() => Ok(push_remote),
         Some(push_remote) => bail!(
             "`loom.pushRemote` is `{}`, which names no remote\n\
@@ -281,13 +269,8 @@ pub fn integration_remote(repo: &Repository, workdir: &Path, remote: &str) -> Re
 /// The remote `loom push` sends to: `loom.pushRemote` if set, else `origin`
 /// when `remote`, the integration remote, is `upstream` (GitHub fork
 /// convention), else `remote`.
-pub fn resolve_push_remote(
-    repo: &Repository,
-    workdir: &Path,
-    remote: &str,
-    remote_type: &RemoteType,
-) -> String {
-    if let Some(push_remote) = configured_push_remote(repo, workdir) {
+pub fn resolve_push_remote(repo: &Repository, remote: &str, remote_type: &RemoteType) -> String {
+    if let Some(push_remote) = configured_push_remote(repo) {
         return push_remote;
     }
     if *remote_type == RemoteType::GitHub
@@ -305,15 +288,10 @@ pub fn resolve_push_remote(
 /// a local upstream with `loom.pushRemote`.
 ///
 /// Returns `None` for the common single-remote setup, where both are the same.
-pub fn fork_push_remote(
-    repo: &Repository,
-    workdir: &Path,
-    remote: &str,
-    target_branch: &str,
-) -> Option<String> {
-    let integration = integration_remote(repo, workdir, remote).ok()?;
-    let remote_type = detect_remote_type(repo, workdir, &integration, target_branch);
-    let push_remote = resolve_push_remote(repo, workdir, &integration, &remote_type);
+pub fn fork_push_remote(repo: &Repository, remote: &str) -> Option<String> {
+    let integration = integration_remote(repo, remote).ok()?;
+    let remote_type = detect_remote_type(repo, &integration);
+    let push_remote = resolve_push_remote(repo, &integration, &remote_type);
     (push_remote != remote).then_some(push_remote)
 }
 
