@@ -54,6 +54,14 @@ enum FoldVariant {
 const TRACK_BRANCH: &str = "_loom-track";
 const COMMAND: &str = "fold";
 
+/// The commit `TRACK_BRANCH` followed through the rebase, deleting the branch
+/// once read.
+fn take_tracked(workdir: &Path) -> Result<String> {
+    let hash = git::rev_parse(workdir, TRACK_BRANCH)?;
+    let _ = git::branch_delete(workdir, TRACK_BRANCH);
+    Ok(hash)
+}
+
 /// `--above <commit>` / `--below <commit>`: the commit the sources land next to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Anchor {
@@ -407,12 +415,7 @@ fn move_commits_and_report(
             repo::describe_commit(workdir, &new_hash)
         )
     };
-    if !parked.is_empty() {
-        message.push_str(&format!(
-            "\n{} now empty, at the base",
-            weave::describe_branches(&parked)
-        ));
-    }
+    message.push_str(&weave::now_empty_suffix(&parked));
     msg::success(&message);
 
     Ok(())
@@ -548,8 +551,7 @@ fn fold_commit_relative(
         outcome,
         &state.rollback.saved_staged_patch,
         || {
-            let new_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-            let _ = git::branch_delete(workdir, TRACK_BRANCH);
+            let new_hash = take_tracked(workdir)?;
             report_moved_relative(
                 workdir,
                 commit_hash,
@@ -594,19 +596,13 @@ fn move_commits_relative_and_report(
         }
     }
 
-    let mut message = format!(
-        "Moved {} commit(s) {} `{}`",
+    msg::success(&format!(
+        "Moved {} commit(s) {} `{}`{}",
         commit_hashes.len(),
         position.as_str(),
-        git::short_hash(target_hash)
-    );
-    if !parked.is_empty() {
-        message.push_str(&format!(
-            "\n{} now empty, at the base",
-            weave::describe_branches(&parked)
-        ));
-    }
-    msg::success(&message);
+        git::short_hash(target_hash),
+        weave::now_empty_suffix(&parked)
+    ));
     Ok(())
 }
 
@@ -618,19 +614,13 @@ fn report_moved_relative(
     new_hash: &str,
     parked: &[String],
 ) {
-    let mut message = format!(
-        "Moved {} {} `{}`",
+    msg::success(&format!(
+        "Moved {} {} `{}`{}",
         repo::describe_rewritten(workdir, commit_hash, new_hash),
         position.as_str(),
-        git::short_hash(target_hash)
-    );
-    if !parked.is_empty() {
-        message.push_str(&format!(
-            "\n{} now empty, at the base",
-            weave::describe_branches(parked)
-        ));
-    }
-    msg::success(&message);
+        git::short_hash(target_hash),
+        weave::now_empty_suffix(parked)
+    ));
 }
 
 fn fold_picker(
@@ -1142,8 +1132,7 @@ fn fold_selected_hunks_to_commit(
     // Phase 2: edit target (new OID tracked via TRACK_BRANCH), add selected
     // hunks. Everything here is phase 1's to undo, so one rollback covers it.
     let plan_phase2 = || -> Result<(git2::Oid, Weave)> {
-        let phase2_target_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-        let _ = git::branch_delete(workdir, TRACK_BRANCH);
+        let phase2_target_hash = take_tracked(workdir)?;
         let phase2_target_oid = git2::Oid::from_str(&phase2_target_hash)?;
 
         // Re-open repo after phase 1 rebase (OIDs changed)
@@ -1692,8 +1681,7 @@ fn fold_files_into_commit(
             Ok(FixupOutcome::Rebased) => {
                 staged.restore();
                 transaction::delete(&git_dir)?;
-                new_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-                let _ = git::branch_delete(workdir, TRACK_BRANCH);
+                new_hash = take_tracked(workdir)?;
             }
             // `loom continue` and `loom abort` own the rest, through the state
             // file the rebase left behind — the patch is in it.
@@ -1718,13 +1706,17 @@ fn fold_files_into_commit(
         }
     }
 
+    report_folded_files(workdir, files.len(), commit_hash, &new_hash);
+    Ok(())
+}
+
+/// Success message for files folded into a commit.
+fn report_folded_files(workdir: &Path, count: usize, commit_hash: &str, new_hash: &str) {
     msg::success(&format!(
         "Folded {} file(s) into {}",
-        files.len(),
-        repo::describe_rewritten(workdir, commit_hash, &new_hash)
+        count,
+        repo::describe_rewritten(workdir, commit_hash, new_hash)
     ));
-
-    Ok(())
 }
 
 /// Take back a failed `git commit`: loom's own staging first, then the user's
@@ -1861,16 +1853,20 @@ fn fold_commit_into_commit(repo: &Repository, source_hash: &str, target_hash: &s
         outcome,
         &loom_state.rollback.saved_staged_patch,
         || {
-            let new_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-            let _ = git::branch_delete(workdir, TRACK_BRANCH);
-            msg::success(&format!(
-                "Folded `{}` into {}",
-                git::short_hash(source_hash),
-                repo::describe_rewritten(workdir, target_hash, &new_hash)
-            ));
+            let new_hash = take_tracked(workdir)?;
+            report_fixup(workdir, source_hash, target_hash, &new_hash);
             Ok(())
         },
     )
+}
+
+/// Success message for a commit folded into another.
+fn report_fixup(workdir: &Path, source_hash: &str, target_hash: &str, new_hash: &str) {
+    msg::success(&format!(
+        "Folded `{}` into {}",
+        git::short_hash(source_hash),
+        repo::describe_rewritten(workdir, target_hash, new_hash)
+    ));
 }
 
 /// Move a commit to a branch (Case 3: Commit + Branch → Move).
@@ -1939,18 +1935,12 @@ fn report_moved(
     new_hash: &str,
     parked: &[String],
 ) {
-    let mut message = format!(
-        "Moved {} to branch `{}`",
+    msg::success(&format!(
+        "Moved {} to branch `{}`{}",
         repo::describe_rewritten(workdir, commit_hash, new_hash),
-        branch_name
-    );
-    if !parked.is_empty() {
-        message.push_str(&format!(
-            "\n{} now empty, at the base",
-            weave::describe_branches(parked)
-        ));
-    }
-    msg::success(&message);
+        branch_name,
+        weave::now_empty_suffix(parked)
+    ));
 }
 
 /// Move one or more commits to the tip of a branch using Weave.
@@ -2340,9 +2330,7 @@ fn fold_commit_file_to_commit(
         let restage = || git::restore_staged_after_rebase(workdir, &saved_worktree.staged);
 
         // Phase 2: resolve the target's new OID via the temp branch.
-        let phase2_target_hash =
-            git::rev_parse(workdir, TRACK_BRANCH).inspect_err(|_| restage())?;
-        let _ = git::branch_delete(workdir, TRACK_BRANCH);
+        let phase2_target_hash = take_tracked(workdir).inspect_err(|_| restage())?;
         let phase2_target_oid =
             git2::Oid::from_str(&phase2_target_hash).inspect_err(|_| restage())?;
 
@@ -2632,12 +2620,7 @@ fn report_uncommitted(commit_hash: &str, emptied: &[String], staged: &[String]) 
             names.join(", ")
         ));
     }
-    if !emptied.is_empty() {
-        message.push_str(&format!(
-            "\n{} now empty, at the base",
-            weave::describe_branches(emptied)
-        ));
-    }
+    message.push_str(&weave::now_empty_suffix(emptied));
     msg::success(&message);
 }
 
@@ -2663,14 +2646,9 @@ pub fn after_continue(
             original_commit_hash,
             files_count,
         } => {
-            let new_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-            let _ = git::branch_delete(workdir, TRACK_BRANCH);
+            let new_hash = take_tracked(workdir)?;
             if skipped_fixups.is_empty() {
-                msg::success(&format!(
-                    "Folded {} file(s) into {}",
-                    files_count,
-                    repo::describe_rewritten(workdir, &original_commit_hash, &new_hash)
-                ));
+                report_folded_files(workdir, files_count, &original_commit_hash, &new_hash);
             } else {
                 msg::warn(&format!(
                     "Folded nothing into {} — your resolution kept it unchanged",
@@ -2682,14 +2660,9 @@ pub fn after_continue(
             source_hash,
             target_hash,
         } => {
-            let new_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-            let _ = git::branch_delete(workdir, TRACK_BRANCH);
+            let new_hash = take_tracked(workdir)?;
             if skipped_fixups.is_empty() {
-                msg::success(&format!(
-                    "Folded `{}` into {}",
-                    git::short_hash(&source_hash),
-                    repo::describe_rewritten(workdir, &target_hash, &new_hash)
-                ));
+                report_fixup(workdir, &source_hash, &target_hash, &new_hash);
             } else {
                 msg::warn(&format!(
                     "Folded nothing of `{}` into {} — your resolution kept it unchanged, \
@@ -2741,8 +2714,7 @@ pub fn after_continue(
             above,
             parked,
         } => {
-            let new_hash = git::rev_parse(workdir, TRACK_BRANCH)?;
-            let _ = git::branch_delete(workdir, TRACK_BRANCH);
+            let new_hash = take_tracked(workdir)?;
             let position = if above {
                 Position::Above
             } else {

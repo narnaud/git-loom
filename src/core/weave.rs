@@ -1314,6 +1314,15 @@ pub fn describe_branches(names: &[String]) -> String {
     }
 }
 
+/// The line a success message ends with to name the branches it left empty,
+/// none when it left none.
+pub fn now_empty_suffix(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("\n{} now empty, at the base", describe_branches(names))
+}
+
 #[derive(Debug)]
 struct FirstParentEntry {
     oid: Oid,

@@ -357,14 +357,11 @@ pub fn after_continue(
 
 /// Report the drop, naming the branches it left empty.
 fn report_dropped(ctx: &DropContext) {
-    let mut message = format!("Dropped commit `{}`", git::short_hash(&ctx.commit_hash));
-    if !ctx.emptied_branches.is_empty() {
-        message.push_str(&format!(
-            "\n{} now empty, at the base",
-            weave::describe_branches(&ctx.emptied_branches)
-        ));
-    }
-    msg::success(&message);
+    msg::success(&format!(
+        "Dropped commit `{}`{}",
+        git::short_hash(&ctx.commit_hash),
+        weave::now_empty_suffix(&ctx.emptied_branches)
+    ));
 }
 
 /// Drop a branch: remove all its commits, unweave merge topology, delete the ref.
