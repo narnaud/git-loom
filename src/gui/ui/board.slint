@@ -1,13 +1,12 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Piece, PieceKind, BoardLine, Strand, Remote, DragRole, Beside } from "types.slint";
+import { Piece, PieceKind, Edge, Zone, Remote, DragRole } from "types.slint";
 import { Icon, IconKind } from "icons.slint";
 import { Grip, Landing } from "controls.slint";
 
 // The name of a branch, as the pieces heading something write it.
 component Name inherits Text {
     color: Theme.text;
-    font-size: 13px;
     font-weight: 700;
     vertical-alignment: center;
 }
@@ -15,7 +14,6 @@ component Name inherits Text {
 // What a piece holds, at its far end.
 component Hint inherits Text {
     color: Theme.dim;
-    font-size: 11px;
     vertical-alignment: center;
 }
 
@@ -64,211 +62,103 @@ component Tint inherits Rectangle {
         : transparent;
 }
 
-// A piece of the board, drawn for what it is in the rectangle it was given:
-// a name starts at its left edge.
-component PieceVisual inherits Rectangle {
+// A dot on a line: a ring where the line starts, a bead at a commit.
+component Node inherits Rectangle {
+    in property <bool> ring;
+    in property <color> ink;
+    // What it is set off against.
+    in property <color> ground;
+    in property <length> size: 12px;
+
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+    border-width: self.ring ? 2.5px : 2px;
+    border-color: self.ring ? self.ink : self.ground;
+    background: self.ring ? self.ground : self.ink;
+}
+
+// The line of a piece: as high as its text and the room around it, and no
+// lower than the chevron some have.
+component Line inherits HorizontalLayout {
     in property <Piece> data;
-    in property <bool> hovered;
+    // A drag let go here lands on the piece.
+    in property <bool> onto;
 
     callback toggle();
 
-    property <bool> onto: data.landing != "";
+    min-height: 30px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    padding-left: data.kind == PieceKind.card ? 10px : 0;
+    padding-right: data.kind == PieceKind.card || data.kind == PieceKind.tag ? 5px : 0;
+    spacing: data.kind == PieceKind.tag ? 8px : 10px;
 
-    // What a drag carries is lifted off the board.
-    opacity: data.role == DragRole.source ? 0.55 : 1;
-
-    // ── A commit: one line, its files under it once open ──
-    if data.kind == PieceKind.card: Rectangle {
-        border-radius: 7px;
-        border-width: data.selected ? 2px : 1px;
-        border-color: data.selected ? Theme.accent : root.hovered ? Theme.dim : Theme.card-edge;
-        background: root.onto ? Theme.card.mix(Theme.added, 0.7)
-            : data.role == DragRole.target ? Theme.card.mix(Theme.added, 0.9)
-            : Theme.card;
-
-        HorizontalLayout {
-            x: 0;
-            y: 0;
-            height: data.line;
-            padding-left: 10px;
-            padding-right: 5px;
-            spacing: 10px;
-
-            Text {
-                text: data.sid;
-                color: Theme.dim;
-                font-family: Theme.mono-family;
-                font-size: 12px;
-                vertical-alignment: center;
-            }
-
-            Text {
-                text: data.text;
-                color: Theme.text;
-                font-size: 13px;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-
-            // In place of what it holds, which leaves its subject the room.
-            if root.onto: VerticalLayout {
-                alignment: center;
-
-                Landing {
-                    text: data.landing;
-                }
-            }
-            if !root.onto: Hint {
-                text: data.hint;
-            }
-
-            if data.expandable: Fold {
-                open: data.expanded;
-                toggle => {
-                    root.toggle();
-                }
-            }
-        }
+    if data.kind != PieceKind.card: Name {
+        text: data.title;
+        overflow: data.kind == PieceKind.base ? clip : elide;
     }
 
-    // Clear of the name, which starts at the left edge.
-    if data.kind == PieceKind.tag || data.kind == PieceKind.base: Tint {
-        x: -6px;
-        width: parent.width + 6px;
-        selected: data.selected;
-        hovered: root.hovered;
-        role: data.role;
-        landing: root.onto;
+    if data.kind == PieceKind.tag && data.remote != Remote.none: Icon {
+        kind: data.remote == Remote.synced ? IconKind.check : data.remote == Remote.different ? IconKind.up : IconKind.cross;
+        ink: data.remote == Remote.synced ? Theme.added : data.remote == Remote.different ? Theme.warn : Theme.removed;
     }
-    if data.kind == PieceKind.chip: Tint {
-        x: 4px;
-        width: parent.width - 8px;
-        selected: data.selected;
-        hovered: root.hovered;
-        role: data.role;
-        landing: root.onto;
+    if data.kind == PieceKind.tag: Rectangle {
+        horizontal-stretch: 1;
     }
 
-    // ── A branch name, heading its frame ──
-    if data.kind == PieceKind.tag: HorizontalLayout {
-        padding-right: 5px;
-        spacing: 8px;
-
-        Name {
-            text: data.title;
-            overflow: elide;
-        }
-
-        if data.remote != Remote.none: Icon {
-            kind: data.remote == Remote.synced ? IconKind.check : data.remote == Remote.different ? IconKind.up : IconKind.cross;
-            ink: data.remote == Remote.synced ? Theme.added : data.remote == Remote.different ? Theme.warn : Theme.removed;
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-
-        if root.onto: VerticalLayout {
-            alignment: center;
-
-            Landing {
-                text: data.landing;
-            }
-        }
-        if !root.onto: Hint {
-            text: data.hint;
-        }
-
-        if data.expandable: Fold {
-            open: data.expanded;
-            toggle => {
-                root.toggle();
-            }
-        }
+    // Of a commit: its own, or the one the base stands on.
+    if data.kind == PieceKind.card || data.kind == PieceKind.base: Text {
+        text: data.sid;
+        color: Theme.dim;
+        font-family: Theme.mono-family;
+        vertical-alignment: center;
+    }
+    if data.kind == PieceKind.card || data.kind == PieceKind.base: Text {
+        text: data.text;
+        color: data.kind == PieceKind.card ? Theme.text : Theme.dim;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
     }
 
-    // ── A file of an open commit ──
-    if data.kind == PieceKind.chip: HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 6px;
+    // In place of what it holds, which leaves its subject the room.
+    if root.onto: VerticalLayout {
+        alignment: center;
 
-        Text {
-            width: 12px;
-            text: data.status;
-            color: Theme.added;
-            font-family: Theme.mono-family;
-            font-size: 12px;
-            vertical-alignment: center;
-        }
-
-        Text {
-            text: data.text;
-            color: Theme.text;
-            font-size: 12px;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
+        Landing {
+            text: data.landing;
         }
     }
-
-    // ── The integration branch, heading its line ──
-    if data.kind == PieceKind.tip: HorizontalLayout {
-        Name {
-            text: data.title;
-            overflow: elide;
-        }
+    if !root.onto && data.hint != "": Hint {
+        text: data.hint;
+        color: data.kind == PieceKind.base ? Theme.warn : Theme.dim;
     }
 
-    // ── The upstream, and the commit the line stands on ──
-    if data.kind == PieceKind.base: HorizontalLayout {
-        spacing: 10px;
-
-        Name {
-            text: data.title;
-        }
-
-        Text {
-            text: data.sid;
-            color: Theme.dim;
-            font-family: Theme.mono-family;
-            font-size: 12px;
-            vertical-alignment: center;
-        }
-
-        Text {
-            text: data.text;
-            color: Theme.dim;
-            font-size: 12px;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-
-        if data.hint != "": Hint {
-            text: data.hint;
-            color: Theme.warn;
+    if data.expandable: Fold {
+        open: data.expanded;
+        toggle => {
+            root.toggle();
         }
     }
 }
 
-// The board's pane: what `gui/board.rs` laid out, drawn where it put it.
+// The board's pane: the pieces `gui/board.rs` lists, one under the other,
+// each as high as what it reads.
 export component BoardView inherits Rectangle {
     in property <[Piece]> pieces;
-    in property <[BoardLine]> lines;
-    in property <length> board-width;
-    in property <length> board-height;
-    // How wide the pane is, which the board is laid out to fill.
-    out property <length> room: scroll.visible-width;
-    // Where the board is scrolled to: the pane's top left corner shows
-    // (-content-x, -content-y) of it.
-    out property <length> content-x: scroll.content-x;
-    out property <length> content-y: scroll.content-y;
-    // A drag is going on, and where it would put a commit beside a card.
     in property <bool> dragging;
-    in property <Beside> beside;
+    // The pointer of a drag, once it has moved, and where it is in the
+    // window.
+    in property <bool> pointing;
+    in property <length> pointer-x;
+    in property <length> pointer-y;
+    // All of a card is beside it, over it from its upper half: a move by
+    // click has no fold to make room for.
+    in property <bool> between;
+    // The narrowest it reads at.
+    out property <length> least: root.gutter + root.frame-least + root.margin;
 
-    callback resized(room: length);
     // The piece standing for `row` is to open, or to close.
     callback toggled(row: int);
     // The left button went down on the piece standing for `row`.
@@ -283,8 +173,10 @@ export component BoardView inherits Rectangle {
     callback dragged(x: length, y: length);
     callback dropped();
     callback drag-cancelled();
-    // It scrolled, so what is under the pointer changed.
-    callback scrolled();
+    // The pointer of a drag came to `zone` of the piece standing for `row`,
+    // `inside` it or in the room beside it; it left that piece.
+    callback pointed(row: int, zone: Zone, inside: bool);
+    callback unpointed(row: int);
 
     // Scroll by the turn of a wheel, as far as the board goes.
     public function scroll-by(dx: length, dy: length) {
@@ -292,9 +184,17 @@ export component BoardView inherits Rectangle {
         scroll.content-y = Math.max(scroll.visible-height - scroll.content-height, Math.min(0px, scroll.content-y + dy));
     }
 
+    // Keep what stands for `row` in view: its piece hears it. Only a row on
+    // the board: a request no piece hears waits for whichever comes to stand
+    // for that row.
+    public function reveal(row: int) {
+        root.wanted = row;
+        root.asked += 1;
+    }
+
     // Scroll no further than it takes to show what lies from `y` down to
     // `y + h` of the board; what is taller than the pane, from its top.
-    public function reveal(y: length, h: length) {
+    function show(y: length, h: length) {
         if y < -scroll.content-y || h + 32px > scroll.visible-height {
             scroll.content-y = Math.max(scroll.visible-height - scroll.content-height, -Math.max(0px, y - 16px));
         } else if y + h > scroll.visible-height - scroll.content-y {
@@ -302,113 +202,354 @@ export component BoardView inherits Rectangle {
         }
     }
 
-    changed room => {
-        root.resized(root.room);
+    property <int> wanted: -1;
+    // Until the piece standing for `wanted` hears it: one standing for that
+    // row later, as the rows above it change, was not asked.
+    property <int> asked;
+    // A piece built with `asked` already set asks again once built: its
+    // `changed` never sees the first.
+    property <bool> again;
+
+    changed again => {
+        if root.again {
+            root.again = false;
+            root.asked += 1;
+        }
     }
-    changed content-x => {
-        root.scrolled();
-    }
-    changed content-y => {
-        root.scrolled();
-    }
+
+    // Around the board, and left of its frames, where the integration line
+    // runs.
+    property <length> margin: 16px;
+    property <length> gutter: 42px;
+    property <length> trunk: 22px;
+    // What a frame needs to read, and what it stops gaining from.
+    property <length> frame-least: 23rem;
+    property <length> frame-most: 46rem;
+    // In a frame, left of its names and cards, where its thread runs.
+    property <length> inset: 32px;
+    property <length> thread: 16px;
+
+    // The pointer of a drag over the pane, and where on the board.
+    property <bool> over: root.pointing
+        && root.pointer-x >= self.absolute-position.x && root.pointer-x < self.absolute-position.x + self.width
+        && root.pointer-y >= self.absolute-position.y && root.pointer-y < self.absolute-position.y + self.height;
+    property <length> at-x: root.pointer-x - self.absolute-position.x - scroll.content-x;
+    property <length> at-y: root.pointer-y - self.absolute-position.y - scroll.content-y;
 
     background: Theme.board;
     clip: true;
 
     scroll := ScrollView {
-        content-width: Math.max(root.board-width, self.visible-width);
-        content-height: Math.max(root.board-height, self.visible-height);
+        content-width: Math.max(self.visible-width, root.least);
+        content-height: Math.max(self.visible-height, column.preferred-height);
 
-        for line in root.lines: Rectangle {
-            property <color> ink: line.color >= 0 ? Theme.dots[Math.mod(line.color, Theme.dots.length)]
-                : line.strand == Strand.thread ? Theme.trunk
-                : Theme.graph;
-            // What a node is set off against: a branch's are in its frame.
-            property <color> ground: line.color < 0 ? Theme.board : Theme.frame;
-            property <bool> frame: line.strand == Strand.frame;
-            property <bool> ring: line.strand == Strand.ring;
-            property <bool> node: self.ring || line.strand == Strand.bead;
-            // A frame is round where its stack starts and ends.
-            property <length> top-radius: self.frame ? (line.first ? 10px : 0) : line.w / 2;
-            property <length> bottom-radius: self.frame ? (line.last ? 10px : 0) : line.w / 2;
-            // Joined frames share the line between them.
-            property <length> lap: self.frame && !line.first ? 1px : 0;
+        column := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: scroll.content-width;
+            height: self.preferred-height;
+            padding-top: 12px;
+            padding-bottom: 16px;
 
-            x: line.x;
-            y: line.y - self.lap;
-            width: line.w;
-            height: line.h + self.lap;
-            border-top-left-radius: self.top-radius;
-            border-top-right-radius: self.top-radius;
-            border-bottom-right-radius: self.bottom-radius;
-            border-bottom-left-radius: self.bottom-radius;
-            border-width: self.frame ? 1px : self.ring ? 2.5px : self.node ? 2px : 0;
-            border-color: self.frame ? Theme.frame-edge : self.ring ? self.ink : self.ground;
-            background: self.frame ? Theme.frame : self.ring ? self.ground : self.ink;
-        }
+            for piece in root.pieces: row := Rectangle {
+                property <bool> card: piece.kind == PieceKind.card;
+                property <bool> framed: piece.color >= 0;
+                property <color> ink: Theme.dots[Math.mod(Math.max(0, piece.color), Theme.dots.length)];
+                // The room over it: between two cards, and over the names
+                // of a frame. Under it, at the end of a frame; then under
+                // its block.
+                property <length> room-over: self.card ? (self.framed ? 4px : piece.top == Edge.inside ? 6px : 0)
+                    : self.framed && piece.top != Edge.inside ? 4px : 0;
+                property <length> room-under: !self.framed || piece.bottom == Edge.inside ? 0 : self.card ? 8px : 4px;
+                property <length> gap: piece.bottom == Edge.end && piece.kind != PieceKind.base ? 10px : 0;
+                property <length> frame-width: Math.min(root.frame-most, self.width - root.gutter - root.margin);
+                // Where the line it is on meets it: the middle of its own.
+                property <length> level: grip.y + line.height / 2;
+                property <bool> onto: piece.landing != "" && piece.zone == Zone.on;
 
-        // A file is placed after its card, so over it: it takes the pointer
-        // there.
-        for piece in root.pieces: Grip {
-            x: piece.x;
-            y: piece.y;
-            width: piece.w;
-            height: piece.h;
-            dragging: root.dragging;
+                // Where the pointer of a drag is on it. A card takes the
+                // room around it too, and a commit goes beside it from its
+                // edges; anything else takes the pointer on it.
+                property <length> down: root.at-y - self.y;
+                property <bool> across: root.at-x >= grip.x && root.at-x < grip.x + grip.width;
+                property <bool> inside: self.down >= grip.y && self.down < grip.y + grip.height;
+                property <bool> near: self.card && self.down >= 0 && self.down < self.height;
+                property <length> edge: root.between ? grip.height / 2 : 6px;
+                property <Zone> zone: !self.card ? Zone.on
+                    : self.down < grip.y + self.edge ? Zone.over
+                    : self.down >= grip.y + grip.height - self.edge ? Zone.under
+                    : Zone.on;
+                // Nothing with no pointer on it; else the zone, and whether
+                // inside: one value, so one change says both.
+                property <int> hit: !root.over || piece.row < 0 || !self.across || !(self.inside || self.near) ? 0
+                    : (self.zone == Zone.over ? 1 : self.zone == Zone.on ? 2 : 3) + (self.inside ? 3 : 0);
+                property <int> asked: root.wanted == piece.row ? root.asked : 0;
 
-            press(control, shift) => {
-                root.pressed(piece.row, control, shift);
-            }
-            release => {
-                root.released(piece.row);
-            }
-            menu(x, y) => {
-                root.menu-asked(piece.row, x, y);
-            }
-            lift => {
-                root.lifted(piece.row);
-            }
-            drag(x, y) => {
-                root.dragged(x, y);
-            }
-            drop => {
-                root.dropped();
-            }
-            cancel => {
-                root.drag-cancelled();
-            }
-            wheel(dx, dy) => {
-                root.scroll-by(dx, dy);
-            }
-            // Not when the second press started a drag.
-            double-clicked => {
-                if !self.lifted {
-                    root.toggled(piece.row);
+                init => {
+                    if self.asked != 0 {
+                        root.again = true;
+                    }
                 }
-            }
-
-            PieceVisual {
-                data: piece;
-                hovered: parent.has-hover && !root.dragging;
-                toggle => {
-                    root.toggled(piece.row);
+                changed hit => {
+                    if self.hit != 0 {
+                        root.pointed(piece.row, self.zone, self.inside);
+                    } else {
+                        root.unpointed(piece.row);
+                    }
                 }
-            }
-        }
+                changed asked => {
+                    if self.asked != 0 {
+                        root.show(self.y + grip.y, grip.height);
+                        root.asked = 0;
+                    }
+                }
 
-        // Over every piece: drawn with the card it is beside, the card
-        // under it would cover it.
-        if root.beside.shown: Rectangle {
-            x: root.beside.x;
-            y: root.beside.y;
-            width: root.beside.w;
-            height: root.beside.h;
-            background: Theme.accent;
+                height: self.room-over + inner.preferred-height + self.room-under + self.gap;
 
-            Landing {
-                x: parent.width - self.width - 8px;
-                y: (parent.height - self.height) / 2;
-                text: root.beside.label;
+                // The integration line, from the ring at its tip to the dot
+                // at its base.
+                Rectangle {
+                    x: root.trunk - 1px;
+                    y: piece.kind == PieceKind.tip ? row.level : 0;
+                    width: 2px;
+                    height: piece.kind == PieceKind.tip ? parent.height - row.level
+                        : piece.kind == PieceKind.base ? row.level
+                        : parent.height;
+                    background: Theme.trunk;
+                }
+
+                // Its part of the frame of its stack, round where the stack
+                // starts and ends: the rest is cut off.
+                if row.framed: Rectangle {
+                    x: root.gutter;
+                    y: 0;
+                    width: row.frame-width;
+                    height: parent.height - row.gap;
+                    clip: true;
+
+                    Rectangle {
+                        y: piece.top == Edge.end ? 0 : -10px;
+                        height: parent.height + (piece.top == Edge.end ? 0 : 10px) + (piece.bottom == Edge.end ? 0 : 10px);
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.frame-edge;
+                        background: Theme.frame;
+                    }
+
+                    // Joined frames share the line between them.
+                    if piece.top == Edge.joint: Rectangle {
+                        y: 0;
+                        height: 1px;
+                        background: Theme.frame-edge;
+                    }
+                }
+
+                // The thread of its stack, each stretch in the color of the
+                // piece over it.
+                if piece.above >= 0: Rectangle {
+                    x: root.gutter + root.thread - 1px;
+                    y: 0;
+                    width: 2px;
+                    height: row.level;
+                    background: Theme.dots[Math.mod(piece.above, Theme.dots.length)];
+                }
+                if piece.below: Rectangle {
+                    x: root.gutter + root.thread - 1px;
+                    y: row.level;
+                    width: 2px;
+                    height: parent.height - row.level;
+                    background: row.ink;
+                }
+
+                // On the integration line: its two ends, a commit no branch
+                // owns, the merge weaving a stack in.
+                if !row.framed || piece.woven: Node {
+                    x: root.trunk - self.width / 2;
+                    y: row.level - self.height / 2;
+                    ring: piece.kind == PieceKind.tip;
+                    size: piece.kind == PieceKind.base ? 14px : 12px;
+                    ink: Theme.graph;
+                    ground: Theme.board;
+                }
+                if row.framed: Node {
+                    x: root.gutter + root.thread - self.width / 2;
+                    y: row.level - self.height / 2;
+                    ring: !row.card;
+                    ink: row.ink;
+                    ground: Theme.frame;
+                }
+
+                grip := Grip {
+                    x: root.gutter + (row.framed ? root.inset : 0);
+                    y: row.room-over;
+                    width: row.frame-width - (row.framed ? root.inset + 8px : 0);
+                    height: inner.preferred-height;
+                    // What a drag carries is lifted off the board.
+                    opacity: piece.role == DragRole.source ? 0.55 : 1;
+                    dragging: root.dragging;
+
+                    press(control, shift) => {
+                        root.pressed(piece.row, control, shift);
+                    }
+                    release => {
+                        root.released(piece.row);
+                    }
+                    menu(x, y) => {
+                        root.menu-asked(piece.row, x, y);
+                    }
+                    lift => {
+                        root.lifted(piece.row);
+                    }
+                    drag(x, y) => {
+                        root.dragged(x, y);
+                    }
+                    drop => {
+                        root.dropped();
+                    }
+                    cancel => {
+                        root.drag-cancelled();
+                    }
+                    wheel(dx, dy) => {
+                        root.scroll-by(dx, dy);
+                    }
+                    // Not when the second press started a drag.
+                    double-clicked => {
+                        if !self.lifted {
+                            root.toggled(piece.row);
+                        }
+                    }
+
+                    if row.card: Rectangle {
+                        border-radius: 7px;
+                        border-width: piece.selected ? 2px : 1px;
+                        border-color: piece.selected ? Theme.accent : grip.has-hover && !root.dragging ? Theme.dim : Theme.card-edge;
+                        background: row.onto ? Theme.card.mix(Theme.added, 0.7)
+                            : piece.role == DragRole.target ? Theme.card.mix(Theme.added, 0.9)
+                            : Theme.card;
+                    }
+                    // Clear of the name, which starts at the left edge.
+                    if piece.kind == PieceKind.tag || piece.kind == PieceKind.base: Tint {
+                        x: -6px;
+                        width: parent.width + 6px;
+                        selected: piece.selected;
+                        hovered: grip.has-hover && !root.dragging;
+                        role: piece.role;
+                        landing: row.onto;
+                    }
+
+                    inner := VerticalLayout {
+                        line := Line {
+                            data: piece;
+                            onto: row.onto;
+                            toggle => {
+                                root.toggled(piece.row);
+                            }
+                        }
+
+                        // A file takes the pointer over its card.
+                        for file in piece.files: chip := Grip {
+                            property <int> asked: root.wanted == file.row ? root.asked : 0;
+
+                            init => {
+                                if self.asked != 0 {
+                                    root.again = true;
+                                }
+                            }
+
+                            changed asked => {
+                                if self.asked != 0 {
+                                    root.show(row.y + grip.y + self.y, self.height);
+                                    root.asked = 0;
+                                }
+                            }
+
+                            opacity: file.role == DragRole.source ? 0.55 : 1;
+                            dragging: root.dragging;
+
+                            press(control, shift) => {
+                                root.pressed(file.row, control, shift);
+                            }
+                            release => {
+                                root.released(file.row);
+                            }
+                            menu(x, y) => {
+                                root.menu-asked(file.row, x, y);
+                            }
+                            lift => {
+                                root.lifted(file.row);
+                            }
+                            drag(x, y) => {
+                                root.dragged(x, y);
+                            }
+                            drop => {
+                                root.dropped();
+                            }
+                            cancel => {
+                                root.drag-cancelled();
+                            }
+                            wheel(dx, dy) => {
+                                root.scroll-by(dx, dy);
+                            }
+
+                            Tint {
+                                x: 4px;
+                                width: parent.width - 8px;
+                                selected: file.selected;
+                                hovered: chip.has-hover && !root.dragging;
+                                role: file.role;
+                            }
+
+                            HorizontalLayout {
+                                padding: 4px;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: file.status;
+                                    color: Theme.added;
+                                    font-family: Theme.mono-family;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: file.text;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+
+                        // Under the last file of a card.
+                        if piece.files.length > 0: Rectangle {
+                            height: 6px;
+                        }
+                    }
+                }
+
+                // Where a commit dragged goes beside the card, in the room
+                // over it or under it, and what it does there. With no room
+                // over it, on its top edge: the room above is another
+                // piece's.
+                if piece.landing != "" && piece.zone != Zone.on: Rectangle {
+                    x: grip.x;
+                    y: piece.zone == Zone.under ? grip.y + grip.height + 3px
+                        : row.room-over > 0 ? row.room-over / 2 - 1px
+                        : -1px;
+                    width: grip.width;
+                    height: 2px;
+                    background: Theme.accent;
+
+                    // No lower than its row: the piece under it is drawn
+                    // over what goes past.
+                    Landing {
+                        x: parent.width - self.width - 8px;
+                        y: Math.min((parent.height - self.height) / 2, row.height - parent.y - self.height);
+                        text: piece.landing;
+                    }
+                }
             }
         }
     }

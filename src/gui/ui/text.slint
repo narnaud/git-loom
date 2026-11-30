@@ -22,7 +22,7 @@ export component TextView inherits Rectangle {
 
     // `lines` lines on, or back when negative, within the text.
     public function scroll-lines(lines: int) {
-        root.scroll-by(lines * 18px);
+        root.scroll-by(lines * root.line-height);
     }
 
     // `pages` pages on, or back when negative, within the text.
@@ -39,8 +39,9 @@ export component TextView inherits Rectangle {
         visible: false;
         text: "0000000000";
         font-family: Theme.mono-family;
-        font-size: 13px;
     }
+
+    property <length> line-height: probe.preferred-height + 4px;
 
     list := ListView {
         // A row reports the width of its layout's content to the list, which
@@ -49,7 +50,7 @@ export component TextView inherits Rectangle {
         for line in root.lines: HorizontalLayout {
             Rectangle {
                 min-width: Math.max(text.preferred-width + (line.kind == TextKind.failed-command ? failed.preferred-width : 0), root.columns * probe.preferred-width / 10) + 24px;
-                height: 18px;
+                height: root.line-height;
                 background: line.kind == TextKind.added ? Theme.added-bg
                     : line.kind == TextKind.removed ? Theme.removed-bg
                     : line.kind == TextKind.hunk-header || line.kind == TextKind.failed-command ? Theme.hover
@@ -59,7 +60,6 @@ export component TextView inherits Rectangle {
                     x: 10px;
                     text: line.text;
                     font-family: Theme.mono-family;
-                    font-size: 13px;
                     font-weight: line.kind == TextKind.file-header || line.kind == TextKind.command ? 700 : 400;
                     vertical-alignment: center;
                     color: line.kind == TextKind.added || line.kind == TextKind.success ? Theme.added
@@ -75,7 +75,6 @@ export component TextView inherits Rectangle {
                     x: text.x + text.preferred-width;
                     text: " FAILED";
                     font-family: Theme.mono-family;
-                    font-size: 13px;
                     font-weight: 700;
                     vertical-alignment: center;
                     color: Theme.removed;

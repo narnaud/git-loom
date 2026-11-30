@@ -27,6 +27,12 @@ export component InspectorView inherits Rectangle {
 
     background: Theme.background;
 
+    // A line of text, to size a button by.
+    sample := Text {
+        visible: false;
+        text: "X";
+    }
+
     if root.title == "": Text {
         x: 14px;
         width: parent.width - 28px;
@@ -43,33 +49,39 @@ export component InspectorView inherits Rectangle {
 
         VerticalLayout {
             Rectangle {
-                height: 40px;
+                vertical-stretch: 0;
                 background: Theme.panel;
 
-                Text {
-                    x: 14px;
-                    width: parent.width - 28px;
-                    height: parent.height;
-                    text: root.title;
-                    color: Theme.text;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+
+                    Text {
+                        text: root.title;
+                        color: Theme.text;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
 
             // As many columns of them as fit.
             if root.actions.length > 0: Rectangle {
-                property <int> columns: Math.max(1, Math.floor((self.width - 20px) / 140px));
+                property <int> columns: Math.max(1, Math.floor((self.width - 20px) / 12rem));
                 property <length> cell: (self.width - 20px) / self.columns;
+                // A button, and the room under it.
+                property <length> step: sample.preferred-height + 16px;
 
-                height: Math.ceil(root.actions.length / self.columns) * 32px + 6px;
+                height: Math.ceil(root.actions.length / self.columns) * self.step + 6px;
                 background: Theme.panel;
 
                 for action[i] in root.actions: ToolButton {
                     x: 10px + Math.mod(i, parent.columns) * parent.cell;
-                    y: Math.floor(i / parent.columns) * 32px;
+                    y: Math.floor(i / parent.columns) * parent.step;
                     width: parent.cell - 6px;
+                    height: parent.step - 6px;
                     outlined: true;
                     text: action.title;
                     enabled: action.enabled && !root.busy;
@@ -85,6 +97,7 @@ export component InspectorView inherits Rectangle {
             }
 
             diff-view := TextView {
+                vertical-stretch: 1;
                 lines: root.diff;
                 columns: root.columns;
             }

@@ -7,8 +7,9 @@ use crate::core::repo::{CommitInfo, FileChange, RemoteStatus, RepoInfo};
 use crate::core::shortid::IdAllocator;
 use crate::core::test_helpers::{TestRepo, base_info, branch, commit};
 use crate::core::ui::{self, Answer, Cancelled, PromptKind};
-use crate::gui::board::{LineKind, PieceKind};
+use crate::gui::board::{Edge, PieceKind};
 use crate::gui::commands::Cmd;
+use crate::gui::drag::{Hit, Zone};
 use crate::session::paused::test_support::repo_with_a_paused_drop;
 use crate::session::watch::repo_stamp;
 
@@ -87,6 +88,16 @@ fn snapshot_in(info: RepoInfo, cwd_prefix: &str) -> Snapshot {
 
 pub(crate) fn state() -> State {
     state_of(info())
+}
+
+/// The pointer of a drag on what stands for the row reading `text`.
+pub(crate) fn on(state: &State, text: &str) -> Option<Hit> {
+    let hit = Hit {
+        row: row(state, text),
+        zone: Zone::On,
+        inside: true,
+    };
+    Some(hit)
 }
 
 /// Index of the row that reads `text`: a path, a branch name, a message.
@@ -192,21 +203,9 @@ fn the_board_places_the_repository_it_opened_on() {
 fn the_board_is_bare_while_an_operation_is_paused() {
     let (repo, _) = repo_with_a_paused_drop();
 
-    let mut state = repo.in_dir(State::load).unwrap();
-    state.set_room(800.0);
+    let state = repo.in_dir(State::load).unwrap();
 
     assert_eq!(state.board(), &Board::default());
-}
-
-#[test]
-fn the_board_is_laid_out_again_for_the_room_its_pane_has() {
-    let mut state = state();
-    let narrow = state.board().width;
-
-    state.set_room(600.0);
-
-    assert_eq!(state.board().width, 600.0);
-    assert!(narrow < 600.0, "{narrow}");
 }
 
 #[test]
@@ -220,8 +219,8 @@ fn a_commit_opens_onto_its_files_and_closes_again() {
     assert!(state.rows[commit].expanded);
     assert!(shows(&state, "x.rs") && shows(&state, "y.rs"));
     assert!(!shows(&state, "z.rs"), "another commit's");
-    let chips = state.board().pieces.iter();
-    assert_eq!(chips.filter(|p| p.kind == PieceKind::Chip).count(), 2);
+    let listed = state.board().pieces.iter().map(|piece| piece.files.len());
+    assert_eq!(listed.sum::<usize>(), 2);
 
     state.row_toggled(commit);
 
@@ -325,36 +324,17 @@ fn a_stack_keeps_a_frame_and_a_color_for_each_branch_closed_or_not() {
         ..base_info()
     };
     let mut state = state_of(stacked);
-    let frames = |state: &State| -> Vec<(LineKind, Option<usize>)> {
-        let lines = state.board().lines.iter();
-        let frames = lines.filter(|line| matches!(line.kind, LineKind::Frame { .. }));
-        frames.map(|frame| (frame.kind, frame.color)).collect()
+    // Where each frame starts, and its color.
+    let frames = |state: &State| -> Vec<(Edge, Option<usize>)> {
+        let pieces = state.board().pieces.iter();
+        let heads = pieces.filter(|piece| piece.color.is_some() && piece.top != Edge::Inside);
+        heads.map(|piece| (piece.top, piece.color)).collect()
     };
     let open = frames(&state);
-    assert_eq!(
-        open,
-        [
-            (
-                LineKind::Frame {
-                    first: true,
-                    last: false
-                },
-                Some(0)
-            ),
-            (
-                LineKind::Frame {
-                    first: false,
-                    last: true
-                },
-                Some(1)
-            ),
-        ]
-    );
+    assert_eq!(open, [(Edge::End, Some(0)), (Edge::Joint, Some(1))]);
     let merges = |state: &State| {
-        let lines = state.board().lines.iter();
-        let beads = lines.filter(|line| line.kind == LineKind::Bead && line.color.is_none());
-        // The base is a bead of the trunk too.
-        beads.count() - 1
+        let pieces = state.board().pieces.iter();
+        pieces.filter(|piece| piece.woven).count()
     };
     assert_eq!(merges(&state), 1);
 
@@ -423,7 +403,7 @@ fn nothing_is_selected_when_the_window_opens() {
     let state = state();
 
     assert!(selected(&state).is_empty());
-    assert_eq!(state.cursor_rect(), None);
+    assert_eq!(state.cursor_on_board(), None);
 }
 
 #[test]
@@ -692,7 +672,7 @@ fn escape_selects_nothing_and_remembers_where_the_selection_was() {
 
     state.clear_selection();
     assert!(selected(&state).is_empty());
-    assert_eq!(state.cursor_rect(), None, "nothing to keep in view");
+    assert_eq!(state.cursor_on_board(), None, "nothing to keep in view");
 
     state.move_cursor(true);
     assert_eq!(selected(&state), ["On a"]);
@@ -703,11 +683,15 @@ fn the_window_is_told_where_the_selection_was_last_put() {
     let mut state = state();
     select(&mut state, "Loose", &["On a"]);
 
-    let rect = state.cursor_rect().unwrap();
+    assert_eq!(state.cursor_on_board(), Some(row(&state, "On a")));
 
-    let on_a = row(&state, "On a");
-    let piece = state.board().pieces.iter().find(|p| p.row == Some(on_a));
-    assert_eq!(rect, piece.unwrap().rect);
+    state.row_toggled(row(&state, "On a"));
+    select(&mut state, "z.rs", &[]);
+    assert_eq!(
+        state.cursor_on_board(),
+        Some(row(&state, "z.rs")),
+        "a file of an open card"
+    );
 }
 
 #[test]
@@ -716,7 +700,7 @@ fn the_window_is_told_which_local_file_the_selection_was_last_put_on() {
 
     select(&mut state, "a.rs", &["new.rs"]);
     assert_eq!(state.cursor_change(), Some(2));
-    assert_eq!(state.cursor_rect(), None, "which is not on the board");
+    assert_eq!(state.cursor_on_board(), None, "which is not on the board");
 
     state.clear_selection();
     assert_eq!(state.cursor_change(), None, "nothing to keep in view");
@@ -726,7 +710,7 @@ fn the_window_is_told_which_local_file_the_selection_was_last_put_on() {
 
     select(&mut state, "On a", &[]);
     assert_eq!(state.cursor_change(), None);
-    assert!(state.cursor_rect().is_some());
+    assert!(state.cursor_on_board().is_some());
 }
 
 /// As in the TUI: the arrow keys go on from where they were.

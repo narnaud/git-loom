@@ -34,22 +34,23 @@ export component ChangesView inherits Rectangle {
     // The command `id` of a button.
     callback command(id: int);
 
-    property <length> line-height: 26px;
-
     // Scroll no further than it takes to show the file at `index`.
     public function reveal(index: int) {
-        if index * root.line-height < -list.content-y {
-            list.content-y = -index * root.line-height;
-        } else if (index + 1) * root.line-height > list.visible-height - list.content-y {
-            list.content-y = list.visible-height - (index + 1) * root.line-height;
-        }
+        list.ensure-row-visible(index, ScrollBehavior.instant);
     }
 
     background: Theme.panel;
 
+    // A status letter, to measure one by.
+    letter := Text {
+        visible: false;
+        text: "M";
+        font-family: Theme.mono-family;
+    }
+
     VerticalLayout {
         Rectangle {
-            height: 40px;
+            vertical-stretch: 0;
             background: root.local.landing != "" ? Theme.target-hover
                 : root.local.role == DragRole.target ? Theme.target
                 : root.local.selected ? Theme.selection
@@ -88,8 +89,8 @@ export component ChangesView inherits Rectangle {
             }
 
             HorizontalLayout {
+                padding: 12px;
                 padding-left: 14px;
-                padding-right: 12px;
                 spacing: 8px;
 
                 Text {
@@ -111,7 +112,6 @@ export component ChangesView inherits Rectangle {
                 if root.local.landing == "": Text {
                     text: root.local.hint;
                     color: Theme.dim;
-                    font-size: 11px;
                     vertical-alignment: center;
                 }
             }
@@ -140,7 +140,6 @@ export component ChangesView inherits Rectangle {
             vertical-stretch: 1;
 
             for change in root.changes: area := Grip {
-                height: root.line-height;
                 // What a drag carries is lifted off the list.
                 opacity: change.role == DragRole.source ? 0.55 : 1;
                 dragging: root.dragging;
@@ -180,33 +179,32 @@ export component ChangesView inherits Rectangle {
                 }
 
                 HorizontalLayout {
+                    padding: 5px;
                     padding-left: 14px;
                     padding-right: 10px;
                     spacing: 8px;
 
                     // The two status letters, or the mark standing for both.
                     Rectangle {
-                        width: 18px;
+                        width: 2 * letter.preferred-width + 4px;
 
                         // A letter each, side by side as `loom status` prints them.
                         if change.kind == ChangeKind.tracked: HorizontalLayout {
                             alignment: start;
 
                             Text {
-                                width: 7px;
+                                width: letter.preferred-width;
                                 text: change.staged;
                                 color: Theme.added;
                                 font-family: Theme.mono-family;
-                                font-size: 12px;
                                 vertical-alignment: center;
                             }
 
                             Text {
-                                width: 7px;
+                                width: letter.preferred-width;
                                 text: change.unstaged;
                                 color: Theme.removed;
                                 font-family: Theme.mono-family;
-                                font-size: 12px;
                                 vertical-alignment: center;
                             }
                         }
@@ -214,13 +212,12 @@ export component ChangesView inherits Rectangle {
                             text: "!!";
                             color: Theme.removed;
                             font-family: Theme.mono-family;
-                            font-size: 12px;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
                         if change.kind == ChangeKind.untracked: Icon {
                             // Under the middle of two letters.
-                            x: 1px;
+                            x: letter.preferred-width - self.width / 2;
                             kind: IconKind.asterisk;
                             ink: Theme.dim;
                         }
@@ -229,7 +226,6 @@ export component ChangesView inherits Rectangle {
                     Text {
                         text: change.path;
                         color: change.kind == ChangeKind.conflicted ? Theme.removed : Theme.text;
-                        font-size: 12px;
                         font-weight: change.kind == ChangeKind.conflicted ? 700 : 400;
                         vertical-alignment: center;
                         overflow: elide;

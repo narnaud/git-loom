@@ -10,9 +10,8 @@ use slint::platform::Key;
 use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
 
 use crate::gui::commands::Cmd;
-use crate::gui::drag::Spot;
 use crate::gui::hunks::HunkPick;
-use crate::gui::model::{self, model_of, update_model};
+use crate::gui::model::{self, model_of, update_model, update_pieces};
 use crate::gui::state::{Reader, State};
 use crate::gui::ui::{AppWindow, Theme};
 
@@ -94,8 +93,6 @@ impl Gui {
     /// Route the window's callbacks to the state, each followed by a sync.
     fn connect(self: &Rc<Self>, window: &AppWindow) {
         let gui = self.clone();
-        window.on_board_resized(move |room| gui.update(|state| state.set_room(room)));
-        let gui = self.clone();
         window.on_board_toggled(move |row| {
             if let Ok(row) = usize::try_from(row) {
                 gui.update(|state| state.row_toggled(row));
@@ -140,15 +137,9 @@ impl Gui {
             }
         });
         let gui = self.clone();
-        window.on_drag_moved(move |x, y, on_board, on_changes| {
-            let spot = if on_board {
-                Spot::Board { x, y }
-            } else if on_changes {
-                Spot::LocalChanges
-            } else {
-                Spot::Elsewhere
-            };
-            gui.update_drag(|state| state.dragged_over(spot));
+        window.on_drag_over(move |row, zone, inside| {
+            let hit = model::hit(row, zone, inside);
+            gui.update_drag(|state| state.dragged_over(hit));
         });
         let gui = self.clone();
         window.on_drag_dropped(move || gui.update(State::drag_dropped));
@@ -258,8 +249,8 @@ impl Gui {
             if let Some(index) = state.cursor_change() {
                 window.invoke_reveal_in_changes(index as i32);
             }
-            if let Some(rect) = state.cursor_rect() {
-                window.invoke_reveal_on_board(rect.y, rect.h);
+            if let Some(row) = state.cursor_on_board() {
+                window.invoke_reveal_on_board(row as i32);
             }
         }
         handled
@@ -297,12 +288,6 @@ impl Gui {
         });
         window.set_paused(state.paused().is_some());
         sync_drag(&window, &state);
-        let board = state.board();
-        update_model(&window.get_lines(), model::lines(board), |lines| {
-            window.set_lines(lines)
-        });
-        window.set_board_width(board.width);
-        window.set_board_height(board.height);
 
         window.set_busy(state.busy());
         let (level, status) = state.status();
@@ -441,13 +426,14 @@ fn sync_drag(window: &AppWindow, state: &State) {
     update_model(&window.get_changes(), model::changes(state), |changes| {
         window.set_changes(changes)
     });
-    update_model(&window.get_pieces(), model::pieces(state), |pieces| {
+    update_pieces(&window.get_pieces(), model::pieces(state), |pieces| {
         window.set_pieces(pieces)
     });
-    window.set_dragging(state.drag().is_some());
-    window.set_aiming(state.drag().is_some_and(|drag| !drag.held()));
+    let drag = state.drag();
+    window.set_dragging(drag.is_some());
+    window.set_aiming(drag.is_some_and(|drag| !drag.held()));
+    window.set_between(drag.is_some_and(|drag| drag.beside_only()));
     window.set_carried(model::carried(state).into());
-    window.set_beside(model::beside(state));
 }
 
 /// Do what the key `text` asks of the selection; false when it is not one of

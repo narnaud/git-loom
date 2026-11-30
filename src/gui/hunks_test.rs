@@ -6,9 +6,9 @@ use crate::core::staging;
 use crate::core::test_helpers::TestRepo;
 use crate::core::test_helpers::oid;
 use crate::gui::commands::Cmd;
-use crate::gui::drag::{Role, Spot};
+use crate::gui::drag::{Hit, Role};
 use crate::gui::model;
-use crate::gui::state::tests::{row, select, state, tick_until};
+use crate::gui::state::tests::{on, row, select, state, tick_until};
 use crate::gui::ui::TextKind;
 use crate::session::action::LogEntry;
 use crate::session::snapshot::CommitDest;
@@ -544,9 +544,7 @@ fn the_hunks_kept_to_fold_go_into_the_commit_clicked_next() {
         "where the hunk kept comes from"
     );
     assert_eq!(role(&state, "b.rs"), Role::None);
-    let loose = &state.board().pieces[piece_of(&state, "Loose")].rect;
-    let (x, y) = (loose.x + 1.0, loose.y + loose.h / 2.0);
-    state.dragged_over(Spot::Board { x, y });
+    state.dragged_over(on(&state, "Loose"));
     let mut picked = vec![file("a.rs", &["one", "two"]), file("b.rs", &["three"])];
     picked[0].hunks[1].selected = true;
     assert_eq!(
@@ -565,24 +563,20 @@ fn the_hunks_kept_to_fold_go_into_the_commit_clicked_next() {
 #[test]
 fn the_hunks_of_a_commit_go_into_a_card_or_back_to_the_local_changes() {
     let read = [file("a.rs", &["one", "two"])];
-    let fold = |spot: fn(&State) -> Spot| {
+    let fold = |onto: &str| {
         let (mut state, source) = folding("On a", vec![file("a.rs", &["one", "two"])], Vec::new());
         state.hunk_toggled(1);
         assert_eq!(state.confirm_pick(), None);
-        state.dragged_over(spot(&state));
+        let hit: Option<Hit> = on(&state, onto);
+        state.dragged_over(hit);
         (state.click(), source)
-    };
-    let loose = |state: &State| {
-        let rect = &state.board().pieces[piece_of(state, "Loose")].rect;
-        let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
-        Spot::Board { x, y }
     };
     let hunks = |into: Option<&str>, source: &str| {
         let from = hunk_select::fingerprint(source, into, &read);
         Some(HunkArgs::new(vec!["a.rs:2".to_string()], Some(from)))
     };
 
-    let (action, source) = fold(loose);
+    let (action, source) = fold("Loose");
     let target = oid(0x01).to_string();
     assert_eq!(
         action,
@@ -592,7 +586,7 @@ fn the_hunks_of_a_commit_go_into_a_card_or_back_to_the_local_changes() {
             hunks: hunks(Some(&target), &source),
         })
     );
-    let (action, source) = fold(|_| Spot::LocalChanges);
+    let (action, source) = fold("local changes");
     assert_eq!(
         action,
         Some(Action::Fold {
@@ -621,11 +615,4 @@ fn a_fold_of_hunks_ended_before_its_click_ends_as_its_picker_would() {
     assert_eq!(state.status(), (Level::Plain, "fold cancelled".to_string()));
     let lines = &state.log().last().unwrap().lines;
     assert_eq!(lines, &[(Level::Warn, "Cancelled".to_string())]);
-}
-
-/// The index of the piece standing for the row reading `text`.
-fn piece_of(state: &State, text: &str) -> usize {
-    let index = row(state, text);
-    let pieces = &state.board().pieces;
-    pieces.iter().position(|p| p.row == Some(index)).unwrap()
 }

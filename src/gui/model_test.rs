@@ -2,8 +2,7 @@ use super::*;
 use crate::core::repo::{FileChange, RepoInfo};
 use crate::core::test_helpers::{base_info, branch};
 use crate::core::ui::Level;
-use crate::gui::drag::Spot;
-use crate::gui::state::tests::{info, row, select, state, state_in, state_of};
+use crate::gui::state::tests::{info, on, row, select, state, state_in, state_of};
 use crate::session::snapshot::CommitDest;
 
 #[test]
@@ -61,15 +60,8 @@ fn a_drag_marks_what_it_carries_where_it_can_land_and_where_it_would() {
     let loose = row(&state, "Loose");
     state.row_pressed(loose, false, false);
     assert!(state.drag_started(loose));
-    state.dragged_over(Spot::LocalChanges);
+    state.dragged_over(on(&state, "local changes"));
 
-    let piece = |state: &State, text: &str| {
-        let index = row(state, text) as i32;
-        pieces(state)
-            .into_iter()
-            .find(|piece| piece.row == index)
-            .unwrap()
-    };
     assert_eq!(piece(&state, "Loose").role, DragRole::Source);
     let on_a = piece(&state, "On a");
     assert_eq!((on_a.role, on_a.landing.as_str()), (DragRole::Target, ""));
@@ -83,29 +75,86 @@ fn a_drag_marks_what_it_carries_where_it_can_land_and_where_it_would() {
         format!("{}  Loose  →  UNCOMMIT", state.rows()[loose].sid)
     );
 
-    state.dragged_over(Spot::Board {
-        x: on_a.x + 1.0,
-        y: on_a.y + 1.0,
-    });
-    let line = beside(&state);
-    assert_eq!((line.shown, line.label.as_str()), (true, "MOVE HERE"));
-    assert!(line.y < on_a.y, "in the gap over the card");
-    assert_eq!(piece(&state, "On a").landing, "", "not onto it");
+    state.dragged_over(on(&state, "On a"));
+    let on_a = piece(&state, "On a");
+    assert_eq!((on_a.landing.as_str(), on_a.zone), ("AMEND", ui::Zone::On));
     assert_eq!(local_changes(&state).landing, "");
 
-    state.dragged_over(Spot::Elsewhere);
-    assert!(!beside(&state).shown);
+    state.dragged_over(None);
+    assert_eq!(piece(&state, "On a").landing, "");
     assert_eq!(
         carried(&state),
         format!("{}  Loose", state.rows()[loose].sid)
     );
 }
 
-fn find<'a>(pieces: &'a [Piece], reading: &str) -> &'a Piece {
+/// The window draws that line in the room the piece saying it has over or
+/// under it: the room between two cards is the lower one's.
+#[test]
+fn a_commit_going_beside_a_card_is_said_over_it_or_under_the_last_of_its_branch() {
+    let mut state = state();
+    let loose = row(&state, "Loose");
+    state.row_pressed(loose, false, false);
+    assert!(state.drag_started(loose));
+    let beside = |state: &mut State, text: &str, zone: Zone| {
+        let row = row(state, text);
+        let inside = true;
+        state.dragged_over(Some(Hit { row, zone, inside }));
+        let pieces = pieces(state).into_iter();
+        let said = pieces.filter(|(piece, _)| !piece.landing.is_empty());
+        let said = said.map(|(piece, _)| (piece.text.to_string(), piece.zone));
+        said.collect::<Vec<_>>()
+    };
+    let (over, under) = (ui::Zone::Over, ui::Zone::Under);
+
+    assert_eq!(
+        beside(&mut state, "First on b", Zone::Over),
+        [("First on b".to_string(), over)]
+    );
+    assert_eq!(
+        beside(&mut state, "Second on b", Zone::Under),
+        [("First on b".to_string(), over)],
+        "one place, said one way"
+    );
+    assert_eq!(
+        beside(&mut state, "First on b", Zone::Under),
+        [("First on b".to_string(), under)]
+    );
+}
+
+#[test]
+fn what_the_window_finds_under_a_drag_is_a_piece_or_nothing() {
+    let found = hit(3, ui::Zone::Under, false);
+    let wanted = Hit {
+        row: 3,
+        zone: Zone::Under,
+        inside: false,
+    };
+    assert_eq!(found, Some(wanted));
+    assert_eq!(hit(-1, ui::Zone::On, false), None);
+}
+
+/// The piece standing for the row reading `text`.
+fn piece(state: &State, text: &str) -> Piece {
+    let index = row(state, text) as i32;
+    let mut pieces = pieces(state).into_iter();
+    let found = pieces.find(|(piece, _)| piece.row == index);
+    found.unwrap_or_else(|| panic!("no piece reads {text}")).0
+}
+
+fn find<'a>(pieces: &'a [(Piece, Vec<Chip>)], reading: &str) -> &'a Piece {
     let found = pieces
         .iter()
-        .find(|p| p.title == reading || p.text == reading);
-    found.unwrap_or_else(|| panic!("no piece reads {reading}"))
+        .find(|(p, _)| p.title == reading || p.text == reading);
+    &found
+        .unwrap_or_else(|| panic!("no piece reads {reading}"))
+        .0
+}
+
+fn find_chip<'a>(pieces: &'a [(Piece, Vec<Chip>)], path: &str) -> &'a Chip {
+    let mut chips = pieces.iter().flat_map(|(_, files)| files);
+    let found = chips.find(|chip| chip.text == path);
+    found.unwrap_or_else(|| panic!("no file reads {path}"))
 }
 
 #[test]
@@ -177,35 +226,34 @@ fn the_tag_of_a_branch_owning_no_commit_says_so_and_does_not_open() {
     assert!(!tag.expandable);
 }
 
-/// The window draws a card's own line `line` high, whatever the card holds
-/// under it.
 #[test]
-fn an_open_card_keeps_the_line_it_had_closed() {
+fn an_open_card_lists_the_files_of_its_commit() {
     let mut state = state();
-    let closed = find(&pieces(&state), "Second on b").clone();
-    assert!(closed.expandable && !closed.expanded);
-    assert_eq!(closed.line, closed.h);
+    let closed = pieces(&state);
+    assert!(closed.iter().all(|(_, files)| files.is_empty()));
 
     state.row_toggled(row(&state, "Second on b"));
     let pieces = pieces(&state);
-    let open = find(&pieces, "Second on b");
 
-    assert!(open.expanded);
-    assert_eq!(open.line, closed.line);
-    assert!(open.h > open.line);
+    let open = pieces.iter().find(|(piece, _)| piece.text == "Second on b");
+    let (card, files) = open.unwrap();
+    assert!(card.expanded);
+    let paths: Vec<&str> = files.iter().map(|chip| chip.text.as_str()).collect();
+    assert_eq!(paths, ["x.rs", "y.rs"]);
 }
 
 #[test]
 fn a_chip_reads_the_status_and_the_path_of_a_file_of_its_commit() {
     let mut state = state();
     state.row_toggled(row(&state, "Second on b"));
+    select(&mut state, "y.rs", &[]);
     let pieces = pieces(&state);
 
-    let chip = find(&pieces, "y.rs");
+    let chip = find_chip(&pieces, "y.rs");
 
-    assert_eq!((chip.kind, chip.status.as_str()), (Kind::Chip, "M"));
-    assert!(!chip.expandable);
-    assert_eq!(chip.line, chip.h);
+    assert_eq!((chip.status.as_str(), chip.selected), ("M", true));
+    assert_eq!(chip.row, row(&state, "y.rs") as i32);
+    assert!(!find_chip(&pieces, "x.rs").selected);
 }
 
 /// As `loom status` writes paths from where it runs (Spec 001).
@@ -216,7 +264,7 @@ fn a_chip_reads_its_path_from_the_directory_the_window_started_in() {
 
     let pieces = pieces(&state);
 
-    assert_eq!(find(&pieces, "../z.rs").kind, Kind::Chip);
+    assert_eq!(find_chip(&pieces, "../z.rs").status, "M");
 }
 
 #[test]
@@ -266,39 +314,53 @@ fn the_base_says_how_many_commits_are_new_upstream() {
 }
 
 #[test]
-fn a_piece_is_where_the_board_placed_it() {
+fn a_piece_says_how_the_board_has_it_stand_among_the_others() {
     let state = state();
 
     let pieces = pieces(&state);
 
-    let placed = &state.board().pieces;
-    assert_eq!(pieces.len(), placed.len());
-    for (piece, placed) in pieces.iter().zip(placed) {
-        let rect = placed.rect;
-        assert_eq!(
-            (piece.x, piece.y, piece.w, piece.h),
-            (rect.x, rect.y, rect.w, rect.h)
-        );
-    }
+    assert_eq!(pieces.len(), state.board().pieces.len(), "in its order");
+    let (end, inside) = (ui::Edge::End, ui::Edge::Inside);
+    let loose = find(&pieces, "Loose");
+    assert_eq!((loose.color, loose.above, loose.below), (-1, -1, false));
+    assert_eq!((loose.top, loose.bottom), (end, end));
+    let tag = find(&pieces, "feature-b");
+    assert_eq!((tag.color, tag.above, tag.below), (0, -1, true));
+    assert_eq!((tag.top, tag.bottom, tag.woven), (end, inside, true));
+    let last = find(&pieces, "First on b");
+    assert_eq!((last.color, last.above, last.below), (0, 0, false));
+    assert_eq!((last.top, last.bottom, last.woven), (inside, end, false));
+    assert_eq!(find(&pieces, "feature-a").color, 1);
 }
 
 #[test]
-fn a_line_carries_its_strand_its_color_and_where_it_is_in_its_stack() {
-    let state = state_of(info());
+fn the_pieces_of_a_board_of_as_many_keep_their_model_and_those_of_their_files() {
+    let mut state = state();
+    state.row_toggled(row(&state, "Second on b"));
+    let mut installed = None;
+    update_pieces(&model_of(Vec::new()), pieces(&state), |new| {
+        installed = Some(new)
+    });
+    let model = installed.expect("a model for another count of pieces");
+    let card = |model: &ModelRc<Piece>| {
+        let mut pieces = model.iter();
+        pieces.find(|piece| piece.text == "Second on b").unwrap()
+    };
+    let files = card(&model).files;
+    assert_eq!(files.row_count(), 2);
 
-    let lines = lines(state.board());
+    select(&mut state, "y.rs", &[]);
+    update_pieces(&model, pieces(&state), |_| panic!("as many pieces"));
 
-    let trunk = &lines[0];
-    assert_eq!((trunk.strand, trunk.color), (Strand::Thread, -1));
-    let frames: Vec<&BoardLine> = lines.iter().filter(|l| l.strand == Strand::Frame).collect();
-    assert_eq!(frames.len(), 2);
-    assert_eq!((frames[0].color, frames[1].color), (0, 1));
-    assert!(
-        frames.iter().all(|f| f.first && f.last),
-        "neither is stacked"
-    );
-    let rings = lines.iter().filter(|l| l.strand == Strand::Ring).count();
-    assert_eq!(rings, 3, "the tip and the two branch names");
+    assert!(card(&model).files == files, "the model the window drew");
+    let selected: Vec<bool> = files.iter().map(|chip| chip.selected).collect();
+    assert_eq!(selected, [false, true]);
+
+    select(&mut state, "Second on b", &[]);
+    update_pieces(&model, pieces(&state), |_| panic!("as many pieces"));
+
+    assert!(card(&model).selected);
+    assert!(card(&model).files == files);
 }
 
 #[test]
@@ -337,8 +399,8 @@ fn a_piece_says_whether_its_row_is_selected() {
 
     let selected: Vec<&str> = pieces
         .iter()
-        .filter(|piece| piece.selected)
-        .map(|piece| piece.title.as_str())
+        .filter(|(piece, _)| piece.selected)
+        .map(|(piece, _)| piece.title.as_str())
         .collect();
     assert_eq!(selected, ["feature-b", "feature-a"]);
 }
