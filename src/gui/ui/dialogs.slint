@@ -80,6 +80,14 @@ export component DialogView inherits Rectangle {
 
     Backdrop { }
 
+    // A line of text, to size a choice by.
+    sample := Text {
+        visible: false;
+        text: "X";
+    }
+
+    property <length> choice-height: sample.preferred-height + 12px;
+
     keys := FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape {
@@ -109,7 +117,7 @@ export component DialogView inherits Rectangle {
         Panel {
             x: (parent.width - self.width) / 2;
             y: Math.max(20px, (parent.height - self.height) / 2);
-            width: Math.min(560px, parent.width - 40px);
+            width: Math.min(46rem, parent.width - 40px);
             height: Math.min(content.preferred-height, parent.height - 40px);
 
             content := VerticalLayout {
@@ -126,7 +134,6 @@ export component DialogView inherits Rectangle {
                 Text {
                     text: root.dialog.body;
                     color: Theme.text;
-                    font-size: 14px;
                     font-weight: 600;
                     wrap: word-wrap;
                 }
@@ -135,7 +142,7 @@ export component DialogView inherits Rectangle {
                 // the buttons out of the window.
                 if root.dialog.detail != "": ScrollView {
                     preferred-height: detail.preferred-height;
-                    min-height: Math.min(self.preferred-height, 60px);
+                    min-height: Math.min(self.preferred-height, 5rem);
                     content-height: detail.preferred-height;
 
                     detail := Text {
@@ -168,8 +175,8 @@ export component DialogView inherits Rectangle {
                     // keys move it.
                     property <int> shown: root.current;
                     // Shorter at need, as the detail, to keep the buttons in.
-                    preferred-height: Math.min(300px, root.dialog.choices.length * 28px + 4px);
-                    min-height: Math.min(self.preferred-height, 88px);
+                    preferred-height: Math.min(25rem, root.dialog.choices.length * root.choice-height + 4px);
+                    min-height: Math.min(self.preferred-height, 3 * root.choice-height + 4px);
                     init => {
                         self.ensure-row-visible(self.shown, ScrollBehavior.instant);
                     }
@@ -178,7 +185,7 @@ export component DialogView inherits Rectangle {
                     }
 
                     for choice[i] in root.dialog.choices: Rectangle {
-                        height: 28px;
+                        height: root.choice-height;
                         border-radius: 4px;
                         background: choice.heading ? transparent
                             : !root.dialog.multi && i == root.current ? Theme.selection
@@ -228,7 +235,7 @@ export component DialogView inherits Rectangle {
 
                 line := LineEdit {
                     visible: root.dialog.input == DialogInput.line;
-                    height: self.visible ? 32px : 0;
+                    height: self.visible ? self.preferred-height : 0;
                     placeholder-text: root.dialog.placeholder;
                     accepted => {
                         root.submit();
@@ -237,7 +244,7 @@ export component DialogView inherits Rectangle {
 
                 area := TextEdit {
                     visible: root.dialog.input == DialogInput.text;
-                    height: self.visible ? 160px : 0;
+                    height: self.visible ? 13rem : 0;
                     font-family: Theme.mono-family;
                     wrap: word-wrap;
                     placeholder-text: root.dialog.placeholder;
@@ -320,7 +327,7 @@ export component ReaderView inherits Rectangle {
         Panel {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: Math.min(1000px, parent.width - 60px);
+            width: Math.min(84rem, parent.width - 60px);
             height: parent.height - 60px;
 
             VerticalLayout {
@@ -330,7 +337,6 @@ export component ReaderView inherits Rectangle {
                 Text {
                     text: root.title;
                     color: Theme.text;
-                    font-size: 15px;
                     font-weight: 700;
                 }
 

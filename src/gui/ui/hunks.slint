@@ -75,16 +75,14 @@ export component HunkPicker inherits Rectangle {
         hunks.content-y = 0;
     }
 
-    property <length> file-height: 26px;
-
     // Scroll the files no further than it takes to show the one shown.
     changed current => {
-        if root.current * root.file-height < -file-list.content-y {
-            file-list.content-y = -root.current * root.file-height;
-        } else if (root.current + 1) * root.file-height > file-list.visible-height - file-list.content-y {
-            file-list.content-y = file-list.visible-height - (root.current + 1) * root.file-height;
-        }
+        file-list.ensure-row-visible(root.current, ScrollBehavior.instant);
     }
+
+    // A line of a hunk, and a character of it.
+    property <length> line-height: probe.preferred-height + 4px;
+    property <length> letter: probe.preferred-width / 10;
 
     background: Theme.background;
 
@@ -96,7 +94,6 @@ export component HunkPicker inherits Rectangle {
         visible: false;
         text: "0000000000";
         font-family: Theme.mono-family;
-        font-size: 13px;
     }
 
     keys := FocusScope {
@@ -126,10 +123,11 @@ export component HunkPicker inherits Rectangle {
 
         VerticalLayout {
             Rectangle {
-                height: 44px;
+                vertical-stretch: 0;
                 background: Theme.panel;
 
                 HorizontalLayout {
+                    padding: 14px;
                     padding-left: 16px;
                     padding-right: 16px;
                     spacing: 12px;
@@ -137,7 +135,6 @@ export component HunkPicker inherits Rectangle {
                     Text {
                         text: root.picking.title;
                         color: Theme.text;
-                        font-size: 15px;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
@@ -162,12 +159,11 @@ export component HunkPicker inherits Rectangle {
                 vertical-stretch: 1;
 
                 Rectangle {
-                    width: 260px;
+                    width: 22rem;
                     background: Theme.panel;
 
                     file-list := ListView {
                         for file[i] in root.files: area := TouchArea {
-                            height: root.file-height;
                             clicked => {
                                 root.file-picked(i);
                             }
@@ -180,6 +176,7 @@ export component HunkPicker inherits Rectangle {
                             }
 
                             HorizontalLayout {
+                                padding: 5px;
                                 padding-left: 14px;
                                 padding-right: 10px;
                                 spacing: 8px;
@@ -193,31 +190,29 @@ export component HunkPicker inherits Rectangle {
                                 }
 
                                 Rectangle {
-                                    width: 18px;
+                                    width: 2 * root.letter + 4px;
 
                                     if file.kind == ChangeKind.tracked: HorizontalLayout {
                                         alignment: start;
 
                                         Text {
-                                            width: 7px;
+                                            width: root.letter;
                                             text: file.staged;
                                             color: Theme.added;
                                             font-family: Theme.mono-family;
-                                            font-size: 12px;
                                             vertical-alignment: center;
                                         }
 
                                         Text {
-                                            width: 7px;
+                                            width: root.letter;
                                             text: file.unstaged;
                                             color: Theme.removed;
                                             font-family: Theme.mono-family;
-                                            font-size: 12px;
                                             vertical-alignment: center;
                                         }
                                     }
                                     if file.kind == ChangeKind.untracked: Icon {
-                                        x: 1px;
+                                        x: root.letter - self.width / 2;
                                         kind: IconKind.asterisk;
                                         ink: Theme.dim;
                                     }
@@ -226,7 +221,6 @@ export component HunkPicker inherits Rectangle {
                                 Text {
                                     text: file.path;
                                     color: Theme.text;
-                                    font-size: 12px;
                                     vertical-alignment: center;
                                     overflow: elide;
                                     horizontal-stretch: 1;
@@ -249,7 +243,7 @@ export component HunkPicker inherits Rectangle {
                     for line in root.lines: HorizontalLayout {
                         Rectangle {
                             min-width: Math.max(text.preferred-width, root.columns * probe.preferred-width / 10) + 48px;
-                            height: line.first ? 26px : 18px;
+                            height: line.first ? root.line-height + 8px : root.line-height;
                             background: line.first ? Theme.panel
                                 : !line.kept ? transparent
                                 : line.kind == TextKind.added ? Theme.added-bg
@@ -274,7 +268,6 @@ export component HunkPicker inherits Rectangle {
                                 x: 34px;
                                 text: line.text;
                                 font-family: Theme.mono-family;
-                                font-size: 13px;
                                 vertical-alignment: center;
                                 opacity: line.kept ? 1 : 0.5;
                                 color: line.kind == TextKind.added ? Theme.added
@@ -293,7 +286,7 @@ export component HunkPicker inherits Rectangle {
             }
 
             Rectangle {
-                height: 52px;
+                vertical-stretch: 0;
                 background: Theme.panel;
 
                 HorizontalLayout {

@@ -2,7 +2,7 @@
 
 import { Button, Palette, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
+import { DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
@@ -10,7 +10,7 @@ import { ToolButton } from "controls.slint";
 import { DialogView, ReaderView } from "dialogs.slint";
 import { HunkPicker } from "hunks.slint";
 
-export { Theme, Beside, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, BoardLine, Strand, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
+export { Theme, DragRole, LocalChanges, ChangeKind, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, HunkLine }
 
 export component AppWindow inherits Window {
     // The directory of the working tree.
@@ -32,16 +32,14 @@ export component AppWindow inherits Window {
 
     // The board, which has nothing on it while an operation is paused.
     in property <[Piece]> pieces;
-    in property <[BoardLine]> lines;
-    in property <length> board-width;
-    in property <length> board-height;
 
     // Pieces are being dragged, or wait for a click to say where they go
     // (`aiming`): what they are, and what they do where the pointer is.
+    // `between`: they only go beside a card, from anywhere on it.
     in property <bool> dragging;
     in property <bool> aiming;
+    in property <bool> between;
     in property <string> carried;
-    in property <Beside> beside;
 
     // The inspector: what it names, empty for nothing, the commands the
     // selection takes, and its diff.
@@ -78,7 +76,6 @@ export component AppWindow inherits Window {
     in property <[HunkLine]> hunk-lines;
     in property <int> hunk-columns;
 
-    callback board-resized(room: length);
     callback board-toggled(row: int);
     // The left button went down on a line of the local changes or a piece
     // of the board.
@@ -89,11 +86,11 @@ export component AppWindow inherits Window {
     callback row-released(row: int);
     // A line of the local changes pane was double-clicked.
     callback row-double-clicked(row: int);
-    // The pointer went off it with the button down, then dragged to `x`, `y`
-    // of the board when over it, or over the local changes; the drag was let
-    // go, or taken away.
+    // The pointer went off it with the button down, then dragged to `zone`
+    // of what stands for `row`, `inside` it or in the room beside it, -1
+    // for nothing that takes it; the drag was let go, or taken away.
     callback drag-lifted(row: int);
-    callback drag-moved(x: length, y: length, on-board: bool, on-changes: bool);
+    callback drag-over(row: int, zone: Zone, inside: bool);
     callback drag-dropped();
     callback drag-cancelled();
     // A left click while pieces wait for one.
@@ -123,8 +120,8 @@ export component AppWindow inherits Window {
         changes-pane.reveal(index);
     }
 
-    public function reveal-on-board(y: length, h: length) {
-        board.reveal(y, h);
+    public function reveal-on-board(row: int) {
+        board.reveal(row);
     }
 
     public function diff-to-top() {
@@ -171,10 +168,39 @@ export component AppWindow inherits Window {
     property <length> drag-x;
     property <length> drag-y;
     property <bool> tracked;
+    // The row a drag's pointer is at, which the pieces say one by one: one
+    // left clears it only while it is still the one.
+    property <int> pointed: -1;
+    property <int> landing;
+    property <int> landed;
+    property <bool> by-click;
+    // Anywhere over the local changes pane stands for them all.
+    property <bool> over-changes: root.dragging && root.tracked && root.local-changes.row >= 0
+        && root.drag-x >= changes-pane.absolute-position.x && root.drag-x < changes-pane.absolute-position.x + changes-pane.width
+        && root.drag-y >= changes-pane.absolute-position.y && root.drag-y < changes-pane.absolute-position.y + changes-pane.height;
 
     changed dragging => {
         if !root.dragging {
             root.tracked = false;
+        }
+    }
+    changed over-changes => {
+        if root.over-changes {
+            root.point(root.local-changes.row, Zone.on, true);
+        } else {
+            root.unpoint(root.local-changes.row);
+        }
+    }
+    // A change handler set off by another runs after all of those: what
+    // the pointer came to has been said by then.
+    changed landing => {
+        root.landed = root.landing;
+    }
+    changed landed => {
+        if root.by-click {
+            root.target-clicked();
+        } else {
+            root.drag-dropped();
         }
     }
 
@@ -182,32 +208,49 @@ export component AppWindow inherits Window {
         root.drag-x = x;
         root.drag-y = y;
         root.tracked = true;
-        root.drag-moved(
-            x - board.absolute-position.x - board.content-x,
-            y - board.absolute-position.y - board.content-y,
-            x >= board.absolute-position.x && x < board.absolute-position.x + board.width
-                && y >= board.absolute-position.y && y < board.absolute-position.y + board.height,
-            x >= changes-pane.absolute-position.x && x < changes-pane.absolute-position.x + changes-pane.width
-                && y >= changes-pane.absolute-position.y && y < changes-pane.absolute-position.y + changes-pane.height);
     }
+
+    // The drag was let go, or the click awaited made, where the pointer
+    // just came to: it lands once what is there has said so.
+    function land(click: bool) {
+        root.by-click = click;
+        root.landing += 1;
+    }
+
+    function point(row: int, zone: Zone, inside: bool) {
+        root.pointed = row;
+        root.drag-over(row, zone, inside);
+    }
+
+    function unpoint(row: int) {
+        if root.pointed == row {
+            root.pointed = -1;
+            root.drag-over(-1, Zone.on, false);
+        }
+    }
+
+    // The narrowest of the local changes, which their buttons need, and of
+    // the inspector.
+    property <length> changes-least: Math.max(22rem, changes-pane.min-width);
+    property <length> inspector-least: 23rem;
 
     title: root.repository + " — git-loom";
     preferred-width: 1280px;
     preferred-height: 760px;
-    // The local changes, the board and the inspector at their narrowest,
-    // and the dividers.
-    min-width: 882px;
+    // The three panes at their narrowest, and the dividers.
+    min-width: root.changes-least + 1px + board.least + 1px + root.inspector-least;
     // Room for a few local files and the buttons under them.
-    min-height: 480px;
+    min-height: 40rem;
     background: Theme.board;
     forward-focus: keys;
 
     VerticalLayout {
         Rectangle {
-            height: 44px;
+            vertical-stretch: 0;
             background: Theme.panel;
 
             HorizontalLayout {
+                padding: 9px;
                 padding-left: 16px;
                 padding-right: 10px;
                 spacing: 6px;
@@ -215,7 +258,6 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.heading;
                     color: Theme.text;
-                    font-size: 15px;
                     font-weight: 700;
                     vertical-alignment: center;
                     overflow: elide;
@@ -243,6 +285,7 @@ export component AppWindow inherits Window {
         }
 
         keys := FocusScope {
+            vertical-stretch: 1;
             // What is over the panes keeps the keyboard.
             focus-on-tab-navigation: !root.dialog-open && !root.reader-open && !root.picker-open;
 
@@ -254,14 +297,14 @@ export component AppWindow inherits Window {
             // where it is: no nearer than their buttons need, nor further
             // than leaves the board and the inspector their narrowest and the
             // dividers.
-            property <length> changes-dragged: 260px;
-            property <length> changes-width: Math.max(260px, Math.min(self.changes-dragged, self.width - 622px));
+            property <length> changes-dragged;
+            property <length> changes-most: self.width - board.least - root.inspector-least - 2px;
+            property <length> changes-width: Math.max(root.changes-least, Math.min(self.changes-dragged, self.changes-most));
             // What the board and the inspector share.
             property <length> room: self.width - self.changes-width - 1px;
-            // Where the inspector starts. The board keeps room for its narrowest
-            // frame and margins (`board.rs`), the inspector 280 px and the
-            // divider.
-            property <length> left: root.paused ? self.changes-width : self.changes-width + 1px + Math.max(340px, Math.min(self.room - 281px, self.room * root.split));
+            // Where the inspector starts. The board keeps its narrowest, the
+            // inspector its own and the divider.
+            property <length> left: root.paused ? self.changes-width : self.changes-width + 1px + Math.max(board.least, Math.min(self.room - root.inspector-least - 1px, self.room * root.split));
 
             changes-pane := ChangesView {
                 x: 0;
@@ -293,7 +336,7 @@ export component AppWindow inherits Window {
                     root.drag-to(x, y);
                 }
                 dropped => {
-                    root.drag-dropped();
+                    root.land(false);
                 }
                 drag-cancelled => {
                     root.drag-cancelled();
@@ -317,14 +360,11 @@ export component AppWindow inherits Window {
                 width: Math.max(0px, keys.left - self.x);
                 visible: !root.paused;
                 pieces: root.pieces;
-                lines: root.lines;
-                board-width: root.board-width;
-                board-height: root.board-height;
                 dragging: root.dragging;
-                beside: root.beside;
-                resized(room) => {
-                    root.board-resized(room);
-                }
+                pointing: root.dragging && root.tracked;
+                pointer-x: root.drag-x;
+                pointer-y: root.drag-y;
+                between: root.between;
                 toggled(row) => {
                     root.board-toggled(row);
                 }
@@ -346,15 +386,16 @@ export component AppWindow inherits Window {
                     root.drag-to(x, y);
                 }
                 dropped => {
-                    root.drag-dropped();
+                    root.land(false);
                 }
                 drag-cancelled => {
                     root.drag-cancelled();
                 }
-                scrolled => {
-                    if root.dragging && root.tracked {
-                        root.drag-to(root.drag-x, root.drag-y);
-                    }
+                pointed(row, zone, inside) => {
+                    root.point(row, zone, inside);
+                }
+                unpointed(row) => {
+                    root.unpoint(row);
                 }
             }
 
@@ -387,7 +428,7 @@ export component AppWindow inherits Window {
                 mouse-cursor: MouseCursor.col-resize;
                 moved => {
                     if self.pressed {
-                        keys.changes-dragged = Math.max(260px, Math.min(keys.width - 622px, self.x + self.mouse-x));
+                        keys.changes-dragged = Math.max(root.changes-least, Math.min(keys.changes-most, self.x + self.mouse-x));
                     }
                 }
 
@@ -423,10 +464,11 @@ export component AppWindow inherits Window {
         }
 
         Rectangle {
-            height: 30px;
+            vertical-stretch: 0;
             background: Theme.panel;
 
             HorizontalLayout {
+                padding: 2px;
                 padding-left: 12px;
                 padding-right: 8px;
                 spacing: 8px;
@@ -491,7 +533,7 @@ export component AppWindow inherits Window {
             } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 // Where it is: the board may have moved under a still pointer.
                 root.drag-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                root.target-clicked();
+                root.land(true);
             } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                 root.drag-cancelled();
             }
@@ -508,8 +550,8 @@ export component AppWindow inherits Window {
         x: Math.min(root.drag-x + 14px, root.width - self.width - 4px);
         y: Math.min(root.drag-y + 12px, root.height - self.height - 4px);
         width: badge.preferred-width + 20px;
-        height: 26px;
-        border-radius: 13px;
+        height: badge.preferred-height + 10px;
+        border-radius: self.height / 2;
         background: Theme.card;
         border-width: 1px;
         border-color: Theme.accent;
@@ -625,23 +667,24 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    height: self.line ? 9px : 28px;
-                    min-width: 200px;
+                    min-width: 16rem;
                     border-radius: 4px;
                     background: self.enabled && i == root.menu-current ? Theme.selection : transparent;
 
-                    if entry.id < 0: Rectangle {
-                        y: 4px;
-                        height: 1px;
-                        background: Theme.border;
-                    }
+                    HorizontalLayout {
+                        padding: parent.line ? 4px : 6px;
+                        padding-left: parent.line ? 0 : 12px;
+                        padding-right: parent.line ? 0 : 12px;
 
-                    if entry.id >= 0: Text {
-                        x: 12px;
-                        width: parent.width - 24px;
-                        text: entry.title;
-                        color: entry.enabled && !root.busy ? Theme.text : Theme.dim;
-                        vertical-alignment: center;
+                        if entry.id < 0: Rectangle {
+                            height: 1px;
+                            background: Theme.border;
+                        }
+                        if entry.id >= 0: Text {
+                            text: entry.title;
+                            color: entry.enabled && !root.busy ? Theme.text : Theme.dim;
+                            vertical-alignment: center;
+                        }
                     }
 
                     item := TouchArea {
@@ -662,7 +705,7 @@ export component ErrorWindow inherits Window {
     callback dismissed();
 
     title: "git-loom";
-    width: 460px;
+    width: 38rem;
     background: Palette.background;
 
     VerticalLayout {

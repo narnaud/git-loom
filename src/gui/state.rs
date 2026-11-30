@@ -10,7 +10,7 @@ use crate::core::graph;
 use crate::core::repo;
 use crate::core::trace_log;
 use crate::core::ui::{Hint, Level};
-use crate::gui::board::{Board, Rect};
+use crate::gui::board::Board;
 use crate::gui::drag::Drag;
 use crate::gui::forms::{Draft, Form};
 use crate::gui::hunks::Pick;
@@ -87,9 +87,8 @@ pub(crate) struct State {
     /// click that adds or an arrow key: `Shift` selects from it, and the
     /// arrow keys move from it.
     pub(super) cursor: Option<String>,
-    /// Where the rows are, in a pane `room` wide.
+    /// The rows as the pieces of the board.
     board: Board,
-    room: f32,
     /// The diff of each row the inspector has shown, by row key: git is
     /// asked once.
     pub(super) diffs: HashMap<String, String>,
@@ -176,7 +175,6 @@ impl State {
             selected: HashSet::new(),
             cursor: None,
             board: Board::default(),
-            room: 0.0,
             diffs: HashMap::new(),
             reads: 0,
             tab_width,
@@ -244,14 +242,6 @@ impl State {
         &self.board
     }
 
-    /// The board's pane is `room` wide: its frames follow.
-    pub(crate) fn set_room(&mut self, room: f32) {
-        if room != self.room {
-            self.room = room;
-            self.lay_out();
-        }
-    }
-
     pub(crate) fn is_selected(&self, row: &Row) -> bool {
         self.selected.contains(&row.key)
     }
@@ -276,17 +266,13 @@ impl State {
         self.rows.iter().position(|row| row.key == *key)
     }
 
-    /// Where the row the selection was last put on is while it is selected,
-    /// for the window to keep it in view.
-    pub(crate) fn cursor_rect(&self) -> Option<Rect> {
+    /// The row the selection was last put on while it is selected and on
+    /// the board, for the window to keep it in view.
+    pub(crate) fn cursor_on_board(&self) -> Option<usize> {
         let cursor = self.cursor_index()?;
-        if !self.is_selected(&self.rows[cursor]) {
-            return None;
-        }
-        let mut pieces = self.board.pieces.iter();
-        pieces
-            .find(|piece| piece.row == Some(cursor))
-            .map(|piece| piece.rect)
+        let shown =
+            self.is_selected(&self.rows[cursor]) && self.on_board().any(|row| row == cursor);
+        shown.then_some(cursor)
     }
 
     /// Where the row the selection was last put on is among the files of the
@@ -328,9 +314,8 @@ impl State {
         self.local_changes().into_iter().chain(self.local_files())
     }
 
-    /// The rows the board has a piece for.
     fn on_board(&self) -> impl Iterator<Item = usize> + '_ {
-        self.board.pieces.iter().filter_map(|piece| piece.row)
+        self.board.rows()
     }
 
     /// The rows a click or a key can select: those the local changes pane
@@ -565,12 +550,12 @@ impl State {
         self.cursor = cursor;
     }
 
-    /// Place the rows in the room there is. A paused operation leaves the
-    /// board bare: its snapshot is a placeholder.
+    /// Put the rows on the board. A paused operation leaves it bare: its
+    /// snapshot is a placeholder.
     fn lay_out(&mut self) {
         self.board = match self.paused {
             Some(_) => Board::default(),
-            None => Board::layout(&self.rows, self.room),
+            None => Board::layout(&self.rows),
         };
     }
 

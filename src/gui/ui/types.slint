@@ -37,67 +37,64 @@ export struct ChangeRow {
 export enum Remote { none, synced, different, gone }
 
 // What a piece of the board stands for; mirrors `board::PieceKind`.
-export enum PieceKind { tip, tag, card, chip, base }
+export enum PieceKind { tip, tag, card, base }
 
-// Something the board names, placed on it.
+// What is across the top, or the bottom, of a piece; mirrors `board::Edge`.
+export enum Edge { inside, joint, end }
+
+// Where on a piece the pointer of a drag is; mirrors `drag::Zone`.
+export enum Zone { on, over, under }
+
+// A file an open card lists.
+export struct Chip {
+    // Index of its row in the tree.
+    row: int,
+    // The letter of what its commit does to it, then its path.
+    status: string,
+    text: string,
+    selected: bool,
+    role: DragRole,
+}
+
+// Something the board names. The pieces are drawn one under the other, in
+// the order of their model.
 export struct Piece {
     kind: PieceKind,
     // Index of its row in the tree, which every callback names it by; -1
     // for the tip, which has none.
     row: int,
-    x: length,
-    y: length,
-    w: length,
-    h: length,
-    // How high its own line is: an open card has its files under it.
-    line: length,
     // The name of a branch: the integration one, a woven one, the upstream.
     title: string,
     // Of a commit: its short ID and its subject. The base has those of the
-    // commit the integration branch stands on. Of a file: its path.
+    // commit the integration branch stands on.
     sid: string,
     text: string,
     // What it holds: the commits of a branch, the files of a commit, the
     // commits new upstream.
     hint: string,
-    // Of a file: the letter of what its commit does to it.
-    status: string,
     remote: Remote,
     // Whether it opens: a card onto its files, a tag onto its commits.
     expandable: bool,
     expanded: bool,
     selected: bool,
     role: DragRole,
-    // What a drag let go onto it does, while the pointer is on it.
+    // What a drag let go there does, while the pointer is there: on the
+    // piece, or in the room over or under it.
     landing: string,
-}
-
-// The line saying where a commit dragged goes beside a card, and what it
-// does there.
-export struct Beside {
-    shown: bool,
-    x: length,
-    y: length,
-    w: length,
-    h: length,
-    label: string,
-}
-
-// What a line of the board draws; mirrors `board::LineKind`.
-export enum Strand { thread, bead, ring, frame }
-
-// Something the board draws without naming it.
-export struct BoardLine {
-    strand: Strand,
-    x: length,
-    y: length,
-    w: length,
-    h: length,
-    // Index into `Theme.dots`; -1 for the integration line's own color.
+    zone: Zone,
+    // Index into `Theme.dots` of its branch; -1 on the integration line.
     color: int,
-    // Of a frame: whether it is the first, and the last, of its stack.
-    first: bool,
-    last: bool,
+    // The color the thread of its stack comes down to it in, -1 where the
+    // thread starts, and whether it goes on under it.
+    above: int,
+    below: bool,
+    // The merge weaving its stack in has its dot on the integration line
+    // beside it.
+    woven: bool,
+    top: Edge,
+    bottom: Edge,
+    // The files of an open card.
+    files: [Chip],
 }
 
 // What a line is: of a diff, as `session::diff_text::DiffLine` says, or of

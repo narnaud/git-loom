@@ -5,7 +5,6 @@
 use std::collections::HashSet;
 
 use crate::core::ui::Level;
-use crate::gui::board::{Hit, Zone};
 use crate::gui::state::State;
 use crate::session::Refusal;
 use crate::session::action::{Action, CommitSource};
@@ -83,17 +82,24 @@ impl Way {
     }
 }
 
-/// Where the pointer is while it drags.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Spot {
-    /// At (`x`, `y`) of the board.
-    Board {
-        x: f32,
-        y: f32,
-    },
-    /// Over the local changes pane, which stands for them all.
-    LocalChanges,
-    Elsewhere,
+/// Where on a piece the pointer of a drag is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Zone {
+    /// Between a card and the one over it: the room there, and the card's
+    /// top edge.
+    Over,
+    On,
+    /// Between a card, its files included, and the one under it.
+    Under,
+}
+
+/// The piece the pointer of a drag is at, as the window finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hit {
+    pub row: usize,
+    pub zone: Zone,
+    /// Whether the pointer is on the piece, not in the room beside it.
+    pub inside: bool,
 }
 
 /// Pieces being dragged, or waiting for a click to say where they go.
@@ -124,6 +130,12 @@ impl Drag {
         self.way == Way::Drag
     }
 
+    /// Whether all of a card is beside it, over it from its upper half:
+    /// a move by click has no fold to make room for.
+    pub(crate) fn beside_only(&self) -> bool {
+        self.way == Way::Move
+    }
+
     /// What the status bar asks of a pick by click.
     fn ask(&self) -> String {
         let what = &self.title;
@@ -134,8 +146,8 @@ impl Drag {
     }
 
     /// What the rows taken do on `row`, the pointer in `zone` of it, on it
-    /// or `inside` it. A commit goes between two cards from the gap between
-    /// them and the edges of both; anything folds into a card it is on.
+    /// or `inside` it. A commit goes over or under a card from beside it;
+    /// anything folds into a card it is inside.
     fn effect_at(&self, state: &State, row: &Row, zone: Zone, inside: bool) -> Option<Effect> {
         let info = &state.snapshot.info;
         let fold = (self.folds.iter())
@@ -343,24 +355,14 @@ impl State {
         }
     }
 
-    /// The pointer dragging is at `spot`.
-    pub(crate) fn dragged_over(&mut self, spot: Spot) {
+    /// The pointer dragging is at `under`, or at nothing that takes it. The
+    /// header of the local changes stands for their pane.
+    pub(crate) fn dragged_over(&mut self, under: Option<Hit>) {
         let Some(drag) = &self.drag else {
             return;
         };
-        let under = match spot {
-            // With no fold to make room for, all of a card is beside it.
-            Spot::Board { x, y } if drag.way == Way::Move => self.board().hit_between(x, y),
-            Spot::Board { x, y } => self.board().hit(x, y),
-            Spot::LocalChanges => self.local_changes().map(|row| Hit {
-                row,
-                zone: Zone::On,
-                inside: true,
-            }),
-            Spot::Elsewhere => None,
-        };
         let landing = under.and_then(|hit| {
-            let row = &self.rows[hit.row];
+            let row = self.rows.get(hit.row)?;
             let effect = drag.effect_at(self, row, hit.zone, hit.inside);
             effect.map(|effect| (hit.row, effect))
         });

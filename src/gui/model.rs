@@ -10,16 +10,15 @@ use crate::core::repo::{self, RemoteStatus};
 use crate::core::trace_log::{self, TraceLine};
 use crate::core::ui::Level;
 use crate::git::raw_text;
-use crate::gui::board::{self, Board, LineKind, PieceKind, Zone};
+use crate::gui::board::{self, Edge, PieceKind};
 use crate::gui::commands::Entry;
-use crate::gui::drag::Role;
+use crate::gui::drag::{Hit, Role, Zone};
 use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
 use crate::gui::state::State;
 use crate::gui::ui::{
-    Beside, BoardLine, ChangeKind, ChangeRow, Choice, Dialog, DialogInput, DragRole, HunkFile,
-    HunkLine, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote, Strand, TextKind,
-    TextRow, Tone,
+    self, ChangeKind, ChangeRow, Chip, Choice, Dialog, DialogInput, DragRole, HunkFile, HunkLine,
+    LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote, TextKind, TextRow, Tone,
 };
 use crate::session::action::LogEntry;
 use crate::session::diff_text::{self, DiffLine, expand_tabs};
@@ -71,7 +70,7 @@ fn role(role: Role) -> DragRole {
 }
 
 /// What a drag let go onto the row at `index` does, while the pointer is on
-/// it; nothing when it goes beside it (`beside`).
+/// it.
 fn onto(state: &State, index: usize) -> &'static str {
     let landing = state.drag().and_then(|drag| drag.landing.as_ref());
     match landing {
@@ -80,24 +79,30 @@ fn onto(state: &State, index: usize) -> &'static str {
     }
 }
 
-/// The line saying where a commit dragged goes beside a card, and what it
-/// does there.
-pub(crate) fn beside(state: &State) -> Beside {
-    let landing = state.drag().and_then(|drag| drag.landing.as_ref());
-    let Some((row, effect)) = landing.filter(|(_, effect)| effect.zone() != Zone::On) else {
-        return Beside::default();
+/// What the window found under the pointer of a drag: the piece standing
+/// for `row`, -1 for none.
+pub(crate) fn hit(row: i32, zone: ui::Zone, inside: bool) -> Option<Hit> {
+    let zone = match zone {
+        ui::Zone::Over => Zone::Over,
+        ui::Zone::On => Zone::On,
+        ui::Zone::Under => Zone::Under,
     };
-    let Some(line) = state.board().beside(*row, effect.zone() == Zone::Under) else {
-        return Beside::default();
+    let row = usize::try_from(row).ok()?;
+    Some(Hit { row, zone, inside })
+}
+
+/// The piece that says what a drag let go where the pointer is does, where
+/// on it, and what. A commit going under a card another follows is said
+/// over that one: the room between them is the lower card's.
+fn landing(state: &State) -> Option<(usize, Zone, &'static str)> {
+    let (row, effect) = state.drag()?.landing.as_ref()?;
+    let pieces = &state.board().pieces;
+    let at = pieces.iter().position(|piece| piece.row == Some(*row))?;
+    let (at, zone) = match effect.zone() {
+        Zone::Under if pieces[at].bottom == Edge::Inside => (at + 1, Zone::Over),
+        zone => (at, zone),
     };
-    Beside {
-        shown: true,
-        x: line.x,
-        y: line.y,
-        w: line.w,
-        h: line.h,
-        label: effect.label().into(),
-    }
+    Some((at, zone, effect.label()))
 }
 
 /// What is dragged, and what letting it go where the pointer is does.
@@ -169,30 +174,47 @@ pub(crate) fn headline(state: PausedState) -> &'static str {
     }
 }
 
-/// The pieces of the board, each with what it reads.
-pub(crate) fn pieces(state: &State) -> Vec<Piece> {
-    let pieces = state.board().pieces.iter();
-    pieces.map(|placed| piece(placed, state)).collect()
+/// The pieces of the board, each with what it reads and the files it lists.
+pub(crate) fn pieces(state: &State) -> Vec<(Piece, Vec<Chip>)> {
+    let landing = landing(state);
+    let pieces = state.board().pieces.iter().enumerate();
+    let shown = pieces.map(|(index, placed)| {
+        let mut piece = piece(placed, state);
+        if let Some((_, zone, label)) = landing.filter(|(at, ..)| *at == index) {
+            piece.landing = label.into();
+            piece.zone = match zone {
+                Zone::Over => ui::Zone::Over,
+                Zone::On => ui::Zone::On,
+                Zone::Under => ui::Zone::Under,
+            };
+        }
+        let files = placed.files.iter().map(|file| chip(*file, state));
+        (piece, files.collect())
+    });
+    shown.collect()
 }
 
 fn piece(placed: &board::Piece, state: &State) -> Piece {
+    let color = |color: Option<usize>| color.map_or(-1, |color| color as i32);
+    let edge = |edge: Edge| match edge {
+        Edge::Inside => ui::Edge::Inside,
+        Edge::Joint => ui::Edge::Joint,
+        Edge::End => ui::Edge::End,
+    };
     let mut out = Piece {
         kind: match placed.kind {
             PieceKind::Tip => Kind::Tip,
             PieceKind::Tag => Kind::Tag,
             PieceKind::Card => Kind::Card,
-            PieceKind::Chip => Kind::Chip,
             PieceKind::Base => Kind::Base,
         },
         row: placed.row.map_or(-1, |index| index as i32),
-        x: placed.rect.x,
-        y: placed.rect.y,
-        w: placed.rect.w,
-        h: placed.rect.h,
-        line: match placed.kind {
-            PieceKind::Card => board::CARD_H,
-            _ => placed.rect.h,
-        },
+        color: color(placed.color),
+        above: color(placed.above),
+        below: placed.below,
+        woven: placed.woven,
+        top: edge(placed.top),
+        bottom: edge(placed.bottom),
         ..Default::default()
     };
     let Some(row) = placed.row.map(|index| &state.rows()[index]) else {
@@ -203,9 +225,6 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
     out.expanded = row.expanded;
     out.selected = state.is_selected(row);
     out.role = role(state.drag_role(row));
-    if let Some(index) = placed.row {
-        out.landing = onto(state, index).into();
-    }
     match &row.kind {
         RowKind::BranchName { name, remote, .. } => {
             out.title = name.as_str().into();
@@ -229,10 +248,6 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
             out.text = message.as_str().into();
             out.hint = counted(*file_count, "file").into();
         }
-        RowKind::CommitFile { path, index, .. } => {
-            out.status = index.to_string().into();
-            out.text = repo::cwd_relative_path(path, state.cwd_prefix()).into();
-        }
         RowKind::Upstream {
             label,
             base_short_id,
@@ -251,37 +266,32 @@ fn piece(placed: &board::Piece, state: &State) -> Piece {
     out
 }
 
+/// A file an open card lists, at `index` of the tree.
+fn chip(index: usize, state: &State) -> Chip {
+    let row = &state.rows()[index];
+    let mut out = Chip {
+        row: index as i32,
+        selected: state.is_selected(row),
+        role: role(state.drag_role(row)),
+        ..Default::default()
+    };
+    if let RowKind::CommitFile {
+        path,
+        index: status,
+        ..
+    } = &row.kind
+    {
+        out.status = status.to_string().into();
+        out.text = repo::cwd_relative_path(path, state.cwd_prefix()).into();
+    }
+    out
+}
+
 /// `count` of `what`, in the plural unless there is one.
 fn counted(count: usize, what: &str) -> String {
     match count {
         1 => format!("1 {what}"),
         n => format!("{n} {what}s"),
-    }
-}
-
-pub(crate) fn lines(board: &Board) -> Vec<BoardLine> {
-    board.lines.iter().map(line).collect()
-}
-
-fn line(drawn: &board::Line) -> BoardLine {
-    let (first, last) = match drawn.kind {
-        LineKind::Frame { first, last } => (first, last),
-        _ => (false, false),
-    };
-    BoardLine {
-        strand: match drawn.kind {
-            LineKind::Thread => Strand::Thread,
-            LineKind::Bead => Strand::Bead,
-            LineKind::Ring => Strand::Ring,
-            LineKind::Frame { .. } => Strand::Frame,
-        },
-        x: drawn.rect.x,
-        y: drawn.rect.y,
-        w: drawn.rect.w,
-        h: drawn.rect.h,
-        color: drawn.color.map_or(-1, |color| color as i32),
-        first,
-        last,
     }
 }
 
@@ -697,6 +707,33 @@ pub(crate) fn update_model<T: Clone + PartialEq + 'static>(
     for (i, item) in items.into_iter().enumerate() {
         if model.row_data(i).as_ref() != Some(&item) {
             model.set_row_data(i, item);
+        }
+    }
+}
+
+/// [`update_model`] for the pieces of the board, the files of each in a
+/// model of their own: one of as many files is kept, so a file pressed
+/// keeps the pointer.
+pub(crate) fn update_pieces(
+    model: &ModelRc<Piece>,
+    pieces: Vec<(Piece, Vec<Chip>)>,
+    replace: impl FnOnce(ModelRc<Piece>),
+) {
+    if model.row_count() != pieces.len() {
+        let pieces = pieces.into_iter().map(|(piece, files)| Piece {
+            files: model_of(files),
+            ..piece
+        });
+        return replace(model_of(pieces.collect()));
+    }
+    for (i, (mut piece, files)) in pieces.into_iter().enumerate() {
+        let Some(shown) = model.row_data(i) else {
+            continue;
+        };
+        piece.files = shown.files.clone();
+        update_model(&shown.files, files, |files| piece.files = files);
+        if piece != shown {
+            model.set_row_data(i, piece);
         }
     }
 }
