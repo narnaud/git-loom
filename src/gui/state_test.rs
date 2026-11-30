@@ -1079,6 +1079,18 @@ fn the_log_or_the_help_opens_over_the_window_and_closes_again() {
 }
 
 #[test]
+fn the_about_opens_over_the_window_as_the_log_does() {
+    let mut state = state();
+
+    state.open_about();
+
+    assert_eq!(state.reader(), Some(&Reader::About));
+    assert!(state.held(), "nothing starts under it");
+    state.close_reader();
+    assert_eq!(state.reader(), None);
+}
+
+#[test]
 fn the_trace_opens_on_the_latest_one() {
     let repo = TestRepo::new_with_remote();
     let mut state = repo.in_dir(State::load).unwrap();

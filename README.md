@@ -93,3 +93,5 @@ Inspired by:
 
 - [jujutsu](https://github.com/martinvonz/jj) - A Git-compatible VCS with powerful features for managing complex workflows
 - [Git Butler](https://gitbutler.com/) - A Git client that makes working with virtual branches easy
+
+The window of `git-loom-gui` is made with [Slint](https://slint.dev), under its Royalty-free License 2.0.

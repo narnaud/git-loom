@@ -663,3 +663,24 @@ fn the_help_heads_each_section_and_lines_its_inputs_up() {
         "one column"
     );
 }
+
+#[test]
+fn the_about_says_which_git_loom_it_is() {
+    let rows = about_rows();
+
+    let lines: Vec<(&str, TextKind)> = rows
+        .iter()
+        .map(|row| (row.text.as_str(), row.kind))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                concat!("git-loom ", env!("CARGO_PKG_VERSION")),
+                TextKind::Command
+            ),
+            ("MIT License", TextKind::Context),
+            ("https://narnaud.github.io/git-loom", TextKind::Link),
+        ]
+    );
+}
