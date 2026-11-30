@@ -50,7 +50,9 @@ terminal_size = "0.4"
 notify = "8.2"
 # Slint 1.19 needs Rust 1.95, above `rust-version`: only `--features gui`
 # builds it, so the CLI keeps its own minimum.
-slint = { version = "1.19", optional = true }
+# Built in, Skia is the renderer the window opens with; FemtoVG stays
+# available through `SLINT_BACKEND=winit-femtovg`.
+slint = { version = "1.19", optional = true, features = [ "renderer-skia" ] }
 
 [build-dependencies]
 slint-build = { version = "1.19", optional = true }
