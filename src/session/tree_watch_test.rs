@@ -114,6 +114,8 @@ fn what_git_ignores_and_its_own_directory_are_not_told() {
     std::fs::create_dir_all(repo.workdir().join("src")).unwrap();
     std::fs::create_dir_all(repo.workdir().join("build")).unwrap();
     let mut watch = TreeWatch::start(&repo.workdir()).unwrap();
+    // FSEvents may still tell what was written just before it started.
+    while tells_by_then(&mut watch) {}
 
     repo.write_file("src/out.log", "built\n");
     repo.write_file("build/out.o", "built\n");
