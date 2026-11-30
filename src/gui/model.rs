@@ -650,9 +650,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("F1, ?", "This help"),
             ("Log", "What each command run here said"),
             ("Trace", "What the last command ran of git"),
+            ("About", "Which git-loom this is, and what it is made with"),
             (
                 "Esc, Enter",
-                "Close the log, the trace or the help, as a click outside does",
+                "Close the log, the trace, the help or the about, as a click outside does",
             ),
             ("Tab", "Move the keyboard to the next button or field"),
             (
@@ -687,6 +688,25 @@ pub(crate) fn help_rows() -> Vec<TextRow> {
         }
     }
     rows
+}
+
+/// The about: which git-loom this is, as its manifest has it.
+pub(crate) fn about_rows() -> Vec<TextRow> {
+    let row = |text: String, kind| TextRow {
+        text: text.into(),
+        kind,
+    };
+    vec![
+        row(
+            format!("git-loom {}", env!("CARGO_PKG_VERSION")),
+            TextKind::Command,
+        ),
+        row(
+            format!("{} License", env!("CARGO_PKG_LICENSE")),
+            TextKind::Context,
+        ),
+        row(env!("CARGO_PKG_HOMEPAGE").to_string(), TextKind::Link),
+    ]
 }
 
 pub(crate) fn model_of<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {

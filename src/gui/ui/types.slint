@@ -98,8 +98,8 @@ export struct Piece {
 }
 
 // What a line is: of a diff, as `session::diff_text::DiffLine` says, or of
-// the log, the trace or the help.
-export enum TextKind { file-header, index, added, removed, hunk-header, context, commit-line, commit-header, command, failed-command, success, warning, failure }
+// the log, the trace, the help or the about.
+export enum TextKind { file-header, index, added, removed, hunk-header, context, commit-line, commit-header, command, failed-command, success, warning, failure, link }
 
 // A command as a menu, the inspector, the bar or the commit buttons offer
 // it; `id` names it, -1 for the line between two groups of a menu.
