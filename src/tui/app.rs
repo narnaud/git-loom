@@ -344,8 +344,16 @@ pub fn run(theme: graph::Theme) -> Result<()> {
     let mut expanded: HashSet<String> = HashSet::new();
     expanded.insert(LOCAL_CHANGES_KEY.to_string());
 
-    let mut app = App::new(snapshot, stamp, &tui_theme, theme, expanded, context);
-    app.show_diff_pane = crate::core::repo::tui_show_diff_pane(&repo);
+    let show_diff_pane = crate::core::repo::tui_show_diff_pane(&repo);
+    let mut app = App::new(
+        snapshot,
+        stamp,
+        &tui_theme,
+        theme,
+        expanded,
+        context,
+        show_diff_pane,
+    );
     if !app.auto.watch_tree(&app.snapshot.workdir) {
         app.notice = Some("the working tree is not watched: R reloads it".to_string());
     }
@@ -424,6 +432,7 @@ impl<'a> App<'a> {
         graph_theme: graph::Theme,
         expanded: HashSet<String>,
         context: usize,
+        show_diff_pane: bool,
     ) -> Self {
         let auto = AutoReload::new(stamp, &snapshot.git_dir, Instant::now());
         let mut app = App {
@@ -450,14 +459,12 @@ impl<'a> App<'a> {
             popup: None,
             paused: None,
             auto,
-            show_diff_pane: true,
+            show_diff_pane,
         };
         app.rows = app.build_rows();
         let cursor = app.rows.iter().position(|r| r.focusable).unwrap_or(0);
         app.tree.set_cursor(cursor);
-        // Prime the diff for the initial cursor row so the first render
-        // doesn't have to.
-        app.ensure_diff_cached();
+        app.prime_diff();
         app
     }
 
@@ -542,7 +549,7 @@ impl<'a> App<'a> {
         if !watched || self.current_row().map(|r| &r.key) != shown.as_ref() {
             self.diff.reset();
         }
-        self.ensure_diff_cached();
+        self.prime_diff();
     }
 
     /// Reload the tree from the repo; a failure is shown, the old tree kept.
@@ -761,7 +768,7 @@ impl<'a> App<'a> {
         if !(watched && same && kept.is_some()) {
             self.diff.reset();
         }
-        self.ensure_diff_cached();
+        self.prime_diff();
     }
 
     fn dismiss_notice(&mut self, then: AfterNotice) {
@@ -2313,9 +2320,16 @@ impl<'a> App<'a> {
         self.diff.render(frame, area, lines, block);
     }
 
+    /// Cache the cursor row's diff from the event path, so rendering never
+    /// shells out; nothing while the diff pane is hidden.
+    fn prime_diff(&mut self) {
+        if self.show_diff_pane {
+            self.ensure_diff_cached();
+        }
+    }
+
     /// Compute and cache the diff for the cursor row (a git call on first
-    /// visit); returns the cache key. Called from the event path so rendering
-    /// never shells out.
+    /// visit); returns the cache key.
     fn ensure_diff_cached(&mut self) -> String {
         if let Some(paused) = &self.paused {
             let file = paused.current();
@@ -2391,6 +2405,7 @@ impl ShellApp for App<'_> {
 
     fn diff_pane_toggled(&mut self, shown: bool) {
         self.show_diff_pane = shown;
+        self.prime_diff();
         let saved = git2::Repository::open(&self.snapshot.workdir)
             .map_err(anyhow::Error::from)
             .and_then(|repo| crate::core::repo::set_tui_show_diff_pane(&repo, shown));
@@ -2464,7 +2479,7 @@ impl ShellApp for App<'_> {
         match self.outcome.take() {
             Some(outcome) => KeyResult::Exit(outcome),
             None => {
-                self.ensure_diff_cached();
+                self.prime_diff();
                 KeyResult::Handled
             }
         }
@@ -2488,7 +2503,7 @@ impl ShellApp for App<'_> {
                 MouseEventKind::ScrollDown => paused.move_cursor(1),
                 _ => {}
             }
-            self.ensure_diff_cached();
+            self.prime_diff();
             return;
         }
         match pane {
@@ -2534,7 +2549,7 @@ impl ShellApp for App<'_> {
                 _ => {}
             },
         }
-        self.ensure_diff_cached();
+        self.prime_diff();
     }
 
     fn render_pane(&mut self, frame: &mut Frame, pane: PaneId, area: Rect, focused: bool) {
