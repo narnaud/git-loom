@@ -107,10 +107,22 @@ fn make_theme() -> TuiTheme {
 }
 
 fn make_app(snapshot: Snapshot, theme: &TuiTheme) -> App<'_> {
+    make_app_with_diff_pane(snapshot, theme, true)
+}
+
+fn make_app_with_diff_pane(snapshot: Snapshot, theme: &TuiTheme, shown: bool) -> App<'_> {
     let mut expanded = HashSet::new();
     expanded.insert(LOCAL_CHANGES_KEY.to_string());
     let stamp = repo_stamp(&snapshot.git_dir);
-    App::new(snapshot, stamp, theme, graph::Theme::dark(), expanded, 1)
+    App::new(
+        snapshot,
+        stamp,
+        theme,
+        graph::Theme::dark(),
+        expanded,
+        1,
+        shown,
+    )
 }
 
 fn cursor_key(app: &App) -> String {
@@ -5216,6 +5228,21 @@ fn a_diff_pane_toggle_that_cannot_be_saved_still_applies_and_says_so() {
         app.notice.as_deref(),
         Some("could not save loom.tuiShowDiffPane")
     );
+}
+
+#[test]
+fn a_hidden_diff_pane_computes_no_diff_until_shown() {
+    let theme = make_theme();
+    let app = make_app_with_diff_pane(make_snapshot(), &theme, false);
+    let mut shell = Shell::new(app);
+    let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+    shell.handle_event(key(KeyCode::Down, KeyModifiers::NONE));
+    rendered_lines(&mut shell);
+    assert!(shell.app.diff_cache.is_empty());
+
+    shell.handle_event(key(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    let cursor = cursor_key(&shell.app);
+    assert!(shell.app.diff_cache.contains_key(&cursor));
 }
 
 #[test]
