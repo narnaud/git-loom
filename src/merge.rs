@@ -9,6 +9,7 @@ use crate::core::msg;
 use crate::core::remote::{self, RemoteType};
 use crate::core::repo;
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
+use crate::core::weave;
 use crate::git::{self, MergeOutcome};
 
 #[derive(Serialize, Deserialize)]
@@ -61,16 +62,16 @@ fn merge(branch: Option<String>, all: bool, fetched: bool) -> Result<()> {
     }
 
     let merged = merged_into_head(workdir)?;
-    let branch_name = match branch {
-        Some(name) => {
-            resolve_non_woven_branch(&repo, &info, &others, &merged, &name).inspect_err(|_| {
-                if fetched {
-                    discard_created(workdir, &name);
-                }
-            })?
-        }
+    let name = match branch {
+        Some(name) => name,
         None => pick_branch(&repo, &info, &others, &merged, all)?,
     };
+    let branch_name =
+        resolve_non_woven_branch(&repo, &info, &others, &merged, &name).inspect_err(|_| {
+            if fetched {
+                discard_created(workdir, &name);
+            }
+        })?;
     refuse_unreplayable(workdir, &branch_name)?;
 
     // Remote branches need a local tracking branch before they can be merged.
@@ -536,7 +537,42 @@ fn resolve_non_woven_branch(
             branch_arg
         );
     }
+    refuse_built_on_woven(repo, info, &branch, branch_arg)?;
     Ok(branch_arg.to_string())
+}
+
+/// Refuse a branch built on a woven one: a merge of its own would weave that
+/// one's commits a second time (Spec 005).
+fn refuse_built_on_woven(
+    repo: &Repository,
+    info: &repo::RepoInfo,
+    branch: &git2::Branch,
+    name: &str,
+) -> Result<()> {
+    let tip = branch.get().peel_to_commit()?.id();
+    let head = repo::head_oid(repo)?;
+    let base = weave::base_oid(repo, info)?;
+    let Ok(fork) = repo.merge_base(tip, head) else {
+        return Ok(());
+    };
+    if fork == head
+        || repo::contains(repo, base, fork)?
+        || repo::is_on_first_parent_line(repo, head, base, fork)?
+    {
+        return Ok(());
+    }
+    if repo::contains(repo, info.upstream.tip_oid, fork)? {
+        bail!(
+            "Branch `{name}` is built on commits woven here that `{}` has since taken\n\
+             Run `loom update` first",
+            info.upstream.label
+        );
+    }
+    bail!(
+        "Branch `{name}` is built on commits already woven here: one merge must weave them all\n\
+         If it starts below the tip of the branch underneath, rebase it onto that tip first\n\
+         Then, back on the integration branch, unmerge that branch and merge this one"
+    )
 }
 
 /// Interactive picker: non-woven local branches, then, with `include_remote`,

@@ -28,7 +28,7 @@ git loom merge --pr <number>
 
 Merges the branch so it gets its own section in `git loom status`. Merging a remote branch first creates a local branch tracking it.
 
-A branch can be woven into only one integration branch at a time. `merge` refuses a branch already woven here or into another [worktree](worktree.md)'s integration branch, as well as a branch with nothing to merge. It also refuses while the working tree has unresolved conflicts, a staged submodule change, or a file removed from the index with `git rm --cached` but kept on disk, and when the branch deletes a file you changed or changes one you deleted, since your change could not be put back over it.
+A branch can be woven into only one integration branch at a time. `merge` refuses a branch already woven here or into another [worktree](worktree.md)'s integration branch, as well as a branch with nothing to merge. It refuses a branch built on a woven branch, too: a stack is woven by a single merge. If yours starts below the tip of the woven branch, rebase it onto that tip first; then, back on the integration branch, unmerge the woven branch and merge yours. It also refuses while the working tree has unresolved conflicts, a staged submodule change, or a file removed from the index with `git rm --cached` but kept on disk, and when the branch deletes a file you changed or changes one you deleted, since your change could not be put back over it.
 
 The merge is one transaction: your staged and unstaged changes are set aside, the branch is merged, then your changes are put back on top — staged ones staged again where possible.
 
@@ -36,7 +36,7 @@ The merge is one transaction: your staged and unstaged changes are set aside, th
 
 `--pr` merges a pull request of the remote the integration branch tracks: a GitHub pull request, a GitLab merge request, or a Gerrit change, of which it takes the latest patch set. Azure DevOps is not supported. It fetches the pull request's head into a local `pr/<number>`, which tracks nothing: `loom update` leaves it as fetched, and `loom push` would publish it as a new branch of your own. From there `pr/<number>` is a branch like any other: when you are done with it, `git loom drop pr/<number>` takes it out and deletes it. To test a newer version of the pull request, drop it and merge the pull request again.
 
-It needs no `gh` or `glab`, and takes a closed pull request too. It refuses a pull request whose `pr/<number>` already exists (merge that branch by its name), and one the integration branch already holds. A pull request stacked on another brings that other's commits too.
+It needs no `gh` or `glab`, and takes a closed pull request too. It refuses a pull request whose `pr/<number>` already exists (merge that branch by its name), and one the integration branch already holds. For one built on the tip of a woven branch, unmerge that branch, then run `merge --pr <number>` again. One that starts below that tip would come in without the branch's later commits: fetch it into `pr/<number>` yourself (`git fetch origin pull/<number>/head:pr/<number>` on GitHub), rebase that onto the tip, then, back on the integration branch, unmerge the woven branch and merge `pr/<number>`. A pull request stacked on another brings that other's commits too.
 
 ## Examples
 

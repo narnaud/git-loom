@@ -146,6 +146,130 @@ fn merge_nonexistent_branch_errors() {
     assert!(result.is_err(), "merging nonexistent branch should error");
 }
 
+/// `feature-a` woven, A1 then A2; returns A1.
+fn woven_feature_a(test_repo: &TestRepo) -> git2::Oid {
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("feature-a", &base.to_string());
+    test_repo.switch_branch("feature-a");
+    let a1 = test_repo.commit("A1", "a1.txt");
+    test_repo.commit("A2", "a2.txt");
+    test_repo.switch_branch("integration");
+    test_repo
+        .in_dir(|| super::run(Some("feature-a".to_string()), false))
+        .unwrap();
+    a1
+}
+
+/// `name` at `at` with one commit of its own; returns that commit.
+fn branch_at(test_repo: &TestRepo, name: &str, at: git2::Oid) -> git2::Oid {
+    test_repo.create_branch_at(name, &at.to_string());
+    test_repo.switch_branch(name);
+    let tip = test_repo.commit(name, &format!("{name}.txt"));
+    test_repo.switch_branch("integration");
+    tip
+}
+
+fn merge_feature_b(test_repo: &TestRepo) -> Result<(), String> {
+    let merged = test_repo.in_dir(|| super::run(Some("feature-b".to_string()), false));
+    merged.map_err(|e| e.to_string())
+}
+
+// A merge of its own would have the weave rebuild feature-b from feature-a's
+// old commits once feature-a is rewritten: both versions would end up in
+// history.
+#[test]
+fn merge_refuses_a_branch_built_on_a_woven_one_until_it_is_unmerged() {
+    let test_repo = TestRepo::new_with_remote();
+    woven_feature_a(&test_repo);
+    branch_at(
+        &test_repo,
+        "feature-b",
+        test_repo.get_branch_target("feature-a"),
+    );
+    let head = test_repo.head_oid();
+
+    let err = merge_feature_b(&test_repo).unwrap_err();
+
+    assert_eq!(
+        err,
+        "Branch `feature-b` is built on commits already woven here: one merge must weave them all\n\
+         If it starts below the tip of the branch underneath, rebase it onto that tip first\n\
+         Then, back on the integration branch, unmerge that branch and merge this one"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+
+    test_repo
+        .in_dir(|| crate::unmerge::run(Some("feature-a".to_string())))
+        .unwrap();
+    merge_feature_b(&test_repo).unwrap();
+
+    let below = test_repo.head_commit().parent(0).unwrap();
+    assert!(below.parent_count() < 2, "one merge weaves both");
+    for branch in ["feature-a", "feature-b"] {
+        assert!(is_woven(&test_repo, branch), "{branch}");
+    }
+}
+
+#[test]
+fn merge_refuses_a_branch_forked_from_inside_a_woven_one() {
+    let test_repo = TestRepo::new_with_remote();
+    let a1 = woven_feature_a(&test_repo);
+    branch_at(&test_repo, "feature-b", a1);
+    let head = test_repo.head_oid();
+
+    let err = merge_feature_b(&test_repo).unwrap_err();
+
+    assert!(err.contains("built on commits already woven here"), "{err}");
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+/// Upstream merged feature-a, and feature-b starts from there: the base still
+/// predates feature-a, so they meet at its woven tip, which `loom update`
+/// moves into the base.
+#[test]
+fn merge_says_to_update_for_a_branch_built_on_a_woven_one_that_landed() {
+    let test_repo = TestRepo::new_with_remote();
+    woven_feature_a(&test_repo);
+    let upstream = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("landing", &upstream.to_string());
+    test_repo.switch_branch("landing");
+    test_repo.merge_no_ff("feature-a");
+    test_repo.switch_branch("integration");
+    test_repo.push_branch_to_remote_main("landing");
+    test_repo.delete_branch("landing");
+    branch_at(
+        &test_repo,
+        "feature-b",
+        test_repo.find_remote_branch_target("origin/main"),
+    );
+
+    let err = merge_feature_b(&test_repo).unwrap_err();
+    assert_eq!(
+        err,
+        "Branch `feature-b` is built on commits woven here that `origin/main` has since taken\n\
+         Run `loom update` first"
+    );
+
+    test_repo.in_dir(|| crate::update::run(None, true)).unwrap();
+    merge_feature_b(&test_repo).unwrap();
+}
+
+#[test]
+fn merge_takes_a_branch_built_on_an_integration_commit() {
+    let test_repo = TestRepo::new_with_remote();
+    let loose = test_repo.commit("Loose", "loose.txt");
+    woven_feature_a(&test_repo);
+    branch_at(&test_repo, "feature-b", loose);
+
+    merge_feature_b(&test_repo).unwrap();
+
+    let head = test_repo.head_commit();
+    assert_eq!(
+        head.parent_id(1).unwrap(),
+        test_repo.get_branch_target("feature-b")
+    );
+}
+
 /// When a merge conflicts, the operation pauses: state file saved, HEAD unchanged.
 /// Resolving and running continue completes the merge and weaves the branch.
 #[test]
