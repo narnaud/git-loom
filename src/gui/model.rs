@@ -475,10 +475,11 @@ fn hunk_rows(rows: &mut Vec<DiffRow>, hunk: &Hunk, change: Change, of: &DiffRow,
     }
 }
 
-/// The rows of the hunk picker: every file under its header, with how many
-/// of its hunks are kept, then each hunk under its band, kept or not. The
-/// hunk the cursor is on is marked.
-pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> Vec<DiffRow> {
+/// The rows of the hunk picker as its hunks read: every file under its
+/// header, then each hunk under its band. What the hunks of an open picker
+/// read never changes; which are kept and the cursor do, and are
+/// [`mark_pick`]'s.
+pub(crate) fn pick_lines(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (index, file) in pick.files.iter().enumerate() {
         let change = Change::of_letters(file.index_status, file.worktree_status);
@@ -488,7 +489,6 @@ pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> 
                 ..Default::default()
             });
         }
-        let kept = file.hunks.iter().filter(|hunk| hunk.selected).count();
         rows.push(DiffRow {
             kind: DiffKind::File,
             file: index as i32,
@@ -499,9 +499,6 @@ pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> 
                 .1
                 .into(),
             status: local_status(file.index_status, file.worktree_status),
-            tally: format!("{kept} of {} kept", file.hunks.len()).into(),
-            kept: kept == file.hunks.len(),
-            mixed: kept > 0 && kept < file.hunks.len(),
             open: true,
             ..Default::default()
         });
@@ -509,8 +506,6 @@ pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> 
             let of_hunk = DiffRow {
                 file: index as i32,
                 hunk: n as i32,
-                kept: entry.selected,
-                cursor: (index, n) == (pick.current, pick.hunk),
                 ..Default::default()
             };
             let text = raw_text::for_display(&entry.hunk.text);
@@ -527,6 +522,30 @@ pub(crate) fn pick_rows(pick: &HunkPick, cwd_prefix: &str, tab_width: usize) -> 
         }
     }
     rows
+}
+
+/// Mark `rows`, the [`pick_lines`] of `pick`, as it stands: which hunks
+/// are kept, how many of each file's, and the hunk the cursor is on.
+pub(crate) fn mark_pick(rows: &mut [DiffRow], pick: &HunkPick) {
+    for row in rows {
+        let (file, hunk) = (row.file as usize, row.hunk as usize);
+        let Some(of) = pick.files.get(file) else {
+            continue;
+        };
+        match row.kind {
+            DiffKind::Gap => {}
+            DiffKind::File => {
+                let kept = of.hunks.iter().filter(|hunk| hunk.selected).count();
+                row.tally = format!("{kept} of {} kept", of.hunks.len()).into();
+                row.kept = kept == of.hunks.len();
+                row.mixed = kept > 0 && kept < of.hunks.len();
+            }
+            _ => {
+                row.kept = of.hunks.get(hunk).is_some_and(|entry| entry.selected);
+                row.cursor = (file, hunk) == (pick.current, pick.hunk);
+            }
+        }
+    }
 }
 
 /// The row the hunk the cursor is on starts at in the picker, and how many
