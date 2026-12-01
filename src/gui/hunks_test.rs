@@ -9,7 +9,7 @@ use crate::gui::commands::Cmd;
 use crate::gui::drag::{Hit, Role};
 use crate::gui::model;
 use crate::gui::state::tests::{on, row, select, state, tick_until};
-use crate::gui::ui::{DiffKind, FileStatus};
+use crate::gui::ui::{DiffKind, DiffRow, FileStatus};
 use crate::session::action::LogEntry;
 use crate::session::snapshot::CommitDest;
 use crate::session::tree::RowKind;
@@ -56,6 +56,13 @@ fn open(state: &mut State, files: Vec<FileEntry>, stamp: Stamp, purpose: PickFor
     }));
 }
 
+/// The rows of `pick` as the window shows them.
+fn rows_of(pick: &HunkPick, cwd_prefix: &str) -> Vec<DiffRow> {
+    let mut rows = model::pick_lines(pick, cwd_prefix, 4);
+    model::mark_pick(&mut rows, pick);
+    rows
+}
+
 fn kept(state: &State) -> Vec<Vec<bool>> {
     let files = &state.hunk_pick().unwrap().files;
     let hunks = files
@@ -93,7 +100,7 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
     state.hunk_toggled(1);
 
     let pick = state.hunk_pick().unwrap();
-    let rows = model::pick_rows(pick, "src", 4);
+    let rows = rows_of(pick, "src");
     let read: Vec<_> = (rows.iter())
         .map(|r| {
             (
@@ -158,13 +165,31 @@ fn the_picker_shows_every_file_and_each_hunk_under_its_band() {
     assert_eq!(picking.confirm, "Split off 1 hunk…");
 }
 
+// The window reads the hunks of a picker once, as it opens, and marks those
+// rows again at each change.
+#[test]
+fn rows_read_as_the_picker_opens_follow_what_it_keeps() {
+    let files = vec![file("a.rs", &["one", "two"]), file("b.rs", &["three"])];
+    let (mut state, _) = picking(files);
+    let mut read = model::pick_lines(state.hunk_pick().unwrap(), "", 4);
+
+    state.hunk_toggled(1);
+    state.hunk_cursor_moved(true);
+    state.hunk_file_toggled(1);
+
+    let pick = state.hunk_pick().unwrap();
+    model::mark_pick(&mut read, pick);
+    assert!(read == rows_of(pick, ""), "as if read anew");
+    assert!(read.iter().any(|row| row.kept), "marked");
+}
+
 #[test]
 fn the_picker_says_where_the_hunk_of_the_cursor_and_each_file_lie() {
     let files = vec![file("a.rs", &["one", "two"]), file("b.rs", &["three"])];
     let (mut state, _) = picking(files);
     state.hunk_cursor_moved(true);
 
-    let rows = model::pick_rows(state.hunk_pick().unwrap(), "", 4);
+    let rows = rows_of(state.hunk_pick().unwrap(), "");
 
     // Each hunk is its band and two lines; the files are a row apart.
     assert_eq!(model::pick_spot(&rows), Some((4, 3)));
@@ -189,7 +214,7 @@ fn the_picker_names_hunks_by_what_happened_to_their_file() {
     ];
     let (state, _) = picking(files);
 
-    let rows = model::pick_rows(state.hunk_pick().unwrap(), "", 4);
+    let rows = rows_of(state.hunk_pick().unwrap(), "");
 
     let bands: Vec<&str> = (rows.iter())
         .filter(|r| r.kind == DiffKind::Band)

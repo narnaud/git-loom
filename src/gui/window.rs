@@ -14,7 +14,7 @@ use crate::gui::diff::{self, Diff};
 use crate::gui::hunks::HunkPick;
 use crate::gui::model::{self, model_of, update_model, update_pieces};
 use crate::gui::state::{Reader, State};
-use crate::gui::ui::{AppWindow, Theme};
+use crate::gui::ui::{AppWindow, DiffRow, Theme};
 
 /// How often what the running command sent is taken in.
 const TICK: Duration = Duration::from_millis(100);
@@ -36,15 +36,7 @@ pub(super) fn run(state: State) -> Result<()> {
     window
         .global::<Theme>()
         .set_mono_family(mono_family().into());
-    let gui = Rc::new(Gui {
-        window: window.as_weak(),
-        state: RefCell::new(state),
-        shown_diff: RefCell::new(None),
-        shown_form: Cell::new(0),
-        shown_hunks: Cell::new(0),
-        shown_reader: Cell::new((0, 0, 0)),
-        top: Cell::new(Top::Panes),
-    });
+    let gui = Gui::new(&window, state);
     gui.connect(&window);
     gui.sync();
     let timer = Timer::default();
@@ -106,9 +98,9 @@ struct Gui {
     shown_diff: RefCell<Option<Shown>>,
     /// How many forms the window was given: each is filled in once.
     shown_form: Cell<u64>,
-    /// Which picker the window shows the hunks of: another starts at its
-    /// top.
-    shown_hunks: Cell<u64>,
+    /// Which picker the window shows the hunks of, and the rows they read,
+    /// built as it opens: another starts at its top.
+    shown_hunks: RefCell<(u64, Vec<DiffRow>)>,
     /// Which reader the window holds the rows of, and how many entries the
     /// log had then and lines its last: they are built as it opens, and as
     /// the log grows under it.
@@ -141,6 +133,20 @@ enum Top {
 }
 
 impl Gui {
+    /// The glue between `window` and `state`, before [`Gui::connect`] and a
+    /// first [`Gui::sync`].
+    fn new(window: &AppWindow, state: State) -> Rc<Self> {
+        Rc::new(Gui {
+            window: window.as_weak(),
+            state: RefCell::new(state),
+            shown_diff: RefCell::new(None),
+            shown_form: Cell::new(0),
+            shown_hunks: RefCell::new((0, Vec::new())),
+            shown_reader: Cell::new((0, 0, 0)),
+            top: Cell::new(Top::Panes),
+        })
+    }
+
     /// Route the window's callbacks to the state, each followed by a sync.
     fn connect(self: &Rc<Self>, window: &AppWindow) {
         let gui = self.clone();
@@ -536,10 +542,16 @@ impl Gui {
             window.set_hunk_files(files)
         });
         window.set_hunk_file(pick.current as i32);
-        let rows = model::pick_rows(pick, state.cwd_prefix(), state.tab_width());
-        let heads = model::diff_heads(&rows);
         let opened = state.picks_opened();
-        if self.shown_hunks.replace(opened) != opened {
+        let another = self.shown_hunks.borrow().0 != opened;
+        if another {
+            let read = model::pick_lines(pick, state.cwd_prefix(), state.tab_width());
+            *self.shown_hunks.borrow_mut() = (opened, read);
+        }
+        let mut rows = self.shown_hunks.borrow().1.clone();
+        model::mark_pick(&mut rows, pick);
+        let heads = model::diff_heads(&rows);
+        if another {
             window.set_pick_columns(model::diff_columns(&rows));
             window.set_pick_digits(model::diff_digits(&rows));
             window.set_pick_heads(model_of(heads));
