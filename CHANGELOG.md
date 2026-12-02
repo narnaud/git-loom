@@ -1,5 +1,99 @@
 # Changelog
 
+## [1.3.0](https://github.com/narnaud/git-loom/compare/v1.2.0...v1.3.0) (2026-12-02)
+
+
+### Features ✨
+
+* **gui:** add git-loom-gui, a window opening on the repository ([7fc85db](https://github.com/narnaud/git-loom/commit/7fc85dbcad496a5b63929a3c98994c31d512191f))
+* **gui:** ask for messages and names in dialogs of the window's own ([2c94f6b](https://github.com/narnaud/git-loom/commit/2c94f6b5b34ec6486e1f347f3cc2aded0c20c69e))
+* **gui:** commit every local change with no file selected ([25e467c](https://github.com/narnaud/git-loom/commit/25e467c81a43bf1b7accee454b5b0181f1200ac1))
+* **gui:** commit or absorb the local changes selected from buttons ([8cb2128](https://github.com/narnaud/git-loom/commit/8cb21288013b2442498c5066c44b79753e9dfce3))
+* **gui:** commit the hunks picked of the local changes ([79e0274](https://github.com/narnaud/git-loom/commit/79e0274b304b580f749cfad09a946762dd689ad4))
+* **gui:** credit Slint in an about of the window ([6997d54](https://github.com/narnaud/git-loom/commit/6997d54ab4010230f2a865b569426dbd08f4a73d))
+* **gui:** drag pieces onto each other to fold, move or commit them ([b282d9f](https://github.com/narnaud/git-loom/commit/b282d9ff22bef8e8046b0ef2e295ec171c9316d0))
+* **gui:** draw buttons, boxes and fields of the window's own ([516f959](https://github.com/narnaud/git-loom/commit/516f959ce7332ddd4594b3869ad68567a1b124a4))
+* **gui:** draw the window in neutral ink ([8b497d0](https://github.com/narnaud/git-loom/commit/8b497d051ff96ed74909d3afbe6bbfc6baa3698e))
+* **gui:** fold or move the selection where a click says ([714baff](https://github.com/narnaud/git-loom/commit/714baffb0640521bc8fde3d7b102edb8b43520cf))
+* **gui:** fold the hunks picked where a click says ([5f71d9f](https://github.com/narnaud/git-loom/commit/5f71d9fa3a627788a09328ea5d2510a743bfb618))
+* **gui:** give a card to the subject of its commit ([0193a11](https://github.com/narnaud/git-loom/commit/0193a118ba39c03863c96490d005bd8fc36aad80))
+* **gui:** head a commit's diff with who made it and why ([33bfeb2](https://github.com/narnaud/git-loom/commit/33bfeb27fe61b8f86311893a91c82252f985c3be))
+* **gui:** keep the header of a file over its lines as they scroll ([40705b2](https://github.com/narnaud/git-loom/commit/40705b252739cfe3e5e11e7daaf8c22d830b560f))
+* **gui:** lay the window out in Slint, sized by the system font ([37223e8](https://github.com/narnaud/git-loom/commit/37223e8a9b5aa7618577f867597e88dee8245dd0))
+* **gui:** list the local changes in a pane left of the board ([e316559](https://github.com/narnaud/git-loom/commit/e3165597329db00139cb128d4f696edb3bb844c7))
+* **gui:** make and merge a branch from a row of the trunk ([3434a61](https://github.com/narnaud/git-loom/commit/3434a612dcbebcc13bed0c66c50eb85aea973efa))
+* **gui:** make the bar the window's title bar ([13abb3c](https://github.com/narnaud/git-loom/commit/13abb3cd23f3b201d3c651fae5ad29f17b179bb6))
+* **gui:** mark what changed in a line edited in place ([a4c6b30](https://github.com/narnaud/git-loom/commit/a4c6b303e1abc8805a27b0fa9c9ec0f3268b6d2b))
+* **gui:** name a file before its folder, with the lines it changes ([6f6e20e](https://github.com/narnaud/git-loom/commit/6f6e20e5a53295c7d7f481c0e57f8fb94e2e4da3))
+* **gui:** open a commit onto its files, close a branch onto its name ([b68602e](https://github.com/narnaud/git-loom/commit/b68602e2b891ae7326ee83a92e55d42e33f780db))
+* **gui:** open the menu of the selection from the inspector ([0d410e5](https://github.com/narnaud/git-loom/commit/0d410e57f4cda985cbe7f4776352e4b2ba768e79))
+* **gui:** pick hunks in the viewer of the inspector ([e38ae2e](https://github.com/narnaud/git-loom/commit/e38ae2eca7871598beec69dbb250483468153df4))
+* **gui:** read a diff into files, hunks and numbered lines ([aa6e1d7](https://github.com/narnaud/git-loom/commit/aa6e1d7a7093b5e03026a81d1cb948287b878417))
+* **gui:** read the repository again once it changed ([bc2f328](https://github.com/narnaud/git-loom/commit/bc2f32805d2ed1f636de7800f9cfee54fefb6d77))
+* **gui:** read the trace and the help over the window ([fe83a36](https://github.com/narnaud/git-loom/commit/fe83a369ba43ab3632aa6330b5e0cc33e56ea1fa))
+* **gui:** render the window with Skia by default ([604b90b](https://github.com/narnaud/git-loom/commit/604b90b7d2feb17cb13916589b2cb0029d4ec6cb))
+* **gui:** resolve a paused operation in the window ([1e38a26](https://github.com/narnaud/git-loom/commit/1e38a26c7c97553007a11621f5d665cf7734b2a1))
+* **gui:** run commands from a context menu and the inspector ([d036ea0](https://github.com/narnaud/git-loom/commit/d036ea01bfc69b5ea9e4db3247429634e2bfa12b))
+* **gui:** say on a tag how many commits are left to push ([230167f](https://github.com/narnaud/git-loom/commit/230167fc829e6a1170af58137fcd38e1046b70dd))
+* **gui:** say what happened to a file with one icon ([7092c06](https://github.com/narnaud/git-loom/commit/7092c06c57dbc346740a3cb71e76c6b9dea3aedb))
+* **gui:** select what is on the board ([a4f4536](https://github.com/narnaud/git-loom/commit/a4f45361b2b8f75dde4e647157f902a3e834202d))
+* **gui:** set names and headings in semibold ([34144a2](https://github.com/narnaud/git-loom/commit/34144a2dc3cd64540645b75b26fa029c36407007))
+* **gui:** show the board, the integration branch drawn top down ([e0c279f](https://github.com/narnaud/git-loom/commit/e0c279f48c2ab5f2b67eab40f4a6422352a2b347))
+* **gui:** show the diff of the selection in an inspector ([6cf6059](https://github.com/narnaud/git-loom/commit/6cf6059b5e84e92ed148f1c118c36231b7cb7844))
+* **gui:** split a commit at the hunks picked in a picker of its own ([583ddfc](https://github.com/narnaud/git-loom/commit/583ddfc34c25f12c0f91a1ebb9fc5965a383ed6c))
+* **gui:** start the window with `git loom gui` ([3347ca2](https://github.com/narnaud/git-loom/commit/3347ca2c1d2345bc3f8d5f34e82697f8c9f22bb5))
+* **gui:** stop the board's divider where its frames are widest ([42747a2](https://github.com/narnaud/git-loom/commit/42747a2a1b71fcd77b086c8716e8d5050a5b3856))
+* **gui:** update from a button in the middle of the bar ([1ef13e8](https://github.com/narnaud/git-loom/commit/1ef13e8c6eec5d8aeab3b40ae87e11c9cad86e82))
+* **session:** share auto-reload, the working tree watched too ([74b82b0](https://github.com/narnaud/git-loom/commit/74b82b0919de5ba31f467fc1d10c3116acf8b60a))
+* **tui:** keep auto-reload always on ([196dba8](https://github.com/narnaud/git-loom/commit/196dba8d97a2bd174f3d4b218c32329283cb329c))
+* **tui:** mark diff lines clipped at the right edge ([2baf7c9](https://github.com/narnaud/git-loom/commit/2baf7c93738b66ce11cb071dd6177c058d948a35))
+* **tui:** mark text hidden to the left of the diff ([5ed1843](https://github.com/narnaud/git-loom/commit/5ed18430c60a50effcba0e11326ea59ca9346546))
+* **tui:** scroll the diff pane sideways ([c459748](https://github.com/narnaud/git-loom/commit/c459748ef4c5dbb1014f72f9e485d9fb2209f239))
+* **tui:** show and hide the diff pane ([5256c24](https://github.com/narnaud/git-loom/commit/5256c24a8640efabbd9b394b07d7d7223e636f0f))
+
+
+### Bug Fixes 🐞
+
+* **session:** list a pause's files in loom status's order ([5b1c20f](https://github.com/narnaud/git-loom/commit/5b1c20f8dda98c65280dabd7a5b00e383006e8b5))
+* **session:** pass a working file to a command by its path ([8119e1a](https://github.com/narnaud/git-loom/commit/8119e1aefe19f82a6095ef9cc420fdd2b44ad356))
+* **session:** refuse to drop the local changes when there are none ([32bf90e](https://github.com/narnaud/git-loom/commit/32bf90ec4935ba9a3e420ddec70da0b91316e625))
+* **session:** say how to pick hunks again in the front-end's words ([67710d5](https://github.com/narnaud/git-loom/commit/67710d56b48a9267f8fe8fe3f06500d36a049a95))
+* **session:** stage a paused file only while its pause is the one paused ([6a86ab9](https://github.com/narnaud/git-loom/commit/6a86ab95422174b49be4cab6462225ca08a3ae2c))
+* **staging:** stamp a binary entry's index entry too ([25f31d6](https://github.com/narnaud/git-loom/commit/25f31d63a2d694ac3d840869099d5661e5c3b21c))
+* **status:** list the local changes in the order loom status prints them ([e9734fe](https://github.com/narnaud/git-loom/commit/e9734fe44bfc292f9812a47bb7bddbfbc4ab3e8c))
+
+
+### Performance Improvements ⚡
+
+* **gui:** read the hunks of the picker once, as it opens ([d462bcd](https://github.com/narnaud/git-loom/commit/d462bcd17cb15ed94cb917ee8fdf465a11c4cd42))
+* **staging:** read each side of a pick with one diff, not two per file ([d6b32a8](https://github.com/narnaud/git-loom/commit/d6b32a8cdf03ca704fb8811078e16f194a613312))
+* **tui:** compute no diff while the diff pane is hidden ([b3d5520](https://github.com/narnaud/git-loom/commit/b3d5520c4bcb62ab0b6efcebd15c337cec1e8d12))
+
+
+### Documentation
+
+* **demo:** record the GUI video from a tape played on the window ([f739656](https://github.com/narnaud/git-loom/commit/f739656795e8b05eeb962e0c5ee204bd9f7e0a8f))
+
+
+### Changes
+
+* build the weave from the commit graph, not a working-tree scan ([f67f6c0](https://github.com/narnaud/git-loom/commit/f67f6c096f5ccf6c48c54c9fc9fc604d5391654c))
+* move `loom continue`/`abort` out of `core::transaction` ([a43a2b5](https://github.com/narnaud/git-loom/commit/a43a2b5012caba00c6584d6fb1110559664dea55))
+* **session:** let an action carry the message typed for it ([42704c3](https://github.com/narnaud/git-loom/commit/42704c395622a28c0eb9357ec02c1a5b23361a2b))
+* **session:** name a command's arguments by the tree's short IDs in one place ([abb9624](https://github.com/narnaud/git-loom/commit/abb962421ad33e627da32caca8579b0bf6164bb7))
+* **session:** open a session in one place ([82b85ca](https://github.com/narnaud/git-loom/commit/82b85ca5a15b0696158d4a09a357a7c9890479c4))
+* share resumable completion and context parsing ([72d086a](https://github.com/narnaud/git-loom/commit/72d086af1701ce20faca596a2358d792e3359a4f))
+
+
+### Tests
+
+* **session:** wait out what FSEvents tells of the setup ([58bafd4](https://github.com/narnaud/git-loom/commit/58bafd4dc09a30d9df87f1ef11c4061482246943))
+
+
+### Other
+
+* **deps:** bump clap from 4.6.7 to 4.6.9 ([d62ec86](https://github.com/narnaud/git-loom/commit/d62ec862a1675936d56fe1625562be7fddb46354))
+
 ## [1.2.0](https://github.com/narnaud/git-loom/compare/v1.1.0...v1.2.0) (2026-11-22)
 
 
