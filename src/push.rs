@@ -1258,15 +1258,12 @@ fn register_github_stack(gh: &Gh, gh_repo: &str, numbers: &[u64], report: &mut P
         return;
     };
 
-    let (path, body, verb) = match plan_stack_registration(&memberships) {
-        StackAction::Create => (
-            format!("repos/{}/stacks", gh_repo),
-            stack_request_body(numbers),
-            "registered",
-        ),
+    // `added`: the PRs the request links, which the report counts.
+    let (path, added, verb) = match plan_stack_registration(&memberships) {
+        StackAction::Create => (format!("repos/{}/stacks", gh_repo), numbers, "registered"),
         StackAction::Extend { stack, from } => (
             format!("repos/{}/stacks/{}/add", gh_repo, stack),
-            stack_request_body(&numbers[from..]),
+            &numbers[from..],
             "extended",
         ),
         StackAction::Complete { stack } => {
@@ -1290,7 +1287,7 @@ fn register_github_stack(gh: &Gh, gh_repo: &str, numbers: &[u64], report: &mut P
     match run_gh(
         gh,
         &["api", "--method", "POST", &path, "--input", "-"],
-        Some(&body),
+        Some(&stack_request_body(added)),
     ) {
         Some(stdout) => {
             report.stack = parse_stack_number(&stdout);
@@ -1298,7 +1295,13 @@ fn register_github_stack(gh: &Gh, gh_repo: &str, numbers: &[u64], report: &mut P
                 Some(n) => format!("Stack #{}", n),
                 None => "Stack".to_string(),
             };
-            msg::success(&format!("{} {} with {} PRs", stack, verb, numbers.len()));
+            msg::success(&format!(
+                "{} {} with {} PR{}",
+                stack,
+                verb,
+                added.len(),
+                if added.len() == 1 { "" } else { "s" }
+            ));
         }
         None => msg::warn(
             "Could not register the GitHub stack (the PR bases are set)\n\

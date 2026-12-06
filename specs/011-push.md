@@ -155,7 +155,7 @@ PR's `stack` field (`GET repos/{owner}/{repo}/pulls/{n}`, bottom to top):
 | Memberships (bottom → top) | Action |
 |----------------------------|--------|
 | none in a stack | `POST repos/{owner}/{repo}/stacks` with `{"pull_requests":[bottom, …, top]}` |
-| bottom ones in stack `S`, rest in none | `POST repos/{owner}/{repo}/stacks/S/add` with the rest |
+| bottom ones in stack `S`, rest in none | `POST repos/{owner}/{repo}/stacks/S/add` with the rest (`Stack #S extended with N PRs`, N the PRs added, `1 PR` for one) |
 | all in the same stack | nothing (`Stack #S already links these N PRs`) |
 | anything else | warn and leave the stacks alone |
 | a membership lookup failed | warn (`Could not read the GitHub stack of these PRs`) and leave the stacks alone; a failed read is never taken for "not in a stack" |
