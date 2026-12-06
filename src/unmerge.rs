@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::repo;
 use crate::core::ui;
@@ -61,21 +62,55 @@ pub fn run(branch: Option<String>) -> Result<()> {
             ),
         }
     }
+    // A foreign tip is the lower layer of an own stack on it, and every
+    // merge of a foreign branch leaves with it (Spec 025).
+    let pinned = graph.pinned_sections_of(&branch_name);
+    graph.refuse_stacked_on(&branch_name, &pinned)?;
     let mut leaving = vec![branch_name.clone()];
-    leaving.extend(
-        graph
-            .section_branch_names(&branch_name)
-            .iter()
-            .filter(|n| **n != branch_name)
-            .cloned(),
-    );
+    for label in std::iter::once(&branch_name).chain(&pinned) {
+        for name in graph.section_branch_names(label) {
+            if !leaving.contains(name) {
+                leaving.push(name.clone());
+            }
+        }
+    }
     let names = name_list(&leaving);
+    let pins: Vec<(String, git2::Oid)> = graph
+        .branch_sections
+        .iter()
+        .filter(|s| pinned.contains(&s.label))
+        .filter_map(|s| {
+            let tip = s.pinned_tip?;
+            let owner = graph.foreign.pin_at(tip).map(|p| p.owner.clone())?;
+            Some((owner, tip))
+        })
+        .collect();
     if !graph.drop_branch(&branch_name) {
         bail!(
             "Cannot unmerge: branch '{}' not found in weave graph",
             branch_name
         );
     }
+    for label in &pinned {
+        if graph.has_branch_section(label) {
+            let dropped = graph.drop_branch(label);
+            debug_assert!(dropped, "a section found by label drops");
+        }
+    }
+
+    let todo = graph.to_todo();
+    // The refs stay where they are, but a pin one moved off holds more.
+    let rewritten = weave::rewritten_branches(workdir, &todo);
+    let mut kept = Vec::new();
+    for branch in repo.branches(Some(git2::BranchType::Local))? {
+        let (branch, _) = branch?;
+        if let (Some(name), Some(tip)) = (branch.name()?, branch.get().target())
+            && !rewritten.iter().any(|r| r == name)
+        {
+            kept.push(tip);
+        }
+    }
+    foreign::refuse_unpublished_pins(&repo, &pins, &kept)?;
 
     let detail = if leaving.len() > 1 {
         "They are at the same commit, so they leave together\n\
@@ -88,10 +123,12 @@ pub fn run(branch: Option<String>) -> Result<()> {
         return Err(msg::cancelled());
     }
 
-    let todo = graph.to_todo();
     weave::run_rebase_or_abort(workdir, Some(&graph.base_oid.to_string()), &todo)?;
 
     // Do NOT delete the branch ref — that's the key difference from `drop`
+    for name in leaving.iter().filter(|n| foreign::is_foreign(&repo, n)) {
+        foreign::release(workdir, name);
+    }
     msg::success(&format!("Unmerged {} from integration branch", names));
 
     Ok(())

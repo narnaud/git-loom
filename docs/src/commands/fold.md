@@ -56,6 +56,8 @@ The action follows from what the arguments are:
 
 Commit files use the `<commit>:<index>` IDs shown by [`git loom status -f`](status.md#showing-files).
 
+A [foreign branch](merge.md#foreign-branches), or a commit of one, is refused as a source or a target.
+
 ## Actions
 
 ### Amend a commit

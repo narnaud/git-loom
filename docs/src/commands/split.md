@@ -39,6 +39,8 @@ The files or hunks you pick become the first commit, with the new message. The r
 - **By file** (default): the commit must touch at least two files, and each side gets at least one.
 - **By hunk** (`-p`): works on a single-file commit too; leave at least one hunk for the second commit.
 
+A commit of a [foreign branch](merge.md#foreign-branches) is refused.
+
 ## Examples
 
 ### Pick the files

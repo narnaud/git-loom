@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::agent_mode;
 use crate::core::changeid;
+use crate::core::foreign;
 use crate::core::graph;
 use crate::core::hunk_select::{self, HunkArgs};
 use crate::core::msg;
@@ -104,7 +105,7 @@ pub fn run(
             ),
             hunk_select::git_args_suffix(&git_opts)
         );
-        ask_branch_name(&info, &hint)?;
+        ask_branch_name(&repo, &info, &hint)?;
         bail!("agent mode must answer the branch prompt");
     }
 
@@ -197,31 +198,33 @@ pub fn run(
         && let Err(e) =
             create_branch_at_merge_base(&workdir, &branch_name, info.upstream.merge_base_oid)
     {
-        // `-b feature/x` next to a `feature` branch fails only here: take the
-        // commit back so a retry still finds its changes staged.
-        if let Err(reset) = git::reset_soft(&workdir, &saved_head) {
-            msg::warn(&format!(
-                "could not take the commit back off HEAD: {reset}\n\
-                 `git reset --soft {saved_head}` does"
-            ));
-        }
+        // `-b feature/x` next to a `feature` branch fails only here.
+        take_back(&workdir, &saved_head, None);
         return Err(e);
     }
 
-    // Empty branches (pointing at merge-base) need a branch section and
-    // merge entry created in the Weave before moving the commit there.
-    let branch_is_empty =
-        is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
-
-    let head_oid = repo::head_oid(&repo)?;
-
-    let mut graph = Weave::from_repo_with_info(&repo, &info)?;
-
-    if branch_is_empty {
-        graph.add_empty_branch_section(&branch_name);
-    }
-
-    graph.move_commit(head_oid, &branch_name)?;
+    // The graph is built again with the commit and the branch in it, and may
+    // refuse them now (Spec 025): both go, so a retry finds the changes staged.
+    let planned = (|| -> Result<_> {
+        // Empty branches (pointing at merge-base) need a branch section and
+        // merge entry created in the Weave before moving the commit there.
+        let branch_is_empty =
+            is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
+        let head_oid = repo::head_oid(&repo)?;
+        let mut graph = Weave::from_repo_with_info(&repo, &info)?;
+        if branch_is_empty {
+            graph.add_empty_branch_section(&branch_name);
+        }
+        graph.move_commit(head_oid, &branch_name)?;
+        Ok((head_oid, graph))
+    })();
+    let (head_oid, graph) = match planned {
+        Ok(planned) => planned,
+        Err(e) => {
+            take_back(&workdir, &saved_head, branch_is_new.then_some(&branch_name));
+            return Err(e);
+        }
+    };
 
     let todo = graph.to_todo();
 
@@ -276,6 +279,25 @@ pub fn run(
     }
 
     Ok(())
+}
+
+/// Take a commit that cannot go on back off HEAD, its changes staged again,
+/// and delete `created`, the branch made for it; a failure only warns.
+fn take_back(workdir: &Path, saved_head: &str, created: Option<&String>) {
+    if let Err(reset) = git::reset_soft(workdir, saved_head) {
+        msg::warn(&format!(
+            "could not take the commit back off HEAD: {reset}\n\
+             `git reset --soft {saved_head}` does"
+        ));
+    }
+    if let Some(branch) = created
+        && git::branch_delete(workdir, branch).is_err()
+    {
+        msg::warn(&format!(
+            "Could not delete `{branch}`, created for this commit\n\
+             Delete it with `git branch -D {branch}`"
+        ));
+    }
 }
 
 /// Resume a `commit` operation after a conflict has been resolved.
@@ -383,6 +405,7 @@ fn check_explicit_branch(
     match repo::resolve_arg(repo, branch, &[repo::TargetKind::Branch]) {
         Ok(target) => {
             let name = target.expect_branch()?;
+            foreign::refuse_branch(repo, &name)?;
             if info.is_woven(&name) {
                 Ok((name, false))
             } else {
@@ -416,8 +439,14 @@ fn message_arg(message: &Option<String>) -> String {
 /// Ask for the target branch: pick a woven one, or type a new name.
 ///
 /// In agent mode this always errors, answering with the prompt (`msg::input`).
-fn ask_branch_name(info: &repo::RepoInfo, hint: &str) -> Result<String> {
-    let branch_names: Vec<String> = info.branches.iter().map(|b| b.name.clone()).collect();
+fn ask_branch_name(repo: &Repository, info: &repo::RepoInfo, hint: &str) -> Result<String> {
+    let foreign = foreign::foreign_branches(repo);
+    let branch_names: Vec<String> = info
+        .branches
+        .iter()
+        .map(|b| b.name.clone())
+        .filter(|name| !foreign.contains(name))
+        .collect();
 
     let not_empty = |s: &str| {
         if s.trim().is_empty() {
@@ -442,9 +471,10 @@ fn pick_branch(
 ) -> Result<(String, bool)> {
     let hint = "re-run with: loom commit -b <branch> -m <message> [files...] \
                 (a new name creates the branch), or -l for a loose commit on the integration branch";
-    let name = ask_branch_name(info, hint)?;
+    let name = ask_branch_name(repo, info, hint)?;
 
     let name = name.trim().to_string();
+    foreign::refuse_branch(repo, &name)?;
 
     // A typed name that isn't an existing woven branch is a new branch
     if !info.is_woven(&name) {

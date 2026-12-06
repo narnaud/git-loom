@@ -315,3 +315,33 @@ fn branch_at_the_base_works_over_an_octopus_merge() {
 
     assert!(t.branch_exists("foo"));
 }
+
+/// `theirs` is woven at T2, its remote branch still at T1: a branch at T1
+/// would sit inside the pin, which the next weave refuses.
+#[test]
+fn branch_on_a_foreign_remote_tip_inside_the_pin_is_refused() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let t1 = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    test_repo.switch_branch("theirs");
+    let t2 = test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), Some(t1.to_string())))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot stack a branch inside foreign branch `theirs`: stack it on the tip (`--on theirs`)"
+    );
+    assert!(!test_repo.branch_exists("mine"));
+    test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), Some(t2.to_string())))
+        .unwrap();
+}

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -9,6 +10,10 @@ use git2::Repository;
 
 use crate::core::agent_mode;
 use crate::core::changeid;
+use crate::core::foreign;
+use crate::core::foreign::boundary::{
+    Boundary, ForeignRef, ForeignRefs, RemoteBranch, Scope, Tracking,
+};
 use crate::core::gerrit;
 use crate::core::graph;
 use crate::core::hidden;
@@ -50,6 +55,20 @@ struct PushPlan {
     /// Upstack branches that were never pushed, nearest first: this push
     /// leaves them alone and only reports them.
     not_pushed: Vec<String>,
+    /// The foreign branch the bottom layer is stacked on (Spec 025): never
+    /// pushed, its remote branch is the bottom layer's base.
+    foreign_base: Option<ForeignBase>,
+    /// The refspec a branch is pushed with when not its name: the
+    /// destination the foreign check read ([`checked_refspec`]).
+    refspecs: HashMap<String, String>,
+}
+
+/// A foreign branch below the pushed layers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ForeignBase {
+    name: String,
+    /// Its branch on the remote; `None` without an upstream or once gone.
+    remote: Option<RemoteBranch>,
 }
 
 impl PushPlan {
@@ -91,6 +110,19 @@ impl PushPlan {
             .iter()
             .chain(&self.republish)
             .map(|l| l.branch.as_str())
+            .collect()
+    }
+
+    /// What `git push` is given for `branch`.
+    fn refspec<'a>(&'a self, branch: &'a str) -> &'a str {
+        self.refspecs.get(branch).map_or(branch, String::as_str)
+    }
+
+    /// [`Self::branches`] as `git push` is given them.
+    fn refspecs(&self) -> Vec<&str> {
+        self.branches()
+            .into_iter()
+            .map(|branch| self.refspec(branch))
             .collect()
     }
 
@@ -199,13 +231,62 @@ fn remote_status<'a>(info: &'a repo::RepoInfo, name: &str) -> Option<&'a RemoteS
 }
 
 /// Work out which branches `loom push <branch>` pushes and what each PR
-/// targets, from the stack shape the status graph sees.
-fn plan_push(info: &repo::RepoInfo, branch: &str, target_branch: &str) -> PushPlan {
+/// targets, from the stack shape the status graph sees. `foreign` maps each
+/// foreign branch to its remote branch, `held` tells a foreign commit, and
+/// `floor` is the pin tip and owner `branch` is stacked on: the downstack is
+/// cut at the topmost foreign branch or ref at a foreign commit, the bottom
+/// layer targets that foreign branch instead of `target_branch`, and the
+/// upstack stops below one (Spec 025).
+fn plan_push_on(
+    info: &repo::RepoInfo,
+    branch: &str,
+    target_branch: &str,
+    foreign: &HashMap<String, Option<RemoteBranch>>,
+    held: &dyn Fn(git2::Oid) -> bool,
+    floor: Option<(git2::Oid, String)>,
+) -> PushPlan {
+    let tip_of = |name: &str| {
+        info.branches
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| b.tip_oid)
+    };
+    let mut downstack = graph::downstack(info, branch);
+    let at_floor = |name: &String| {
+        foreign.contains_key(name)
+            || tip_of(name)
+                .is_some_and(|tip| held(tip) || floor.as_ref().is_some_and(|(oid, _)| tip == *oid))
+    };
+    // The requested branch is pushed whatever it is (`foreign::refuse_branch` ran).
+    let cut = downstack[..downstack.len() - 1].iter().rposition(at_floor);
+    let foreign_name = match cut {
+        Some(i) => {
+            let name = downstack.drain(..=i).next_back().expect("i is in range");
+            Some(match &floor {
+                Some((_, owner)) if !foreign.contains_key(&name) => owner.clone(),
+                _ => name,
+            })
+        }
+        // A foreign ref moved on past this integration branch is in no
+        // downstack, nor is a ref the status graph names otherwise.
+        None => floor.map(|(_, owner)| owner),
+    };
+    let foreign_base = foreign_name.map(|name| ForeignBase {
+        remote: foreign.get(&name).cloned().flatten(),
+        name,
+    });
+    let bottom_base = foreign_base
+        .as_ref()
+        .map_or(target_branch.to_string(), |f| {
+            f.remote
+                .as_ref()
+                .map_or_else(|| f.name.clone(), |r| r.branch.clone())
+        });
     // A lower branch whose remote ref is gone had its PR merged or closed and
     // the branch deleted: pushing it would resurrect it on the server and aim
     // the layer above at a dead base. Drop it and let the layer above take its
     // place. The requested branch is pushed whatever its remote status.
-    let chain: Vec<String> = graph::downstack(info, branch)
+    let chain: Vec<String> = downstack
         .into_iter()
         .filter(|name| {
             name == branch || !matches!(remote_status(info, name), Some(RemoteStatus::Gone))
@@ -217,7 +298,7 @@ fn plan_push(info: &repo::RepoInfo, branch: &str, target_branch: &str) -> PushPl
         .map(|(i, b)| Layer {
             branch: b.clone(),
             base: if i == 0 {
-                target_branch.to_string()
+                bottom_base.clone()
             } else {
                 chain[i - 1].clone()
             },
@@ -233,6 +314,10 @@ fn plan_push(info: &repo::RepoInfo, branch: &str, target_branch: &str) -> PushPl
         .cloned()
         .unwrap_or_else(|| target_branch.to_string());
     for name in graph::upstack(info, branch) {
+        // A foreign branch is never pushed, nor anything above it (Spec 025).
+        if foreign.contains_key(&name) || tip_of(&name).is_some_and(held) {
+            break;
+        }
         match remote_status(info, &name) {
             // Published and out of step with the remote: re-push it, or what
             // is on the server stops matching the stack it belongs to.
@@ -253,12 +338,115 @@ fn plan_push(info: &repo::RepoInfo, branch: &str, target_branch: &str) -> PushPl
         }
     }
 
+    debug_assert!(
+        layers
+            .iter()
+            .chain(&republish)
+            .all(|l| !foreign.contains_key(&l.branch)),
+        "a plan never pushes a foreign branch"
+    );
     PushPlan {
         target_branch: target_branch.to_string(),
         layers,
         republish,
         not_pushed,
+        foreign_base,
+        refspecs: HashMap::new(),
     }
+}
+
+/// Refuse a PR push whose bottom layer is stacked on a foreign branch the
+/// forge cannot base a PR on, before anything reaches the remote (Spec 025).
+/// A plain remote opens no PR.
+fn refuse_foreign_base(remote_type: &RemoteType, plan: &PushPlan, remote: &str) -> Result<()> {
+    let Some(base) = &plan.foreign_base else {
+        return Ok(());
+    };
+    let why = match (remote_type, &base.remote) {
+        (RemoteType::Plain, _) => return Ok(()),
+        (_, None) => {
+            format!(
+                "Foreign branch `{}` has no remote branch for a PR to target",
+                base.name
+            )
+        }
+        (RemoteType::GitLab, Some(theirs)) if theirs.remote != remote => {
+            format!("Its remote branch is not on `{remote}`")
+        }
+        (RemoteType::AzureDevOps, _) => "Azure DevOps has no stacked pull requests".to_string(),
+        (RemoteType::Gerrit, _) => format!(
+            "A Gerrit review would upload `{}`'s commits as changes of yours",
+            base.name
+        ),
+        _ => return Ok(()),
+    };
+    bail!(
+        "Cannot create a PR stacked on foreign branch `{}`\n{}\nPush without PRs (`--no-pr`)",
+        base.name,
+        why
+    )
+}
+
+/// Refuse pushing `branch` to `dest` on `remote` when a foreign branch
+/// tracks that branch of the repository the push lands in, which the push
+/// would overwrite. Its remote-tracking ref is not asked: a pruned one may
+/// be back (Spec 025).
+fn refuse_foreign_destination<'a>(
+    workdir: &Path,
+    refs: impl IntoIterator<Item = &'a ForeignRef>,
+    branch: &str,
+    dest: &str,
+    remote: &str,
+) -> Result<()> {
+    let theirs = refs.into_iter().find(|r| {
+        r.remote.as_ref().is_some_and(|t| {
+            t.branch == dest && crate::core::remote::same_repository(workdir, &t.remote, remote)
+        })
+    });
+    if let Some(theirs) = theirs {
+        bail!(
+            "Cannot push `{branch}`: `{remote}/{dest}` is foreign branch `{}`'s remote branch\n\
+             Rename it first (`loom reword {branch} -m <new-name>`)",
+            theirs.name
+        );
+    }
+    Ok(())
+}
+
+/// [`refuse_foreign_destination`] for a plain push of `branch` to where git
+/// maps it (`remote::push_destination_ref`), and the refspec that sends it
+/// there: with no foreign branch the branch itself, as without the check;
+/// with one `refs/heads/<branch>:<destination>`, so git writes no other ref
+/// than the one checked (Spec 025).
+fn checked_refspec(
+    workdir: &Path,
+    refs: &ForeignRefs,
+    branch: &str,
+    remote: &str,
+) -> Result<Option<String>> {
+    if refs.is_empty() {
+        return Ok(None);
+    }
+    let repo = Repository::discover(workdir)?;
+    let dest = crate::core::remote::push_destination_ref(&repo, remote, branch);
+    if let Some(name) = dest.strip_prefix("refs/heads/") {
+        refuse_foreign_destination(workdir, refs.iter(), branch, name, remote)?;
+    }
+    Ok(Some(format!("refs/heads/{branch}:{dest}")))
+}
+
+/// [`PushPlan::single`] for `branch`, pushed with its [`checked_refspec`].
+fn checked_single(
+    workdir: &Path,
+    refs: &ForeignRefs,
+    branch: &str,
+    remote: &str,
+) -> Result<PushPlan> {
+    let mut plan = PushPlan::single(branch);
+    if let Some(spec) = checked_refspec(workdir, refs, branch, remote)? {
+        plan.refspecs.insert(branch.to_string(), spec);
+    }
+    Ok(plan)
 }
 
 fn backticked(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
@@ -314,10 +502,17 @@ fn refuse_unsupported_stack(
     plan: &PushPlan,
     has_cli: bool,
 ) -> Result<()> {
-    if !plan.is_stacked() {
+    if !plan.is_stacked() && plan.foreign_base.is_none() {
         return Ok(());
     }
-    let below = backticked(plan.layers.iter().rev().skip(1).map(|l| &l.branch));
+    let below = backticked(
+        plan.layers
+            .iter()
+            .rev()
+            .skip(1)
+            .map(|l| &l.branch)
+            .chain(plan.foreign_base.as_ref().map(|f| &f.name)),
+    );
     let (why, remedy) = match remote_type {
         RemoteType::AzureDevOps => (
             "Azure DevOps has no stacked pull requests".to_string(),
@@ -413,9 +608,10 @@ pub fn run(
 
     let branch_name = match branch {
         Some(b) => repo::resolve_woven_branch(&repo, &info, &b)?,
-        None => pick_branch(&info, &hide_pattern)?,
+        None => pick_branch(&repo, &info, &hide_pattern)?,
     };
     refuse_hidden(&info, &branch_name, &hide_pattern)?;
+    foreign::refuse_branch(&repo, &branch_name)?;
     // Hidden branches leave the graph here, as they do in `loom status`. A
     // visible branch stacked above one goes with it: its parent link is gone,
     // so it is neither re-pushed nor hinted — and `refuse_hidden` above turns
@@ -426,7 +622,30 @@ pub fn run(
     let remote_type = resolve_remote_type(&repo, &workdir, &integration)?;
     let remote_name = resolve_push_remote(&repo, &integration, &remote_type);
 
-    let plan = plan_push(&info, &branch_name, target_branch);
+    // One partition for the whole plan: a foreign ref moved on past HEAD
+    // still names what the stack is built on.
+    let boundary = match Boundary::scope(&repo)? {
+        Scope::Integration(boundary) => *boundary,
+        _ => Boundary::default(),
+    };
+    let foreign: HashMap<String, Option<RemoteBranch>> = boundary
+        .refs
+        .iter()
+        .map(|r| {
+            let remote = (r.upstream != Tracking::Gone)
+                .then(|| r.remote.clone())
+                .flatten();
+            (r.name.clone(), remote)
+        })
+        .collect();
+    let floor = match info.branches.iter().find(|b| b.name == branch_name) {
+        Some(b) => boundary
+            .floor_of(&repo, b.tip_oid)?
+            .map(|pin| (pin.tip, pin.owner.clone())),
+        None => None,
+    };
+    let held = |oid| boundary.is_held(oid) || boundary.is_pinned(oid);
+    let mut plan = plan_push_on(&info, &branch_name, target_branch, &foreign, &held, floor);
 
     // Probed before the push, so an unsupported stack or draft is refused untouched.
     let has_cli = !no_pr
@@ -435,7 +654,21 @@ pub fn run(
             RemoteType::AzureDevOps => cli_available("az", az_command()),
             _ => true,
         };
+    // A Gerrit review push writes no branch, and a Gerrit `--no-pr` push
+    // checks the destination it picks.
+    // Every foreign branch counts, woven here or not: the push may land on
+    // any one's remote branch.
+    let all_foreign = ForeignRefs::read(&repo)?;
+    if remote_type != RemoteType::Gerrit {
+        let branches: Vec<String> = plan.branches().into_iter().map(str::to_string).collect();
+        for branch in branches {
+            if let Some(spec) = checked_refspec(&workdir, &all_foreign, &branch, &remote_name)? {
+                plan.refspecs.insert(branch, spec);
+            }
+        }
+    }
     if !no_pr {
+        refuse_foreign_base(&remote_type, &plan, &remote_name)?;
         refuse_unsupported_stack(&remote_type, &plan, has_cli)?;
         refuse_unused_title(&remote_type, title.as_deref())?;
         refuse_unused_draft(&remote_type, draft, has_cli)?;
@@ -447,9 +680,14 @@ pub fn run(
     let mut report = PushReport::new(&remote_name, &remote_type);
     let pushed = if no_pr {
         match remote_type {
-            RemoteType::Gerrit => {
-                push_gerrit_no_pr(&workdir, &remote_name, &branch_name, force, &mut report)
-            }
+            RemoteType::Gerrit => push_gerrit_no_pr(
+                &workdir,
+                &remote_name,
+                &branch_name,
+                force,
+                &all_foreign,
+                &mut report,
+            ),
             _ => push_plain(&workdir, &remote_name, &plan, force, &mut report),
         }
     } else {
@@ -600,11 +838,12 @@ fn hidden_downstack(info: &repo::RepoInfo, branch: &str, hide_pattern: &str) -> 
         .collect()
 }
 
-fn pick_branch(info: &repo::RepoInfo, hide_pattern: &str) -> Result<String> {
+fn pick_branch(repo: &Repository, info: &repo::RepoInfo, hide_pattern: &str) -> Result<String> {
+    let foreign = foreign::foreign_branches(repo);
     let items: Vec<String> = info
         .branches
         .iter()
-        .filter(|b| !hidden::is_hidden(&b.name, hide_pattern))
+        .filter(|b| !hidden::is_hidden(&b.name, hide_pattern) && !foreign.contains(&b.name))
         .map(|b| b.name.clone())
         .collect();
     msg::select(
@@ -1028,7 +1267,7 @@ fn push_plan(
     pr_form: Option<&str>,
     report: &mut PushReport,
 ) -> Result<()> {
-    let stderr = git_push(workdir, remote, &plan.branches(), force)?;
+    let stderr = git_push(workdir, remote, &plan.refspecs(), force)?;
     let mut message = pushed_message(remote, plan);
     let links = append_remote_urls(&mut message, &stderr, pr_form);
     msg::success(&message);
@@ -1218,6 +1457,43 @@ fn parse_stack_number(json: &str) -> Option<u64> {
     value.get("number")?.as_u64()
 }
 
+/// Whether PR `number` tops the stack resource `json` (`GET
+/// repos/{repo}/stacks/{n}`): no other open member is based on its head
+/// branch. `None` when the resource does not list it.
+fn is_stack_top(json: &str, number: u64) -> Option<bool> {
+    let value: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+    let prs = value.get("pull_requests")?.as_array()?;
+    let number_of = |pr: &serde_json::Value| pr.get("number").and_then(|n| n.as_u64());
+    let head = prs
+        .iter()
+        .find(|pr| number_of(pr) == Some(number))?
+        .pointer("/head/ref")?
+        .as_str()?;
+    Some(!prs.iter().any(|pr| {
+        number_of(pr) != Some(number)
+            && pr.get("state").and_then(|s| s.as_str()) != Some("closed")
+            && pr.pointer("/base/ref").and_then(|r| r.as_str()) == Some(head)
+    }))
+}
+
+/// Why a stack whose top is to be foreign PR `number` is left alone: `top`
+/// is [`is_stack_top`] of stack `stack`, `None` when it could not be read.
+fn not_on_top_warning(top: Option<bool>, stack: u64, number: u64) -> Option<String> {
+    match top {
+        Some(true) => None,
+        Some(false) => Some(format!(
+            "Stack #{stack} has PRs above #{number} — left as it is\n\
+             Fix the stack on GitHub or with `gh stack`"
+        )),
+        None => Some(UNREAD_STACK_WARNING.to_string()),
+    }
+}
+
+/// A stack membership or shape loom could not read: never taken for one (Spec 011).
+const UNREAD_STACK_WARNING: &str = "Could not read the GitHub stack of these PRs — left as they are\n\
+     Stacked pull requests may be unavailable on this host — see `loom trace`\n\
+     Link them on GitHub, or with `gh extension install github/gh-stack`";
+
 /// Body for the Stacks API: PR numbers ordered bottom to top.
 fn stack_request_body(numbers: &[u64]) -> String {
     serde_json::json!({ "pull_requests": numbers }).to_string()
@@ -1240,26 +1516,105 @@ fn stack_pr_numbers(chain: &[(Layer, Option<u64>)]) -> Vec<u64> {
     numbers
 }
 
+/// The notice for a new stack that links a colleague's PR: the foreign
+/// branch's PR heads the chain and was in no stack (Spec 025).
+fn foreign_link_notice(action: &StackAction, foreign: Option<(&str, u64)>) -> Option<String> {
+    let (name, number) = foreign?;
+    matches!(action, StackAction::Create).then(|| {
+        format!(
+            "Linked `{}`'s PR #{} into the new stack (it is a colleague's PR)",
+            name, number
+        )
+    })
+}
+
+/// The open PR of the foreign branch the plan is stacked on, with its remote
+/// branch: the base the bottom layer's PR targets. Refused in a fork setup,
+/// where GitHub links no stack, and without an open PR.
+fn foreign_base_pr(
+    ctx: &PrContext,
+    base: &ForeignBase,
+    target: Option<&(&str, String)>,
+) -> Result<(String, GhPr)> {
+    let theirs = base
+        .remote
+        .as_ref()
+        .expect("refuse_foreign_base checked the remote branch");
+    let Some((target_remote, target_repo)) = target else {
+        bail!(
+            "Could not determine target repository for PR creation\n\
+             Run `gh repo set-default` to select a default remote repository"
+        );
+    };
+    if *target_remote != ctx.remote {
+        bail!(
+            "Cannot create a PR stacked on foreign branch `{}`\n\
+             Stacked pull requests are not supported across forks\n\
+             Push without PRs (`--no-pr`)",
+            base.name
+        );
+    }
+    // A PR of the same branch name in the PR repository is someone else's.
+    if extract_gh_repo(ctx.repo, &theirs.remote).as_ref() != Some(target_repo) {
+        bail!(
+            "Cannot create a PR stacked on foreign branch `{}`\n\
+             Its remote branch is not on `{}`\n\
+             Push without PRs (`--no-pr`)",
+            base.name,
+            target_repo
+        );
+    }
+    let gh = Gh::new(ctx.workdir, Some(target_repo));
+    let owner = target_repo.split('/').next();
+    match find_existing_github_pr(&gh, target_repo, &theirs.branch, owner) {
+        Some(pr) => Ok((theirs.branch.clone(), pr)),
+        None => bail!(
+            "Foreign branch `{}` has no open PR on `{}`\n\
+             A PR stacked on it needs one to target\n\
+             Push without a PR (`--no-pr`)",
+            base.name,
+            target_repo
+        ),
+    }
+}
+
 /// Link the chain of PRs (bottom to top) into a GitHub Stack.
 ///
 /// Nothing is remembered locally: the stack membership of each PR is read
 /// back through the API on every push and reconciled.
-fn register_github_stack(gh: &Gh, gh_repo: &str, numbers: &[u64], report: &mut PushReport) {
+fn register_github_stack(
+    gh: &Gh,
+    gh_repo: &str,
+    numbers: &[u64],
+    foreign: Option<(&str, u64)>,
+    report: &mut PushReport,
+) {
     let memberships: Option<Vec<Option<u64>>> = numbers
         .iter()
         .map(|n| github_pr_stack(gh, gh_repo, *n))
         .collect();
     let Some(memberships) = memberships else {
-        msg::warn(
-            "Could not read the GitHub stack of these PRs — left as they are\n\
-             Stacked pull requests may be unavailable on this host — see `loom trace`\n\
-             Link them on GitHub, or with `gh extension install github/gh-stack`",
-        );
+        msg::warn(UNREAD_STACK_WARNING);
         return;
     };
 
+    let action = plan_stack_registration(&memberships);
+    // The Stacks API appends onto the top: a colleague's stack with PRs above
+    // theirs is theirs to arrange (Spec 025).
+    if let StackAction::Extend { stack, from } = action
+        && foreign.is_some()
+    {
+        let path = format!("repos/{}/stacks/{}", gh_repo, stack);
+        let top = run_gh(gh, &["api", &path], None)
+            .and_then(|json| is_stack_top(&json, numbers[from - 1]));
+        if let Some(warning) = not_on_top_warning(top, stack, numbers[from - 1]) {
+            msg::warn(&warning);
+            return;
+        }
+    }
+    let notice = foreign_link_notice(&action, foreign);
     // `added`: the PRs the request links, which the report counts.
-    let (path, added, verb) = match plan_stack_registration(&memberships) {
+    let (path, added, verb) = match action {
         StackAction::Create => (format!("repos/{}/stacks", gh_repo), numbers, "registered"),
         StackAction::Extend { stack, from } => (
             format!("repos/{}/stacks/{}/add", gh_repo, stack),
@@ -1302,6 +1657,9 @@ fn register_github_stack(gh: &Gh, gh_repo: &str, numbers: &[u64], report: &mut P
                 added.len(),
                 if added.len() == 1 { "" } else { "s" }
             ));
+            if let Some(notice) = notice {
+                msg::warn(&notice);
+            }
         }
         None => msg::warn(
             "Could not register the GitHub stack (the PR bases are set)\n\
@@ -1352,6 +1710,12 @@ fn push_github(ctx: &PrContext, has_gh: bool, report: &mut PushReport) -> Result
         .as_ref()
         .filter(|(r, _)| on_github_com(repo, r))
         .map(|(_, r)| r);
+    // Stacked on a foreign branch: its open PR is the base, looked up before
+    // anything is pushed (Spec 025). `refuse_unsupported_stack` made sure of `gh`.
+    let foreign_pr = match &plan.foreign_base {
+        Some(base) if has_gh => Some(foreign_base_pr(ctx, base, target.as_ref())?),
+        _ => None,
+    };
     push_plan(
         workdir,
         remote,
@@ -1411,10 +1775,22 @@ fn push_github(ctx: &PrContext, has_gh: bool, report: &mut PushReport) -> Result
         }
     }
     // Only a same-repo chain can be registered.
-    let register = plan.is_chain() && !is_fork;
+    let register = (plan.is_chain() || foreign_pr.is_some()) && !is_fork;
 
     // Each layer with its PR number, bottom to top, for the stack registration.
-    let mut chain: Vec<(Layer, Option<u64>)> = Vec::new();
+    // A foreign base heads it: its PR is the bottom of the stack.
+    let mut chain: Vec<(Layer, Option<u64>)> = foreign_pr
+        .iter()
+        .map(|(base, pr)| {
+            (
+                Layer {
+                    branch: base.clone(),
+                    base: String::new(),
+                },
+                Some(pr.number),
+            )
+        })
+        .collect();
     for (layer, republish) in &layers {
         let draft = ctx.draft_for(layer);
         let pr = match find_existing_github_pr(
@@ -1497,7 +1873,12 @@ fn push_github(ctx: &PrContext, has_gh: bool, report: &mut PushReport) -> Result
 
     let numbers = stack_pr_numbers(&chain);
     if register && numbers.len() >= 2 {
-        register_github_stack(&gh, pr_target_repo, &numbers, report);
+        let foreign = plan
+            .foreign_base
+            .as_ref()
+            .zip(foreign_pr.as_ref())
+            .map(|(base, (_, pr))| (base.name.as_str(), pr.number));
+        register_github_stack(&gh, pr_target_repo, &numbers, foreign, report);
     }
 
     Ok(())
@@ -1557,7 +1938,7 @@ fn push_gitlab(ctx: &PrContext, report: &mut PushReport) -> Result<()> {
         if draft {
             args.extend_from_slice(&["-o", "merge_request.draft"]);
         }
-        args.extend_from_slice(&["-o", &target_opt, "-u", remote, &layer.branch]);
+        args.extend_from_slice(&["-o", &target_opt, "-u", remote, plan.refspec(&layer.branch)]);
         match run_push_capture(workdir, &args) {
             Ok(stderr) => pushed.push(GitlabPush {
                 layer,
@@ -1963,10 +2344,12 @@ fn push_gerrit_no_pr(
     remote: &str,
     branch: &str,
     force: bool,
+    foreign: &ForeignRefs,
     report: &mut PushReport,
 ) -> Result<()> {
     if branch.starts_with("wip/") {
-        return push_plain(workdir, remote, &PushPlan::single(branch), force, report);
+        let plan = checked_single(workdir, foreign, branch, remote)?;
+        return push_plain(workdir, remote, &plan, force, report);
     }
 
     let opt_as_is = format!("Push as `{}` (admin required to delete it later)", branch);
@@ -1982,10 +2365,16 @@ fn push_gerrit_no_pr(
     )?;
 
     if choice == opt_as_is {
-        push_plain(workdir, remote, &PushPlan::single(branch), force, report)
+        let plan = checked_single(workdir, foreign, branch, remote)?;
+        push_plain(workdir, remote, &plan, force, report)
     } else if choice == opt_wip {
         let wip_name = format!("wip/{}", branch);
-        let refspec = format!("{}:{}", branch, wip_name);
+        refuse_foreign_destination(workdir, foreign.iter(), branch, &wip_name, remote)?;
+        let refspec = if foreign.is_empty() {
+            format!("{}:{}", branch, wip_name)
+        } else {
+            format!("refs/heads/{branch}:refs/heads/{wip_name}")
+        };
         let mut args = vec!["push"];
         args.extend_from_slice(force_args(force));
         args.extend_from_slice(&["-u", remote, &refspec]);

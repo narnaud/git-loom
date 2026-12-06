@@ -1057,3 +1057,41 @@ fn continue_after_a_reword_killed_in_the_editor_keeps_the_message() {
     assert_eq!(t.get_subject(1), "First");
     assert_eq!(t.status_porcelain(), before);
 }
+
+/// With a foreign branch checked out, no integration branch guarded its
+/// commits: the linear replay advanced the colleague's ref.
+#[test]
+fn reword_refuses_a_commit_of_the_checked_out_foreign_branch() {
+    let test_repo = TestRepo::new();
+    test_repo.commit("Base", "base.txt");
+    test_repo.create_branch("theirs");
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T1", "t1.txt");
+    let tip = test_repo.commit("T2", "t2.txt");
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+
+    let err = super::reword_commit(&test_repo.repo, &tip.to_string(), Some("New".into()), &[])
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("Branch `theirs` is foreign"), "{err}");
+    assert_eq!(test_repo.head_oid(), tip);
+}
+
+#[test]
+fn reword_refuses_a_published_commit_of_the_checked_out_foreign_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.switch_branch("theirs");
+
+    let err = super::reword_commit(&test_repo.repo, &tip.to_string(), Some("New".into()), &[])
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("Branch `theirs` is foreign"), "{err}");
+    assert_eq!(test_repo.get_branch_target("theirs"), tip);
+}

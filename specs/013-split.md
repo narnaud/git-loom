@@ -154,6 +154,7 @@ See Spec 002 for the resolution algorithm.
 | No hunks selected (`-p`) | `"Must select at least one hunk for the first commit"` |
 | All hunks selected (`-p`) | `"Must leave at least one hunk for the second commit"` |
 | Picker cancelled | `"Cancelled"` |
+| Commit of a foreign branch | Spec 025's guard error |
 
 ## Conflict Recovery
 

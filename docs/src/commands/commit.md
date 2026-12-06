@@ -44,7 +44,7 @@ Creates the commit, then moves it to the top of the target branch. You stay on t
 
 ### Choosing the branch
 
-- **`-b <branch>`** — an existing woven branch receives the commit. A new name creates the branch at the upstream base and weaves it in. A branch that exists but is not woven is refused: [`merge`](merge.md) it first.
+- **`-b <branch>`** — an existing woven branch receives the commit. A new name creates the branch at the upstream base and weaves it in. A branch that exists but is not woven is refused: [`merge`](merge.md) it first. So is a [foreign branch](merge.md#foreign-branches).
 - **No `-b`** — a picker lists the woven branches, plus an option to create one. With no woven branch, loom asks for a name.
 - **`-l`** — a loose commit on the integration branch.
 

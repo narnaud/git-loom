@@ -129,6 +129,7 @@ impl Snapshot {
             branches: Vec::new(),
             working_changes: Vec::new(),
             context_commits: Vec::new(),
+            foreign_owners: Default::default(),
         };
         Snapshot {
             workdir,
@@ -189,7 +190,12 @@ fn keep_branch_places(base: &[Section], mut preview: Vec<Section>) -> Vec<Sectio
     let mut rank = 0;
     let mut run: Vec<(usize, Section)> = Vec::new();
     for section in taken {
-        let Section::Branch { names, commits } = section else {
+        let Section::Branch {
+            names,
+            commits,
+            tip,
+        } = section
+        else {
             unreachable!("a run of branch sections");
         };
         if !commits.is_empty() {
@@ -198,7 +204,14 @@ fn keep_branch_places(base: &[Section], mut preview: Vec<Section>) -> Vec<Sectio
                 .filter_map(|(n, _)| rank_of(n))
                 .min()
                 .unwrap_or(rank);
-            run.push((rank, Section::Branch { names, commits }));
+            run.push((
+                rank,
+                Section::Branch {
+                    names,
+                    commits,
+                    tip,
+                },
+            ));
             continue;
         }
         // A branch the preview empties is co-located with those at the base,
@@ -206,7 +219,7 @@ fn keep_branch_places(base: &[Section], mut preview: Vec<Section>) -> Vec<Sectio
         for (name, remote) in names {
             rank = rank_of(&name).unwrap_or(rank);
             match run.last_mut() {
-                Some((r, Section::Branch { names, commits }))
+                Some((r, Section::Branch { names, commits, .. }))
                     if *r == rank && commits.is_empty() =>
                 {
                     names.push((name, remote))
@@ -216,6 +229,7 @@ fn keep_branch_places(base: &[Section], mut preview: Vec<Section>) -> Vec<Sectio
                     Section::Branch {
                         names: vec![(name, remote)],
                         commits: Vec::new(),
+                        tip,
                     },
                 )),
             }

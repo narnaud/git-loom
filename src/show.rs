@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
 
+use crate::core::foreign;
 use crate::core::graph;
 use crate::core::hidden;
 use crate::core::repo::{self, Target};
@@ -28,9 +29,10 @@ pub fn run(target: Option<String>, git_args: Vec<String>) -> Result<()> {
 /// Resolve a target into the revisions to pass to `git show`, newest first.
 fn show_revs(repo: &git2::Repository, target: Option<String>) -> Result<Vec<String>> {
     let Some(target) = target else {
-        // Fall back to HEAD outside an integration branch (e.g. plain repo)
-        // or when the integration line has no commits of its own.
-        if !repo::has_integration_context(repo) {
+        // Fall back to HEAD outside an integration branch (e.g. plain repo,
+        // or a foreign checkout) or when the integration line has no commits
+        // of its own.
+        if !repo::has_integration_context(repo) || foreign::refuse_head(repo).is_err() {
             return Ok(vec!["HEAD".to_string()]);
         }
         return Ok(match hidden::top_commit(repo)? {
@@ -59,10 +61,10 @@ fn show_revs(repo: &git2::Repository, target: Option<String>) -> Result<Vec<Stri
 /// integration branch shows its loose commits instead.
 ///
 /// Falls back to the branch tip alone, like plain `git show`, when there is no
-/// integration context (no upstream, detached HEAD) or when `branch` is not
-/// part of the stack at all.
+/// integration context (no upstream, detached HEAD, a foreign checkout) or when
+/// `branch` is not part of the stack at all.
 fn branch_revs(repo: &git2::Repository, branch: &str) -> Result<Vec<String>> {
-    if !repo::has_integration_context(repo) {
+    if !repo::has_integration_context(repo) || foreign::refuse_head(repo).is_err() {
         return Ok(vec![branch.to_string()]);
     }
 

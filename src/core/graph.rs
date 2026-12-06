@@ -124,6 +124,8 @@ pub struct RenderOpts {
     pub theme: Theme,
     /// CWD prefix relative to repo root (empty string if at root).
     pub cwd_prefix: String,
+    /// Foreign branches, marked after their name (Spec 025).
+    pub foreign: std::collections::HashSet<String>,
 }
 
 /// A logical section in the rendered status output. Sections are built from
@@ -139,6 +141,9 @@ pub(crate) enum Section {
     Branch {
         names: Vec<(String, Option<RemoteStatus>)>,
         commits: Vec<CommitInfo>,
+        /// Where the names point: a foreign branch may end in a merge
+        /// commit, which `commits` leaves out (Spec 025).
+        tip: git2::Oid,
     },
     /// Commits on the integration line that don't belong to any feature branch.
     Loose(Vec<CommitInfo>),
@@ -157,6 +162,7 @@ pub fn default_render_opts(theme: Theme, cwd_prefix: String) -> RenderOpts {
         terminal_width: crate::core::msg::human_stream_width(),
         theme,
         cwd_prefix,
+        foreign: Default::default(),
     }
 }
 
@@ -235,6 +241,21 @@ fn assign_commits_to_branches(info: &RepoInfo) -> HashMap<git2::Oid, String> {
             is_tip = false;
             commit_to_branch.insert(oid, canonical_name.clone());
             current = parent_map.get(&oid).and_then(|p| *p);
+        }
+    }
+    // A foreign branch holds every non-merge commit of its pin, also those
+    // the walk cannot reach past a merge (Spec 025).
+    for c in &info.commits {
+        let tip = info.foreign_owners.get(&c.oid).and_then(|owner| {
+            info.branches
+                .iter()
+                .find(|b| b.name == *owner)
+                .map(|b| b.tip_oid)
+        });
+        if let Some(tip) = tip {
+            commit_to_branch
+                .entry(c.oid)
+                .or_insert_with(|| canonical_branch_name(info, tip).to_string());
         }
     }
 
@@ -414,10 +435,12 @@ pub(crate) fn build_sections(info: RepoInfo) -> Vec<Section> {
     // Reverse so the newest (alphabetically last) branch appears on top.
     let mut canonical_to_names: HashMap<String, Vec<(String, Option<RemoteStatus>)>> =
         HashMap::new();
-    for branches in tip_to_names.values() {
+    let mut canonical_tip: HashMap<String, git2::Oid> = HashMap::new();
+    for (tip, branches) in &tip_to_names {
         let mut reversed = branches.clone();
         reversed.reverse();
         canonical_to_names.insert(branches[0].0.clone(), reversed);
+        canonical_tip.insert(branches[0].0.clone(), *tip);
     }
 
     let mut sections: Vec<Section> = Vec::new();
@@ -439,6 +462,7 @@ pub(crate) fn build_sections(info: RepoInfo) -> Vec<Section> {
                 .get(&name)
                 .cloned()
                 .unwrap_or_else(|| vec![(name.clone(), None)]);
+            let tip = canonical_tip.get(&name).copied().unwrap_or(commit.oid);
             let mut branch_commits = vec![commit];
 
             // Collect subsequent commits that belong to the same branch.
@@ -452,6 +476,7 @@ pub(crate) fn build_sections(info: RepoInfo) -> Vec<Section> {
             branch_sections.push(Section::Branch {
                 names,
                 commits: branch_commits,
+                tip,
             });
         } else {
             loose_commits.push(commit);
@@ -468,12 +493,13 @@ pub(crate) fn build_sections(info: RepoInfo) -> Vec<Section> {
     // sections, above the branches that own commits.
     let represented: HashSet<&String> = commit_to_branch.values().collect();
     let mut empty_sections: Vec<Section> = Vec::new();
-    for branches in canonical_to_names.values() {
+    for (canonical, branches) in &canonical_to_names {
         // canonical key is the pre-reversal first name; check if any name is represented
         if !branches.iter().any(|(n, _)| represented.contains(n)) {
             empty_sections.push(Section::Branch {
                 names: branches.clone(),
                 commits: vec![],
+                tip: canonical_tip[canonical],
             });
         }
     }
@@ -501,14 +527,15 @@ pub(crate) fn build_sections(info: RepoInfo) -> Vec<Section> {
 }
 
 /// Check if the next branch section is stacked on top of the current one.
-/// Two branches are stacked if the first commit of the next branch is a parent
-/// of the last commit of the current branch.
+/// Two branches are stacked if the first commit of the next branch, or its
+/// tip, is a parent of the last commit of the current branch.
 pub(crate) fn is_stacked_with_next(sections: &[Section], idx: usize) -> bool {
     let Section::Branch { commits, .. } = &sections[idx] else {
         return false;
     };
     let Some(Section::Branch {
         commits: next_commits,
+        tip: next_tip,
         ..
     }) = sections.get(idx + 1)
     else {
@@ -520,7 +547,7 @@ pub(crate) fn is_stacked_with_next(sections: &[Section], idx: usize) -> bool {
     let Some(next_first) = next_commits.first() else {
         return false;
     };
-    last.parent_oid == Some(next_first.oid)
+    last.parent_oid == Some(next_first.oid) || last.parent_oid == Some(*next_tip)
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────
@@ -554,7 +581,7 @@ pub(crate) fn render_sections(
             Section::WorkingChanges(changes) => {
                 render_working_changes(&mut out, changes, ids, opts);
             }
-            Section::Branch { names, commits } => {
+            Section::Branch { names, commits, .. } => {
                 let dot_color =
                     opts.theme.branch_dots[branch_color_idx % opts.theme.branch_dots.len()];
                 branch_color_idx += 1;
@@ -573,6 +600,7 @@ pub(crate) fn render_sections(
                     ids,
                     &opts.theme,
                     &opts.cwd_prefix,
+                    &opts.foreign,
                 );
             }
             Section::Loose(commits) => {
@@ -774,6 +802,7 @@ fn render_branch(
     ids: &IdAllocator,
     theme: &Theme,
     cwd_prefix: &str,
+    foreign: &std::collections::HashSet<String>,
 ) {
     for (i, (name, remote)) in names.iter().enumerate() {
         let branch_id = ids.get_branch(name);
@@ -788,15 +817,21 @@ fn render_branch(
             Some(RemoteStatus::Gone) => format!(" {}", "✗".color(theme.remote_gone)),
             None => String::new(),
         };
+        let foreign_marker = if foreign.contains(name) {
+            format!(" {}", "foreign".color(theme.dim))
+        } else {
+            String::new()
+        };
         writeln!(
             out,
-            "{} {} {}{}{}{}",
+            "{} {} {}{}{}{}{}",
             connector.color(theme.graph),
             branch_id.color(theme.shortid).underline(),
             "[".color(theme.dim),
             name.color(theme.branch).bold(),
             "]".color(theme.dim),
             remote_indicator,
+            foreign_marker,
         )
         .unwrap();
     }

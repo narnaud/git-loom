@@ -41,6 +41,7 @@ The following messages are required:
 | Commits belong to different branch sections | `Cannot swap commits from different branch sections` |
 | One commit is in a branch section and one is on the integration line | `Cannot swap commits from different locations (branch section vs integration line)` |
 | A resolved commit is outside the weave graph | `Commit <oid> not found in weave graph` |
+| A commit of a foreign branch | Spec 025's guard error |
 
 Cross-section relocation and arbitrary reordering are not swaps; use `loom fold <commit> --above|--below <commit>` (Spec 007).
 

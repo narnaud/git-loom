@@ -37,7 +37,7 @@ fn a_new_commit_goes_on_the_integration_line_or_a_branch_of_the_tree() {
     ];
 
     assert_eq!(
-        commit_dests(&tree),
+        commit_dests(&tree, Path::new("")),
         [
             CommitDest::Integration,
             CommitDest::Branch("top".to_string()),
@@ -102,4 +102,63 @@ fn the_tip_of_a_branch_does_not_move_to_that_branch() {
 
     assert!(!can_move(&info, oid(C), &top));
     assert!(can_move(&info, oid(B), &top));
+}
+
+/// The TUI and GUI offer no foreign commit to fold or move onto, nor a
+/// foreign branch to commit to, which the command would refuse.
+#[test]
+fn a_foreign_branch_and_its_commits_are_no_destination() {
+    use crate::core::test_helpers::TestRepo;
+
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    for (name, file) in [("theirs", "t.txt"), ("mine", "m.txt")] {
+        test_repo.create_branch_at(name, &base.to_string());
+        test_repo.switch_branch(name);
+        test_repo.commit(name, file);
+        test_repo.switch_branch("integration");
+    }
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.merge_no_ff("mine");
+    test_repo.write_file("t.txt", "changed");
+    let theirs = test_repo.get_branch_target("theirs");
+    let mine = test_repo.get_branch_target("mine");
+    let snapshot = test_repo
+        .in_dir(|| crate::session::snapshot::load_snapshot(0))
+        .unwrap();
+    let expanded = HashSet::new();
+    let tree = tree::build_rows(
+        &snapshot.sections(None),
+        &snapshot.ids,
+        &snapshot.cwd_prefix,
+        &expanded,
+    );
+    let changes = tree
+        .iter()
+        .find(|r| matches!(r.kind, RowKind::LocalChanges { .. }))
+        .unwrap();
+
+    let folds: Vec<String> = fold_targets(&tree, &snapshot.workdir, &[changes], false)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.arg)
+        .collect();
+    assert_eq!(folds, vec![mine.to_string()]);
+    assert_eq!(
+        commit_dests(&tree, &snapshot.workdir),
+        [
+            CommitDest::Integration,
+            CommitDest::Branch("mine".to_string())
+        ]
+    );
+    let slots = move_slots(&snapshot, &tree, &expanded, mine);
+    assert!(
+        !slots.iter().any(|slot| match slot {
+            MoveSlot::Above(oid) | MoveSlot::Below(oid) => *oid == theirs,
+            MoveSlot::Branch(name) => name == "theirs",
+            MoveSlot::Stay => false,
+        }),
+        "{slots:?}"
+    );
 }

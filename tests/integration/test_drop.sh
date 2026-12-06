@@ -258,6 +258,18 @@ assert_branch_not_exists "g-coloc-a"           "drop_coloc_woven_a_gone"
 assert_branch_exists     "h-coloc-b"           "drop_coloc_woven_b_survives"
 assert_log_contains      "Coloc shared commit"  "drop_coloc_woven_commits_preserved"
 
+describe "drop of the merged branch beside a co-located label renames the merge"
+setup_repo_with_remote
+create_feature_branch "g-merged-b"
+switch_to g-merged-b
+commit_file "B one" "b1.txt"
+switch_to integration
+git -C "$WORK" merge -q --no-ff --no-edit g-merged-b
+git -C "$WORK" branch g-coloc-a g-merged-b
+gl drop g-merged-b --yes > /dev/null 2>&1
+assert_exit_ok $? "drop_merged_label_ok"
+assert_eq "$(git -C "$WORK" log -1 --format=%s)" "Merge branch 'g-coloc-a'" "drop_merged_label_renamed"
+
 describe "drop co-located non-woven branch only deletes ref"
 setup_repo_with_remote
 create_feature_branch "g-coloc-nw-a"

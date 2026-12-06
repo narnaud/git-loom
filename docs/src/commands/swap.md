@@ -16,7 +16,7 @@ git loom swap <a> <b>
 
 ## What It Does
 
-Exchanges the two commits and replays the commits above them. Both must sit in the same sequence: the same branch, or both loose on the integration line. To move a commit anywhere else, use [`fold --above/--below`](fold.md#move-a-commit-next-to-another).
+Exchanges the two commits and replays the commits above them. Both must sit in the same sequence: the same branch, or both loose on the integration line. To move a commit anywhere else, use [`fold --above/--below`](fold.md#move-a-commit-next-to-another). A commit of a [foreign branch](merge.md#foreign-branches) is refused.
 
 ## Examples
 

@@ -902,3 +902,30 @@ fn split_skips_the_hooks_with_no_verify() {
     assert_eq!(test_repo.get_subject(1), "First part");
     assert_eq!(test_repo.get_subject(0), "Two files commit");
 }
+
+#[test]
+fn split_refuses_a_published_commit_of_the_checked_out_foreign_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at_commit("theirs", base);
+    test_repo.switch_branch("theirs");
+    let tip = test_repo.commit_multi(&[("file_a.txt", "a"), ("file_b.txt", "b")], "T1");
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+
+    let err = super::split_commit(
+        &test_repo.repo,
+        &tip.to_string(),
+        Some("First".into()),
+        None,
+        vec!["file_a.txt".to_string()],
+        &[],
+        &crate::core::graph::Theme::dark(),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(err.contains("Branch `theirs` is foreign"), "{err}");
+    assert_eq!(test_repo.get_branch_target("theirs"), tip);
+}

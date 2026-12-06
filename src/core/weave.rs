@@ -1,9 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Result, bail};
 use git2::{Oid, Repository};
 
+use crate::core::foreign::boundary::{Boundary, ForeignRefs, Integration, Pin};
+use crate::core::foreign::{self, boundary};
 use crate::core::msg;
 use crate::core::process;
 use crate::core::repo;
@@ -35,16 +37,30 @@ pub struct CommitEntry {
     pub update_refs: Vec<String>,
 }
 
+/// What a section's `reset` builds on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResetTarget {
+    /// The rebase base, the todo's `onto` label.
+    Onto,
+    /// The section carrying this label (Spec 004).
+    Section(String),
+}
+
 #[derive(Debug, Clone)]
 pub struct BranchSection {
-    /// "onto", or the label of the section this one is stacked on.
-    pub reset_target: String,
+    pub reset_target: ResetTarget,
     /// Oldest first.
     pub commits: Vec<CommitEntry>,
     /// Canonical label, used in `label` and `merge` directives.
     pub label: String,
     /// All branch refs at this section's tip (co-located branches).
     pub branch_names: Vec<String>,
+    /// A foreign branch's tip (Spec 025): merged as is, never replayed, so
+    /// `commits` is only what it holds above the base.
+    pub pinned_tip: Option<Oid>,
+    /// Own refs a pinned section's todo moves to its tip, which may have no
+    /// commit of `commits` to carry them (Spec 025).
+    pub parked: Vec<String>,
 }
 
 /// An entry on the integration (first-parent) line.
@@ -71,6 +87,9 @@ pub struct Weave {
     /// Branches parked at the base: `update-ref` lines right after
     /// `reset onto`, for branches left without a commit (see `EmptiedRefs`).
     pub base_refs: Vec<String>,
+    /// The foreign partition it was built from (Spec 025); empty for a weave
+    /// built by hand.
+    pub foreign: Boundary,
 }
 
 /// Side of the anchor commit a relative move lands on.
@@ -111,16 +130,28 @@ impl Weave {
     /// Commits are named in full: a fixed-length prefix can be ambiguous in a
     /// large repository, and git rejects an ambiguous todo line.
     pub fn to_todo(&self) -> String {
+        let labels = self.todo_labels();
         let mut out = String::new();
 
         out.push_str("label onto\n");
 
         for section in &self.branch_sections {
+            if let Some(tip) = section.pinned_tip {
+                // Nothing replays, but refs parked on its tip go there.
+                if !section.parked.is_empty() {
+                    out.push_str(&format!("\nreset {}\n", tip));
+                    flush_refs(&mut out, &section.parked);
+                }
+                continue;
+            }
             out.push('\n');
-            out.push_str(&format!("reset {}\n", section.reset_target));
+            out.push_str(&format!(
+                "reset {}\n",
+                self.reset_source(&section.reset_target, &labels)
+            ));
             let remaining = emit_commits_with_refs(&mut out, &section.commits);
             flush_refs(&mut out, &remaining);
-            out.push_str(&format!("label {}\n", section.label));
+            out.push_str(&format!("label {}\n", labels[section.label.as_str()]));
             for branch_name in &section.branch_names {
                 out.push_str(&format!("update-ref refs/heads/{}\n", branch_name));
             }
@@ -151,13 +182,15 @@ impl Weave {
                 } => {
                     flush_refs(&mut out, &pending_refs);
                     pending_refs.clear();
+                    let source = self.reset_source(&ResetTarget::Section(label.clone()), &labels);
+                    let name = display_label(label);
                     if let Some(oid) = original_oid {
                         out.push_str(&format!(
                             "merge -C {} {} # Merge branch '{}'\n",
-                            oid, label, label
+                            oid, source, name
                         ));
                     } else {
-                        out.push_str(&format!("merge {} # Merge branch '{}'\n", label, label));
+                        out.push_str(&format!("merge {} # Merge branch '{}'\n", source, name));
                     }
                 }
             }
@@ -177,8 +210,22 @@ impl Weave {
     /// Build the weave by walking the first-parent line from HEAD to the
     /// merge-base, collecting branch sections and integration-line entries.
     pub fn from_repo_with_info(repo: &Repository, info: &repo::RepoInfo) -> Result<Self> {
-        let head_oid = repo::head_oid(repo)?;
-        let merge_base_oid = base_oid(repo, info)?;
+        let integration = Integration::of_info(repo, info)?;
+        let foreign = Boundary::compute(repo, integration, ForeignRefs::read(repo)?)?;
+        Self::from_boundary(repo, info, foreign)
+    }
+
+    /// Build the weave of `foreign`'s integration branch: one pinned section
+    /// per pin, and own sections cut at their floor (Spec 025). Branch names
+    /// come from `info`.
+    pub fn from_boundary(
+        repo: &Repository,
+        info: &repo::RepoInfo,
+        foreign: Boundary,
+    ) -> Result<Self> {
+        let head_oid = foreign.integration.tip;
+        let merge_base_oid = foreign.integration.base;
+        let upstream_oid = foreign.integration.upstream;
 
         let first_parent_entries = walk_first_parent_line(repo, head_oid, merge_base_oid)?;
 
@@ -199,23 +246,78 @@ impl Weave {
         let mut assigned_branches: std::collections::HashSet<String> =
             std::collections::HashSet::new();
 
+        // A pin's section, added the first time a merge or an own section
+        // stacked on it reaches it; its label.
+        let pinned_section = |sections: &mut Vec<BranchSection>,
+                              assigned: &mut HashSet<String>,
+                              pin: &Pin|
+         -> Result<String> {
+            if let Some(s) = sections.iter().find(|s| s.pinned_tip == Some(pin.tip)) {
+                return Ok(s.label.clone());
+            }
+            let label = if pin.refresh {
+                pin.owner.clone()
+            } else {
+                section_label(pin.tip)
+            };
+            let names: Vec<String> = pin
+                .foreign_at_tip
+                .iter()
+                .chain(&pin.own_at_tip)
+                .filter(|n| !assigned.contains(*n))
+                .cloned()
+                .collect();
+            assigned.extend(names.iter().cloned());
+            sections.push(BranchSection {
+                reset_target: ResetTarget::Onto,
+                commits: boundary::pinned_section_commits(
+                    repo,
+                    pin.tip,
+                    &[merge_base_oid, upstream_oid],
+                )?,
+                label: label.clone(),
+                branch_names: names,
+                pinned_tip: Some(pin.tip),
+                parked: Vec::new(),
+            });
+            Ok(label)
+        };
+
         for entry in &first_parent_entries {
             if entry.is_merge {
                 if let Some(merge_parent_oid) = entry.merge_parent {
+                    if let Some(pin) = foreign.pin_at(merge_parent_oid) {
+                        let label =
+                            pinned_section(&mut branch_sections, &mut assigned_branches, pin)?;
+                        integration_line.push(IntegrationEntry::Merge {
+                            original_oid: Some(entry.oid),
+                            label,
+                        });
+                        continue;
+                    }
+                    let floor = foreign.section_floor(merge_parent_oid);
+                    let reset_target = match floor {
+                        Some(pin) => ResetTarget::Section(pinned_section(
+                            &mut branch_sections,
+                            &mut assigned_branches,
+                            pin,
+                        )?),
+                        None => ResetTarget::Onto,
+                    };
+                    let stop = floor.map_or(merge_base_oid, |pin| pin.tip);
+
                     let branch_names_at_tip = branch_tips
                         .get(&merge_parent_oid)
                         .cloned()
                         .unwrap_or_default();
-
-                    let branch_commits =
-                        walk_branch_commits(repo, merge_parent_oid, merge_base_oid)?;
+                    let branch_commits = walk_branch_commits(repo, merge_parent_oid, stop)?;
 
                     if !branch_commits.is_empty() || !branch_names_at_tip.is_empty() {
                         let label = if !branch_names_at_tip.is_empty() {
                             branch_names_at_tip[0].clone()
                         } else {
                             // No branch ref at the merge parent — use a generated label
-                            format!("section-{}", git::short_hash(&merge_parent_oid.to_string()))
+                            section_label(merge_parent_oid)
                         };
 
                         let todo_commits: Vec<CommitEntry> = branch_commits
@@ -242,10 +344,12 @@ impl Weave {
                             .collect();
 
                         let section = BranchSection {
-                            reset_target: "onto".to_string(),
+                            reset_target,
                             commits: todo_commits,
                             label: label.clone(),
                             branch_names: branch_names_at_tip.clone(),
+                            pinned_tip: None,
+                            parked: Vec::new(),
                         };
 
                         for name in &branch_names_at_tip {
@@ -285,6 +389,7 @@ impl Weave {
             branch_sections,
             integration_line,
             base_refs: Vec::new(),
+            foreign,
         })
     }
 
@@ -301,10 +406,31 @@ impl Weave {
         workdir: &Path,
         new_upstream_oid: Oid,
     ) -> Result<Vec<String>> {
+        // A pinned section goes whole once its tip has landed, never commit
+        // by commit: it is merged at that tip (Spec 025).
+        let mut emptied = Vec::new();
+        let mut landed = Vec::new();
+        for section in &self.branch_sections {
+            if let Some(tip) = section.pinned_tip
+                && repo::contains(repo, new_upstream_oid, tip)?
+            {
+                landed.push(section.label.clone());
+            }
+        }
+        for label in landed {
+            emptied.extend(self.section_branch_names(&label).to_vec());
+            let dropped = self.drop_branch(&label);
+            debug_assert!(dropped, "a landed section has its label");
+        }
+
         // Strategy 1: exact ancestor check (fast, no processes)
         let mut candidates: Vec<Oid> = Vec::new();
         let mut to_drop = Vec::new();
-        for section in &self.branch_sections {
+        for section in self
+            .branch_sections
+            .iter()
+            .filter(|s| s.pinned_tip.is_none())
+        {
             for commit in &section.commits {
                 if repo::contains(repo, new_upstream_oid, commit.oid)? {
                     to_drop.push(commit.oid);
@@ -321,7 +447,11 @@ impl Weave {
             let candidate_set: HashSet<Oid> = candidates.into_iter().collect();
             let head_oid = repo::head_oid(repo)?;
             let mut heads = vec![head_oid];
-            for section in &self.branch_sections {
+            for section in self
+                .branch_sections
+                .iter()
+                .filter(|s| s.pinned_tip.is_none())
+            {
                 if let Some(tip) = section.commits.last()
                     && !repo::contains(repo, head_oid, tip.oid)?
                 {
@@ -348,7 +478,6 @@ impl Weave {
         // A commit both HEAD and a replaced section hold is reported twice.
         let mut seen = HashSet::new();
         to_drop.retain(|oid| seen.insert(*oid));
-        let mut emptied = Vec::new();
         for oid in to_drop {
             emptied.extend(
                 self.drop_commit(oid, EmptiedRefs::Detach)
@@ -381,14 +510,7 @@ impl Weave {
     /// branch names, handled per `emptied`.
     fn remove_empty_section(&mut self, idx: usize, emptied: EmptiedRefs) -> Vec<String> {
         let section = self.branch_sections.remove(idx);
-        for s in &mut self.branch_sections {
-            if s.reset_target == section.label {
-                s.reset_target = section.reset_target.clone();
-            }
-        }
-        self.integration_line.retain(
-            |e| !matches!(e, IntegrationEntry::Merge { label: l, .. } if *l == section.label),
-        );
+        self.release_merge(&section.label, &section.reset_target);
         if emptied == EmptiedRefs::Park {
             self.park_refs(&section.reset_target, section.branch_names.clone());
         }
@@ -408,6 +530,9 @@ impl Weave {
         emptied: EmptiedRefs,
     ) -> Option<(CommitEntry, Vec<String>, Option<usize>)> {
         for i in 0..self.branch_sections.len() {
+            if self.branch_sections[i].pinned_tip.is_some() {
+                continue;
+            }
             if let Some(pos) = self.branch_sections[i]
                 .commits
                 .iter()
@@ -455,22 +580,30 @@ impl Weave {
         Some((removed, refs, None))
     }
 
-    /// Park branch refs at what `reset_target` resolves to: the base for
-    /// `onto`, otherwise the tip of the section carrying that label (an empty
-    /// section defers to its own reset target).
-    fn park_refs(&mut self, reset_target: &str, names: Vec<String>) {
-        let mut target = reset_target.to_string();
+    /// Park branch refs at what `reset_target` resolves to: the base, or the
+    /// tip of the section carrying that label (an empty section defers to
+    /// its own reset target).
+    fn park_refs(&mut self, reset_target: &ResetTarget, names: Vec<String>) {
+        let mut target = reset_target.clone();
         let mut seen = HashSet::new();
         loop {
-            // "onto", an unknown label, or a cycle: park at the base.
-            if target == "onto" || !seen.insert(target.clone()) {
-                self.base_refs.extend(names);
-                return;
-            }
-            let Some(section) = self.branch_sections.iter_mut().find(|s| s.label == target) else {
+            // The base, an unknown label, or a cycle: park at the base.
+            let ResetTarget::Section(label) = target else {
                 self.base_refs.extend(names);
                 return;
             };
+            if !seen.insert(label.clone()) {
+                self.base_refs.extend(names);
+                return;
+            }
+            let Some(section) = self.branch_sections.iter_mut().find(|s| s.label == label) else {
+                self.base_refs.extend(names);
+                return;
+            };
+            if section.pinned_tip.is_some() {
+                section.parked.extend(names);
+                return;
+            }
             if let Some(last) = section.commits.last_mut() {
                 last.update_refs.extend(names);
                 return;
@@ -519,25 +652,51 @@ impl Weave {
             return false;
         }
         let idx = self.section_index(branch_name).expect("checked above");
+        if self.branch_sections[idx].pinned_tip.is_some() {
+            return false;
+        }
         self.branch_sections[idx].commits = commits;
         true
     }
 
     /// Whether `branch_name` is an inner (stacked) ref, i.e. a branch whose tip
-    /// is a commit inside another branch's section.
+    /// is a commit inside another branch's section, a pinned one included.
     pub fn is_inner_branch(&self, branch_name: &str) -> bool {
-        self.inner_ref_position(branch_name).is_some()
+        self.inner_ref_position(branch_name).is_some() || self.pinned_inner(branch_name).is_some()
     }
 
     /// Branch keeping an inner (stacked) branch's commits. `None` when no ref
     /// sits at its section's tip: the section label is generated there, so it
     /// must never be shown as a branch name.
     pub fn inner_branch_keeper(&self, branch_name: &str) -> Option<&str> {
-        let (s, _) = self.inner_ref_position(branch_name)?;
+        if let Some((s, _)) = self.inner_ref_position(branch_name) {
+            return self.branch_sections[s]
+                .branch_names
+                .first()
+                .map(String::as_str);
+        }
+        let (pin, s) = self.pinned_inner(branch_name)?;
+        if pin.refresh {
+            return Some(&self.branch_sections[s].label);
+        }
         self.branch_sections[s]
             .branch_names
             .first()
             .map(String::as_str)
+    }
+
+    /// A foreign ref inside a woven pin, which no `update-ref` names, with the
+    /// index of that pin's section (Spec 025).
+    fn pinned_inner(&self, branch_name: &str) -> Option<(&Pin, usize)> {
+        let (pin, role) = self.foreign.pin_of_ref(branch_name)?;
+        if role != boundary::RefRole::Inner {
+            return None;
+        }
+        let s = self
+            .branch_sections
+            .iter()
+            .position(|s| s.pinned_tip == Some(pin.tip))?;
+        Some((pin, s))
     }
 
     /// Section and commit indices of the commit carrying `branch_name` as an
@@ -563,8 +722,12 @@ impl Weave {
     }
 
     /// Position of the last commit carrying a branch ref. Everything at or
-    /// below it stays when the section is dropped.
+    /// below it stays when the section is dropped. None in a pinned section,
+    /// whose only such refs are own ones parked at its tip (Spec 025).
     fn inner_branch_boundary(&self, idx: usize) -> Option<usize> {
+        if self.branch_sections[idx].pinned_tip.is_some() {
+            return None;
+        }
         self.branch_sections[idx]
             .commits
             .iter()
@@ -639,10 +802,8 @@ impl Weave {
             }
         } else {
             // No inner branches — remove the entire section and its merge
-            self.branch_sections.remove(idx);
-            self.integration_line.retain(
-                |e| !matches!(e, IntegrationEntry::Merge { label: l, .. } if *l == old_label),
-            );
+            let section = self.branch_sections.remove(idx);
+            self.release_merge(&old_label, &section.reset_target);
         }
         true
     }
@@ -656,6 +817,8 @@ impl Weave {
     ///
     /// Returns the branches left without a commit, parked at their base.
     pub fn move_commit(&mut self, oid: Oid, to_branch: &str) -> anyhow::Result<Vec<String>> {
+        self.refuse_pinned_commit(oid)?;
+        self.refuse_pinned_branch(to_branch)?;
         // Validate the target exists BEFORE removing the source
         let mut section_idx = self.section_index(to_branch);
         if section_idx.is_none() {
@@ -715,57 +878,108 @@ impl Weave {
             return Ok(parked);
         };
 
-        if self.branch_sections[section_idx].branch_names.len() > 1
+        // A pinned section never takes a commit: an own ref there splits off
+        // even when no other name is left at the tip (Spec 025).
+        if (self.branch_sections[section_idx].branch_names.len() > 1
+            || self.branch_sections[section_idx].pinned_tip.is_some())
             && self.branch_sections[section_idx]
                 .branch_names
                 .contains(&to_branch.to_string())
         {
-            let old_label = self.branch_sections[section_idx].label.clone();
+            self.split_off(section_idx, to_branch, vec![commit]);
 
-            self.branch_sections[section_idx]
-                .branch_names
-                .retain(|n| n != to_branch);
-
-            if old_label == to_branch
-                && let Some(first_remaining) =
-                    self.branch_sections[section_idx].branch_names.first()
+            // The commit was all the remaining branches had: park them. A
+            // pinned section stays, commits or none: it is merged at its tip.
+            if self.branch_sections[section_idx].pinned_tip.is_none()
+                && self.branch_sections[section_idx].commits.is_empty()
             {
-                self.branch_sections[section_idx].label = first_remaining.clone();
-            }
-
-            let base_label = self.branch_sections[section_idx].label.clone();
-
-            let new_section = BranchSection {
-                reset_target: base_label,
-                commits: vec![commit],
-                label: to_branch.to_string(),
-                branch_names: vec![to_branch.to_string()],
-            };
-            self.branch_sections.insert(section_idx + 1, new_section);
-
-            // Update the merge entry to reference the outermost (stacked) section.
-            // Clear original_oid so the rebase generates a fresh merge message
-            // with the new branch name (instead of reusing "Merge branch '<old>'").
-            for entry in &mut self.integration_line {
-                if let IntegrationEntry::Merge {
-                    label,
-                    original_oid,
-                } = entry
-                    && *label == old_label
-                {
-                    *label = to_branch.to_string();
-                    *original_oid = None;
-                }
-            }
-
-            // The commit was all the remaining branches had: park them
-            if self.branch_sections[section_idx].commits.is_empty() {
                 parked.extend(self.remove_empty_section(section_idx, EmptiedRefs::Park));
             }
         } else {
             self.branch_sections[section_idx].commits.push(commit);
         }
         Ok(parked)
+    }
+
+    /// Split `name`, a ref at section `idx`'s tip, off into a section of
+    /// its own holding `commits`, stacked on that section. The stack's merge
+    /// becomes its own, or it gets one where the tip had none (Spec 004,
+    /// Spec 025).
+    fn split_off(&mut self, idx: usize, name: &str, commits: Vec<CommitEntry>) {
+        let old_label = self.branch_sections[idx].label.clone();
+        let section = &mut self.branch_sections[idx];
+        section.branch_names.retain(|n| n != name);
+        section.parked.retain(|n| n != name);
+        if old_label == name
+            && let Some(first_remaining) = section.branch_names.first()
+        {
+            section.label = first_remaining.clone();
+        }
+        let base_label = section.label.clone();
+
+        self.branch_sections.insert(
+            idx + 1,
+            BranchSection {
+                reset_target: ResetTarget::Section(base_label),
+                commits,
+                label: name.to_string(),
+                branch_names: vec![name.to_string()],
+                pinned_tip: None,
+                parked: Vec::new(),
+            },
+        );
+
+        // A foreign tip reached only through another own section has no
+        // merge to hand over: the split-off branch gets one of its own.
+        if !self
+            .integration_line
+            .iter()
+            .any(|e| matches!(e, IntegrationEntry::Merge { label, .. } if *label == old_label))
+        {
+            self.add_merge(name.to_string(), None, None);
+        }
+
+        // Update the merge entry to reference the outermost (stacked) section.
+        // Clear original_oid so the rebase generates a fresh merge message
+        // with the new branch name (instead of reusing "Merge branch '<old>'").
+        for entry in &mut self.integration_line {
+            if let IntegrationEntry::Merge {
+                label,
+                original_oid,
+            } = entry
+                && *label == old_label
+            {
+                *label = name.to_string();
+                *original_oid = None;
+            }
+        }
+    }
+
+    /// Give own ref `name`, at a pinned tip with no commit of its own, its
+    /// first `commits`: it splits off, stacked on the pin (Spec 025). False
+    /// when it is no such ref.
+    #[must_use]
+    pub fn stack_on_pin(&mut self, name: &str, commits: Vec<CommitEntry>) -> bool {
+        match self.pin_holding_own(name) {
+            Some(idx) => {
+                self.split_off(idx, name, commits);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The pinned section own ref `name` is at, co-located or parked on its
+    /// tip.
+    pub fn pin_holding_own(&self, name: &str) -> Option<usize> {
+        if self.foreign.refs.is_foreign(name) {
+            return None;
+        }
+        self.branch_sections.iter().position(|s| {
+            s.pinned_tip.is_some()
+                && s.label != name
+                && s.branch_names.iter().chain(&s.parked).any(|n| n == name)
+        })
     }
 
     /// Move commits next to `anchor`, keeping their given order (Spec 007).
@@ -929,8 +1143,12 @@ impl Weave {
         neighbours == oids.iter().map(|o| Some(*o)).collect::<Vec<_>>()
     }
 
+    /// Pinned sections are left out: nothing may rewrite their commits.
     fn locate(&self, oid: Oid) -> Option<Slot> {
         for (s, section) in self.branch_sections.iter().enumerate() {
+            if section.pinned_tip.is_some() {
+                continue;
+            }
             if let Some(pos) = section.commits.iter().position(|c| c.oid == oid) {
                 return Some(Slot::Section(s, pos));
             }
@@ -973,6 +1191,7 @@ impl Weave {
     /// a `fixup!` first — must ask this before touching anything, or a target
     /// the weave rejects leaves that change behind.
     pub fn require_commit(&self, oid: Oid) -> anyhow::Result<()> {
+        self.refuse_pinned_commit(oid)?;
         if self.contains_commit(oid) {
             return Ok(());
         }
@@ -987,6 +1206,7 @@ impl Weave {
     pub fn fixup_commit(&mut self, source_oid: Oid, target_oid: Oid) -> anyhow::Result<()> {
         // Validate target exists BEFORE removing the source
         self.require_commit(target_oid)?;
+        self.refuse_pinned_commit(source_oid)?;
 
         // Refs at the source travel with it: a branch ending there ends at
         // the squashed target afterwards.
@@ -1027,13 +1247,15 @@ impl Weave {
         label: String,
         branch_names: Vec<String>,
         commits: Vec<CommitEntry>,
-        reset_target: String,
+        reset_target: ResetTarget,
     ) {
         self.branch_sections.push(BranchSection {
             reset_target,
             commits,
             label,
             branch_names,
+            pinned_tip: None,
+            parked: Vec::new(),
         });
     }
 
@@ -1044,7 +1266,7 @@ impl Weave {
             branch.to_string(),
             vec![branch.to_string()],
             vec![],
-            "onto".to_string(),
+            ResetTarget::Onto,
         );
         self.add_merge(branch.to_string(), None, None);
     }
@@ -1101,23 +1323,36 @@ impl Weave {
         }
 
         self.branch_sections.push(BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: section_commits,
             label: branch_name.to_string(),
             branch_names: vec![branch_name.to_string()],
+            pinned_tip: None,
+            parked: Vec::new(),
         });
 
         self.add_merge(branch_name.to_string(), None, None);
     }
 
     /// Reassign a branch section from one branch name to another, renaming its
-    /// label and merge line. Returns false if no section matches `drop_branch`.
+    /// label and merge line. A merge keeps its message only while `recorded`
+    /// (the branch a merge's message names) names the label that remains.
+    /// Returns false if no section matches `drop_branch`, or it is pinned and
+    /// `keep_branch` is not at its tip (Spec 025).
     #[must_use]
-    pub fn reassign_branch(&mut self, drop_branch: &str, keep_branch: &str) -> bool {
+    pub fn reassign_branch(
+        &mut self,
+        drop_branch: &str,
+        keep_branch: &str,
+        recorded: impl Fn(Oid) -> Option<String>,
+    ) -> bool {
         let Some(idx) = self.section_index(drop_branch) else {
             return false;
         };
         let section = &mut self.branch_sections[idx];
+        if section.pinned_tip.is_some() && !section.branch_names.iter().any(|n| n == keep_branch) {
+            return false;
+        }
 
         let old_label = section.label.clone();
 
@@ -1131,9 +1366,17 @@ impl Weave {
             section.branch_names.push(keep_branch.to_string());
         }
 
-        // Update the merge entry label and clear original_oid so the
-        // rebase generates a fresh merge message with the new branch name.
         let new_label = section.label.clone();
+        if new_label != old_label {
+            for s in &mut self.branch_sections {
+                if s.reset_target == ResetTarget::Section(old_label.clone()) {
+                    s.reset_target = ResetTarget::Section(new_label.clone());
+                }
+            }
+        }
+        // Clear original_oid so the rebase generates a fresh merge message
+        // with the remaining branch name.
+        let name = display_label(&new_label);
         for entry in &mut self.integration_line {
             if let IntegrationEntry::Merge {
                 label,
@@ -1142,7 +1385,9 @@ impl Weave {
                 && *label == old_label
             {
                 *label = new_label.clone();
-                *original_oid = None;
+                if original_oid.is_some_and(|oid| recorded(oid).as_deref() != Some(name.as_str())) {
+                    *original_oid = None;
+                }
             }
         }
         true
@@ -1154,6 +1399,8 @@ impl Weave {
         if oid_a == oid_b {
             bail!("Cannot swap a commit with itself");
         }
+        self.refuse_pinned_commit(oid_a)?;
+        self.refuse_pinned_commit(oid_b)?;
 
         let mut sec_a: Option<(usize, usize)> = None;
         let mut sec_b: Option<(usize, usize)> = None;
@@ -1205,6 +1452,225 @@ impl Weave {
                 }
             }
         }
+    }
+
+    /// Each replayed section's todo label: its display label, suffixed `-2`,
+    /// `-3`… where that is `onto`, the base, or already taken (Spec 004).
+    fn todo_labels(&self) -> HashMap<&str, String> {
+        let mut used: HashSet<String> = HashSet::from(["onto".to_string()]);
+        let mut labels = HashMap::new();
+        for section in self
+            .branch_sections
+            .iter()
+            .filter(|s| s.pinned_tip.is_none())
+        {
+            let name = display_label(&section.label);
+            let mut label = name.clone();
+            let mut n = 2;
+            while used.contains(&label) {
+                label = format!("{name}-{n}");
+                n += 1;
+            }
+            used.insert(label.clone());
+            labels.insert(section.label.as_str(), label);
+        }
+        labels
+    }
+
+    /// What a `reset` or `merge` line names for `target`: `onto`, a section's
+    /// todo label, or the hash of a pinned section's tip, which has no label
+    /// in the todo (Spec 025).
+    fn reset_source(&self, target: &ResetTarget, labels: &HashMap<&str, String>) -> String {
+        let ResetTarget::Section(label) = target else {
+            return "onto".to_string();
+        };
+        match self.branch_sections.iter().find(|s| s.label == *label) {
+            Some(BranchSection {
+                pinned_tip: Some(tip),
+                ..
+            }) => tip.to_string(),
+            _ => labels
+                .get(label.as_str())
+                .cloned()
+                .unwrap_or_else(|| label.clone()),
+        }
+    }
+
+    /// Labels of the pinned sections `branch_name` leaves with: the one it
+    /// names, and each pinned at a tip of foreign branch `branch_name`
+    /// (Spec 025).
+    pub fn pinned_sections_of(&self, branch_name: &str) -> Vec<String> {
+        let tips: Vec<Oid> = self.foreign.pins_of(branch_name).map(|p| p.tip).collect();
+        self.branch_sections
+            .iter()
+            .filter(|s| {
+                s.pinned_tip.is_some_and(|tip| {
+                    tips.contains(&tip)
+                        || s.label == branch_name
+                        || s.branch_names.iter().any(|n| n == branch_name)
+                })
+            })
+            .map(|s| s.label.clone())
+            .collect()
+    }
+
+    /// Refuse taking out pinned sections `labels` with branch `name` while
+    /// an own section is stacked on one: it would replay onto the base
+    /// without the commits it builds on (Spec 025).
+    pub fn refuse_stacked_on(&self, name: &str, labels: &[String]) -> Result<()> {
+        if let Some(own) = labels
+            .iter()
+            .find_map(|l| self.stacked_on(l).first().cloned())
+        {
+            let own = display_label(&own);
+            bail!("Branch `{name}` has `{own}` stacked on it\nUnmerge `{own}` first");
+        }
+        Ok(())
+    }
+
+    /// Remove pinned section `label` and its merge, parking the own refs at
+    /// its tip at the base: none of its commits are theirs (Spec 025).
+    #[must_use]
+    pub fn drop_pinned_section(&mut self, label: &str) -> bool {
+        let own: Vec<String> = self
+            .section_index(label)
+            .map(|i| &self.branch_sections[i])
+            .into_iter()
+            .flat_map(|s| s.branch_names.iter().chain(&s.parked))
+            .filter(|n| !self.foreign.refs.is_foreign(n))
+            .cloned()
+            .collect();
+        let dropped = self.drop_branch(label);
+        self.base_refs.extend(own);
+        dropped
+    }
+
+    /// The labels of the sections stacked on `label`'s section.
+    pub fn stacked_on(&self, label: &str) -> Vec<String> {
+        self.branch_sections
+            .iter()
+            .filter(|s| s.reset_target == ResetTarget::Section(label.to_string()))
+            .map(|s| s.label.clone())
+            .collect()
+    }
+
+    /// A section labelled `label` stacked on `reset_target` leaves. When that
+    /// is a pinned section reached through nothing else, the leaving merge
+    /// becomes its merge, so the foreign branch stays woven (Spec 025).
+    /// Otherwise the merge goes. Sections stacked on the leaving one move
+    /// down to `reset_target`.
+    fn release_merge(&mut self, label: &str, reset_target: &ResetTarget) {
+        let leaving = ResetTarget::Section(label.to_string());
+        for s in &mut self.branch_sections {
+            if s.reset_target == leaving {
+                s.reset_target = reset_target.clone();
+            }
+        }
+        let below = match reset_target {
+            ResetTarget::Section(below) => below.as_str(),
+            ResetTarget::Onto => "",
+        };
+        let pinned_below = self
+            .branch_sections
+            .iter()
+            .any(|s| s.label == below && s.pinned_tip.is_some());
+        let reached = self
+            .integration_line
+            .iter()
+            .any(|e| matches!(e, IntegrationEntry::Merge { label: l, .. } if l == below))
+            || self
+                .branch_sections
+                .iter()
+                .any(|s| s.reset_target == *reset_target && s.label != label);
+        if pinned_below && !reached {
+            for entry in &mut self.integration_line {
+                if let IntegrationEntry::Merge {
+                    label: l,
+                    original_oid,
+                } = entry
+                    && l == label
+                {
+                    *l = below.to_string();
+                    *original_oid = None;
+                }
+            }
+        } else {
+            self.integration_line
+                .retain(|e| !matches!(e, IntegrationEntry::Merge { label: l, .. } if l == label));
+        }
+    }
+
+    /// The foreign branch whose pinned section holds `oid` (Spec 025), as the
+    /// boundary resolves it; a weave built by hand names the section.
+    pub fn pinned_owner(&self, oid: Oid) -> Option<&str> {
+        let section = self
+            .branch_sections
+            .iter()
+            .find(|s| s.pinned_tip.is_some() && s.commits.iter().any(|c| c.oid == oid))?;
+        Some(
+            self.foreign
+                .pinned_owner(oid)
+                .unwrap_or(section.branch_names.first().unwrap_or(&section.label)),
+        )
+    }
+
+    /// Every commit of a pinned section.
+    pub fn pinned_commits(&self) -> HashSet<Oid> {
+        self.branch_sections
+            .iter()
+            .filter(|s| s.pinned_tip.is_some())
+            .flat_map(|s| s.commits.iter().map(|c| c.oid))
+            .collect()
+    }
+
+    /// Pin `branch_name`'s section at `tip` with `commits`, its new remote
+    /// head (Spec 025); refs parked on the old tip, and `colocated`, move to
+    /// the new one. False when it has no pinned section.
+    #[must_use]
+    pub fn repin_branch(
+        &mut self,
+        branch_name: &str,
+        tip: Oid,
+        commits: Vec<CommitEntry>,
+        colocated: Vec<String>,
+    ) -> bool {
+        let Some(idx) = self.section_index(branch_name) else {
+            return false;
+        };
+        let section = &mut self.branch_sections[idx];
+        if section.pinned_tip.is_none() {
+            return false;
+        }
+        section.pinned_tip = Some(tip);
+        section.commits = commits;
+        section.parked.extend(colocated);
+        true
+    }
+
+    fn refuse_pinned_commit(&self, oid: Oid) -> Result<()> {
+        match self.pinned_owner(oid) {
+            Some(name) => Err(foreign::commit_error(oid, name)),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse a target branch that is pinned, or an inner ref of a pinned section.
+    fn refuse_pinned_branch(&self, branch_name: &str) -> Result<()> {
+        // An own branch co-located with a foreign tip may take commits: it
+        // splits off as a section stacked on it (Spec 025). A pinned
+        // section's label is its owner or generated, never an own name.
+        let pinned = self.section_index(branch_name).is_some_and(|i| {
+            self.branch_sections[i].pinned_tip.is_some()
+                && (self.branch_sections[i].label == branch_name
+                    || self.foreign.refs.is_foreign(branch_name))
+        }) || self
+            .inner_ref_position(branch_name)
+            .is_some_and(|(s, _)| self.branch_sections[s].pinned_tip.is_some())
+            || self.pinned_inner(branch_name).is_some();
+        if pinned {
+            return Err(foreign::branch_error(branch_name));
+        }
+        Ok(())
     }
 
     // ── Private helpers ──────────────────────────────────────────────────
@@ -1293,12 +1759,12 @@ pub fn now_empty_suffix(names: &[String]) -> String {
 }
 
 #[derive(Debug)]
-struct FirstParentEntry {
-    oid: Oid,
+pub(crate) struct FirstParentEntry {
+    pub(crate) oid: Oid,
     message: String,
-    is_merge: bool,
+    pub(crate) is_merge: bool,
     /// For merge commits: the second parent (branch being merged).
-    merge_parent: Option<Oid>,
+    pub(crate) merge_parent: Option<Oid>,
 }
 
 /// Find where the integration line meets the upstream.
@@ -1311,7 +1777,12 @@ struct FirstParentEntry {
 ///
 /// So follow first parents and stop at the first commit the upstream already
 /// contains, falling back to `merge_base` if the line reaches a root first.
-fn integration_base(repo: &Repository, head: Oid, upstream: Oid, merge_base: Oid) -> Result<Oid> {
+pub(crate) fn integration_base(
+    repo: &Repository,
+    head: Oid,
+    upstream: Oid,
+    merge_base: Oid,
+) -> Result<Oid> {
     let mut current = head;
     loop {
         if current == merge_base || repo::contains(repo, upstream, current).unwrap_or(false) {
@@ -1342,7 +1813,7 @@ pub fn base_oid(repo: &Repository, info: &repo::RepoInfo) -> Result<Oid> {
 /// merges included. `merge_parent` always names the branch side, even when an
 /// upstream merge has its parents the other way round. Refuses an octopus
 /// merge: a section holds one branch.
-fn walk_first_parent_line(
+pub(crate) fn walk_first_parent_line(
     repo: &Repository,
     head: Oid,
     stop: Oid,
@@ -1486,6 +1957,42 @@ fn walk_branch_commits(repo: &Repository, tip: Oid, stop: Oid) -> Result<Vec<Bra
     }
 
     Ok(entries)
+}
+
+/// The generated label of a section no branch names. A ref name never
+/// holds `~`, so no branch label equals it; [`display_label`] names it.
+fn section_label(tip: Oid) -> String {
+    format!("~{tip}")
+}
+
+/// The branch merge `oid`'s message records: `Merge branch '<name>'`, as
+/// git and the weave write it.
+pub fn merged_branch(repo: &Repository, oid: Oid) -> Option<String> {
+    let subject = repo::commit_subject(&repo.find_commit(oid).ok()?);
+    merged_branch_in(&subject).map(str::to_string)
+}
+
+/// The `<name>` of a `Merge branch '<name>'[ into <branch>]` subject. git
+/// quotes nothing inside it, and a ref name may hold `'`: the name runs to
+/// the last `'` before ` into ` or the end, else to the first `'`.
+fn merged_branch_in(subject: &str) -> Option<&str> {
+    let rest = subject.strip_prefix("Merge branch '")?;
+    match rest.strip_suffix('\'') {
+        Some(name) => Some(name),
+        None => rest
+            .rfind("' into ")
+            .or_else(|| rest.find('\''))
+            .map(|end| &rest[..end]),
+    }
+}
+
+/// How section `label` is named in a todo or a message: a generated label
+/// as `section-<short hash>`, a branch label as is.
+pub fn display_label(label: &str) -> String {
+    match label.strip_prefix('~') {
+        Some(tip) => format!("section-{}", git::short_hash(tip)),
+        None => label.to_string(),
+    }
 }
 
 #[derive(Debug)]
@@ -1906,7 +2413,7 @@ fn run_rebase_with_empty(
 
 /// Branches this rebase will move: every `update-ref refs/heads/<name>` line in
 /// the todo, plus HEAD's own branch, which moves when the rebase completes.
-fn rewritten_branches(workdir: &Path, todo: &str) -> Vec<String> {
+pub fn rewritten_branches(workdir: &Path, todo: &str) -> Vec<String> {
     let mut branches: Vec<String> = todo
         .lines()
         .filter_map(|line| line.trim().strip_prefix("update-ref refs/heads/"))

@@ -399,3 +399,29 @@ fn move_takes_one_commit() {
     assert!(state.drag().is_none());
     assert_eq!(notice(&state), "move: one commit at a time");
 }
+
+/// A drag offers no foreign commit or tag, which the command would refuse
+/// (Spec 025).
+#[test]
+fn a_drag_lands_nowhere_on_a_foreign_branch() {
+    use crate::core::test_helpers::TestRepo;
+
+    let repo = TestRepo::new_with_remote();
+    let base = repo.find_remote_branch_target("origin/main");
+    for (name, message) in [("theirs", "Theirs one"), ("mine", "Mine one")] {
+        repo.create_branch_at(name, &base.to_string());
+        repo.switch_branch(name);
+        repo.commit(message, &format!("{name}.txt"));
+        repo.switch_branch("integration");
+    }
+    crate::core::foreign::mark(&repo.workdir(), "theirs").unwrap();
+    repo.merge_no_ff("theirs");
+    repo.merge_no_ff("mine");
+    let mut state = repo.in_dir(State::load).unwrap();
+    assert!(drag(&mut state, "Mine one"));
+
+    for zone in [Zone::Over, Zone::On, Zone::Under] {
+        assert_eq!(over(&mut state, "Theirs one", zone), "");
+        assert_eq!(over(&mut state, "theirs", zone), "");
+    }
+}

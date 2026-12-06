@@ -287,3 +287,27 @@ fn swap_refuses_a_file_removed_from_the_index_but_kept_on_disk() {
     assert_eq!(t.status_porcelain(), before);
     assert_eq!(t.read_file("foo.txt"), "my local edits\n");
 }
+
+#[test]
+fn swap_refuses_published_commits_of_the_checked_out_foreign_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1", "T2"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.switch_branch("theirs");
+    let t1 = test_repo
+        .repo
+        .find_commit(tip)
+        .unwrap()
+        .parent_id(0)
+        .unwrap();
+
+    let err = super::swap_two_commits(&test_repo.repo, t1.to_string(), tip.to_string())
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("Branch `theirs` is foreign"), "{err}");
+    assert_eq!(test_repo.get_branch_target("theirs"), tip);
+}

@@ -52,6 +52,7 @@ fn sample_sections() -> Vec<Section> {
         Section::WorkingChanges(vec![file("wt.rs", 'M', ' ')]),
         Section::Branch {
             names: vec![("feature-a".to_string(), None)],
+            tip: oid('a'),
             commits: vec![commit(
                 'a',
                 Some('9'),
@@ -206,6 +207,7 @@ fn branch_range_spans_owned_commits() {
         Section::WorkingChanges(vec![]),
         Section::Branch {
             names: vec![("feature-a".to_string(), None)],
+            tip: oid('b'),
             commits: vec![
                 commit('b', Some('a'), "newest", vec![]),
                 commit('a', Some('9'), "oldest", vec![]),

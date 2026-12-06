@@ -117,6 +117,8 @@ pub(crate) struct Drag {
     commit: Option<git2::Oid>,
     /// Whether local changes are taken, which a tag takes as a new commit.
     local: bool,
+    /// Row arguments nothing lands on: foreign branches and commits (Spec 025).
+    refused: HashSet<String>,
     /// The hunks picked, folded instead of the rows whole.
     hunks: Option<FoldHunks>,
     /// What is taken, as the pointer carries it.
@@ -156,6 +158,13 @@ impl Drag {
             .filter(|_| inside)
             .cloned()
             .map(Effect::Fold);
+        if row
+            .target
+            .as_ref()
+            .is_some_and(|arg| self.refused.contains(arg))
+        {
+            return None;
+        }
         match (&row.kind, self.commit) {
             (RowKind::Commit { oid, .. }, Some(commit)) if row.target.is_some() => {
                 let slot = match zone {
@@ -219,6 +228,7 @@ impl State {
             folds,
             commit,
             local,
+            refused: targets::foreign_args(workdir),
             hunks: None,
             title: self.carried(rows),
             landing: None,
@@ -323,6 +333,7 @@ impl State {
             folds,
             commit: None,
             local: false,
+            refused: HashSet::new(),
             hunks: Some(hunks),
             title,
             landing: None,

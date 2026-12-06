@@ -267,3 +267,47 @@ fn separate_git_dir_named_dot_git_is_exempt() {
 
     ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
 }
+
+/// Prepend a `break` to the todo, so the rebase stops before its first step.
+const BREAK_FIRST: &str =
+    "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f";
+
+/// A rebase or a bisect detaches HEAD in its worktree, yet git counts the
+/// branch it started from as checked out there: the guards do too.
+#[test]
+fn a_branch_rebasing_or_bisecting_elsewhere_counts_as_checked_out() {
+    let (t, _) = setup_weave_repo();
+    let feature = t.get_branch_target("feature").to_string();
+    t.create_branch_at("other", &feature);
+    let rebasing = add_worktree(&t, "wt-rebasing", &[], "feature");
+    git::run_git(&rebasing, &["-c", BREAK_FIRST, "rebase", "-i", "HEAD~1"]).unwrap();
+    let bisecting = add_worktree(&t, "wt-bisecting", &[], "other");
+    git::run_git(&bisecting, &["bisect", "start"]).unwrap();
+    git::run_git(&bisecting, &["switch", "-q", "--detach", "HEAD~1"]).unwrap();
+
+    for wt in [&rebasing, &bisecting] {
+        git::run_git(wt, &["symbolic-ref", "-q", "HEAD"]).unwrap_err();
+    }
+
+    let checkouts = super::worktree_checkouts(&t.workdir()).unwrap();
+    for (branch, path) in [("feature", &rebasing), ("other", &bisecting)] {
+        let at = checkouts
+            .iter()
+            .find(|c| c.branch == branch)
+            .unwrap_or_else(|| panic!("{branch} is not listed: {checkouts:?}"));
+        assert_eq!(
+            at.path.canonicalize().unwrap(),
+            path.canonicalize().unwrap()
+        );
+        let err = ensure_not_checked_out_elsewhere(&t.workdir(), &[branch.to_string()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&format!("Cannot rewrite branch `{branch}`")),
+            "{err}"
+        );
+        let tip = t.get_branch_target(branch).to_string();
+        git::branch_delete_at(&t.workdir(), branch, &tip).unwrap_err();
+        assert!(t.branch_exists(branch));
+    }
+}

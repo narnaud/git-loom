@@ -156,6 +156,7 @@ PR's `stack` field (`GET repos/{owner}/{repo}/pulls/{n}`, bottom to top):
 |----------------------------|--------|
 | none in a stack | `POST repos/{owner}/{repo}/stacks` with `{"pull_requests":[bottom, …, top]}` |
 | bottom ones in stack `S`, rest in none | `POST repos/{owner}/{repo}/stacks/S/add` with the rest (`Stack #S extended with N PRs`, N the PRs added, `1 PR` for one) |
+| bottom one a foreign branch's PR (Spec 025) in stack `S`, rest in none | `GET repos/{owner}/{repo}/stacks/S` first. Its `pull_requests[]` lists the members bottom first, each with `number`, `state`, `draft`, `merged_at`, `head.ref`, `head.sha` and `base.ref`. When an open member other than the foreign PR is based on its `head.ref`, the stack is left alone (Spec 025); else it is extended as above. A failed or unreadable `GET` is a failed lookup (below) |
 | all in the same stack | nothing (`Stack #S already links these N PRs`) |
 | anything else | warn and leave the stacks alone |
 | a membership lookup failed | warn (`Could not read the GitHub stack of these PRs`) and leave the stacks alone; a failed read is never taken for "not in a stack" |
@@ -337,6 +338,11 @@ git push --force-with-lease --force-if-includes -u <remote> <branch>
 # a stack: every branch of the plan in one push
 git push --force-with-lease --force-if-includes --atomic -u <remote> <branch>...
 ```
+
+A `remote.<name>.push` mapping, or `push.default = upstream`, sends a branch
+where git sends it. A destination that is a foreign branch's remote branch is
+refused before anything is pushed, and while any branch is foreign each
+`<branch>` is given as `refs/heads/<branch>:<destination>` (Spec 025).
 
 Uses `--force-with-lease` because woven branches are frequently rebased and
 need force pushing. `--force-if-includes` adds an extra safety check that the

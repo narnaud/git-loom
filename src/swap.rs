@@ -4,6 +4,7 @@ use anyhow::Result;
 use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::repo::{self, Target, TargetKind};
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
@@ -35,6 +36,8 @@ fn swap_two_commits(repo: &Repository, hash_a: String, hash_b: String) -> Result
 
     let oid_a = Oid::from_str(&hash_a)?;
     let oid_b = Oid::from_str(&hash_b)?;
+    foreign::refuse_commit(repo, oid_a)?;
+    foreign::refuse_commit(repo, oid_b)?;
 
     let display_a = git::short_hash(&hash_a);
     let display_b = git::short_hash(&hash_b);

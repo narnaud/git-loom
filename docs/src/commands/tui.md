@@ -54,6 +54,8 @@ Actions take the selected rows, or the row under the cursor when nothing is sele
 
 ## Actions
 
+No action offers a [foreign branch](merge.md#foreign-branches) or one of its commits as a place to commit, fold or move to.
+
 | Key | Command | What it does |
 |-----|---------|--------------|
 | `c` | [`commit`](commit.md) | Commit the selected files (or the `[local changes]` header for everything). The new commit appears in the tree: move it with `↑`/`↓` to the integration branch or any woven branch, then `Enter`. To commit to a new branch, create it with `b` first. |

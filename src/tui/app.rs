@@ -1466,7 +1466,7 @@ impl<'a> App<'a> {
     fn enter_commit_target(&mut self, source: CommitSource, source_rows: Sources, origin: String) {
         // The destinations are read off the drawn tree, so their order is the
         // order `↑`/`↓` walk them in.
-        let dests = targets::commit_dests(&self.rows);
+        let dests = targets::commit_dests(&self.rows, &self.snapshot.workdir);
         self.mode = Mode::CommitTarget {
             source,
             source_rows,

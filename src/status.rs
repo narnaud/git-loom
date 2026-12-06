@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 
-use crate::core::{agent_mode, graph, hidden, msg, repo, shortid, status_json};
+use crate::core::{agent_mode, foreign, graph, hidden, msg, repo, shortid, status_json};
 
 pub fn run(
     file_filter: Option<Vec<String>>,
@@ -14,7 +14,8 @@ pub fn run(
     let _ = repo::require_workdir(&repo, "display status")?;
 
     let cwd_prefix = repo::cwd_relative_to_repo(&repo).unwrap_or_default();
-    let opts = graph::default_render_opts(theme, cwd_prefix);
+    let mut opts = graph::default_render_opts(theme, cwd_prefix);
+    opts.foreign = foreign::foreign_branches(&repo);
     let show_files = file_filter.is_some();
     let (mut info, ids) =
         repo::gather_status(&repo, show_files, repo::resolve_context(&repo, context))?;
@@ -50,6 +51,7 @@ pub fn run(
             &stacks,
             &ids,
             &opts.cwd_prefix,
+            &opts.foreign,
         ));
     }
 

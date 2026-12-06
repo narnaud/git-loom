@@ -1227,3 +1227,85 @@ fn describe_commit_keeps_the_hash_form_for_a_letter_shaped_hash_id() {
         format!("`{}`", &oid.to_string()[..7])
     );
 }
+
+/// A foreign branch topped by a merge commit stays in the branch list, and
+/// so does an own ref stacked at its tip.
+#[test]
+fn a_foreign_branch_topped_by_a_merge_is_woven() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_topped_by_merge("theirs", base);
+    test_repo.create_branch_at("mine", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+
+    let info = gather_repo_info(&test_repo.repo, false, 1).unwrap();
+
+    let mut names: Vec<&str> = info.branches.iter().map(|b| b.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["mine", "theirs"]);
+}
+
+/// As above, with `theirs` moved on past the merged tip: `mine` stays at
+/// the pin, which no other ref holds.
+#[test]
+fn an_own_ref_at_a_merge_pin_its_foreign_ref_moved_on_past_is_listed() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_topped_by_merge("theirs", base);
+    test_repo.create_branch_at("mine", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+
+    let info = gather_repo_info(&test_repo.repo, false, 1).unwrap();
+
+    let mine = info.branches.iter().find(|b| b.name == "mine");
+    assert_eq!(mine.map(|b| b.tip_oid), Some(tip));
+}
+
+/// As above, with `theirs` forked below the merge-base: upstream moved on
+/// after the colleague branched.
+#[test]
+fn a_foreign_branch_topped_by_a_merge_below_the_merge_base_is_woven() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_topped_by_merge("theirs", base);
+    test_repo.create_branch_at("mine", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    let upstream = test_repo.add_remote_commits(&["U1"]);
+    test_repo.fetch_remote();
+    test_repo.reset_hard(upstream);
+    test_repo.merge_no_ff("theirs");
+
+    let info = gather_repo_info(&test_repo.repo, false, 1).unwrap();
+
+    let mut names: Vec<&str> = info.branches.iter().map(|b| b.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["mine", "theirs"]);
+}
+
+/// `theirs` moved on past its merged tip: the pin is named after it, at the
+/// pin's tip, and owns the pinned commits (Spec 025).
+#[test]
+fn a_foreign_branch_moved_on_past_its_merged_tip_is_listed_at_the_pin() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+
+    let info = gather_repo_info(&test_repo.repo, false, 1).unwrap();
+
+    let theirs = info.branches.iter().find(|b| b.name == "theirs").unwrap();
+    assert_eq!(theirs.tip_oid, tip);
+    assert_eq!(
+        info.foreign_owners.get(&tip).map(String::as_str),
+        Some("theirs")
+    );
+}

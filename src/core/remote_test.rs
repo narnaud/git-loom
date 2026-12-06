@@ -584,3 +584,113 @@ fn github_tokens_owner_then_active_first() {
 fn github_tokens_bad_json_is_empty() {
     assert!(super::github_tokens("not json", "me").is_empty());
 }
+
+#[test]
+fn normalized_urls_of_one_repository_match() {
+    for url in [
+        "git@github.com:owner/repo.git",
+        "github-host:owner/repo",
+        "https://github.com/owner/repo.git",
+        "https://user@GitHub.com/owner/repo/",
+        "ssh://git@github.com:22/owner/repo",
+    ] {
+        let expected = if url.starts_with("github-host") {
+            "github-host/owner/repo"
+        } else {
+            "github.com/owner/repo"
+        };
+        assert_eq!(super::normalized_url(url), expected, "{url}");
+    }
+    assert_eq!(super::normalized_url("/srv/git/repo.git/"), "/srv/git/repo");
+    assert_eq!(
+        super::normalized_url("file:///srv/git/repo.git"),
+        "/srv/git/repo"
+    );
+    assert_eq!(super::normalized_url(r"C:\git\repo.git"), r"C:\git\repo");
+    assert_ne!(
+        super::normalized_url("https://github.com/owner/repo"),
+        super::normalized_url("https://github.com/owner/Repo")
+    );
+}
+
+/// `colleague` and `origin` are two names for one repository; a push URL
+/// set apart sends `mirror`'s pushes there too.
+#[test]
+fn same_repository_compares_push_and_fetch_urls() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let url = test_repo.remote_path().unwrap();
+    let url = url.to_str().unwrap();
+    for (name, remote) in [
+        ("colleague", format!("file://{url}")),
+        ("mirror", "/elsewhere/mirror.git".to_string()),
+        ("fork", "/elsewhere/fork.git".to_string()),
+    ] {
+        crate::git::run_git(&workdir, &["remote", "add", name, &remote]).unwrap();
+    }
+    crate::git::run_git(&workdir, &["remote", "set-url", "--push", "mirror", url]).unwrap();
+
+    assert!(super::same_repository(&workdir, "colleague", "origin"));
+    assert!(super::same_repository(&workdir, "origin", "mirror"));
+    assert!(!super::same_repository(&workdir, "mirror", "origin"));
+    assert!(!super::same_repository(&workdir, "fork", "origin"));
+}
+
+/// A remote pushing to two repositories lands in the second as well.
+#[test]
+fn same_repository_checks_every_push_url() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let url = test_repo.remote_path().unwrap();
+    let url = url.to_str().unwrap();
+    let run = |args: &[&str]| crate::git::run_git(&workdir, args).unwrap();
+    run(&["remote", "add", "both", "/elsewhere/first.git"]);
+    run(&[
+        "remote",
+        "set-url",
+        "--add",
+        "--push",
+        "both",
+        "/elsewhere/first.git",
+    ]);
+    run(&["remote", "set-url", "--add", "--push", "both", url]);
+
+    assert!(super::same_repository(&workdir, "origin", "both"));
+}
+
+#[test]
+fn push_destination_maps_as_git_push_does() {
+    let test_repo = TestRepo::new_with_remote();
+    let repo = &test_repo.repo;
+    let dest = |branch: &str| super::push_destination_ref(repo, "origin", branch);
+    assert_eq!(dest("feat"), "refs/heads/feat");
+
+    test_repo.set_config("branch.feat.merge", "refs/heads/elsewhere");
+    assert_eq!(dest("feat"), "refs/heads/feat");
+    test_repo.set_config("push.default", "upstream");
+    assert_eq!(dest("feat"), "refs/heads/elsewhere");
+
+    for (spec, expected) in [
+        ("refs/heads/*:refs/heads/me/*", "refs/heads/me/feat"),
+        ("+refs/heads/feat:refs/heads/other", "refs/heads/other"),
+        ("refs/heads/*:mine/*", "refs/heads/mine/feat"),
+        ("refs/heads/feat:refs/for/main", "refs/for/main"),
+        // No destination: git goes on to `push.default`.
+        ("refs/heads/feat", "refs/heads/elsewhere"),
+    ] {
+        test_repo.set_config("remote.origin.push", spec);
+        assert_eq!(dest("feat"), expected, "{spec}");
+    }
+    test_repo.set_config("remote.origin.push", "^refs/heads/feat");
+    crate::git::run_git(
+        &test_repo.workdir(),
+        &[
+            "config",
+            "--add",
+            "remote.origin.push",
+            "refs/heads/*:refs/heads/neg/*",
+        ],
+    )
+    .unwrap();
+    assert_eq!(dest("feat"), "refs/heads/neg/feat");
+}

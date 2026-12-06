@@ -37,7 +37,7 @@ When a `pre-commit` hook fixes files and fails, absorb rolls back, the hook's fi
 A hunk stays in the working tree when its target can't be told:
 
 - it only adds lines, so there is nothing to trace back (use [`fold`](fold.md) instead)
-- its lines come from several commits, or from upstream
+- its lines come from several commits, or from upstream, or from a [foreign branch](merge.md#foreign-branches)
 - the file is binary or new
 
 ## Examples

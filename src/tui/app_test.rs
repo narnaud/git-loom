@@ -81,6 +81,7 @@ fn make_info() -> RepoInfo {
         }],
         working_changes: vec![file("a.rs", 'M', ' '), file("b.rs", ' ', 'M')],
         context_commits: Vec::new(),
+        foreign_owners: Default::default(),
     }
 }
 

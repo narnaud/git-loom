@@ -67,7 +67,7 @@ const GROUPED_COMMANDS: &str = "\
 
 {h}Branches:{r}
   {l}branch{r}, {l}br{r}        Create a feature branch
-  {l}merge{r}             Merge an existing branch into integration
+  {l}merge{r}             Merge an existing branch into integration [{l}--foreign{r} for a colleague's]
   {l}unmerge{r}           Remove a branch from integration (keeps the ref)
   {l}switch{r}, {l}sw{r}        Switch to any branch for testing (without merging)
   {l}worktree{r}, {l}wt{r}      Manage worktrees, each with its own integration branch (list by default, new, drop, path)
@@ -359,6 +359,11 @@ enum Command {
         /// Also show remote branches without a local counterpart
         #[arg(short = 'a', long = "all")]
         all: bool,
+
+        /// Merge it as a foreign branch: pinned at its tip, never rewritten,
+        /// targeted or pushed; `update` follows its remote branch
+        #[arg(long = "foreign")]
+        foreign: bool,
     },
 
     /// Remove a branch from the integration branch (keeps the branch ref)
@@ -651,7 +656,11 @@ pub fn run() -> ! {
             ),
         }),
         Some(Command::Branch { name, on, .. }) => branch::run(name, on),
-        Some(Command::Merge { branch, all }) => merge::run(branch, all),
+        Some(Command::Merge {
+            branch,
+            all,
+            foreign,
+        }) => merge::run_as(branch, all, foreign),
         Some(Command::Unmerge { branch }) => unmerge::run(branch),
         Some(Command::Reword {
             target,

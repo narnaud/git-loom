@@ -6,7 +6,7 @@
 //! [`repo::RepoInfo`] — that model holds `git2::Oid` and is free to change
 //! shape, while this one is a published contract.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -81,6 +81,8 @@ pub struct BranchName {
     pub name: String,
     /// Null when the branch was never pushed.
     pub remote: Option<Remote>,
+    /// Woven at a fixed tip, never rewritten or pushed (Spec 025).
+    pub foreign: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -151,6 +153,7 @@ pub fn build(
     stacks: &HashMap<String, StackEdge>,
     ids: &IdAllocator,
     cwd_prefix: &str,
+    foreign: &HashSet<String>,
 ) -> StatusGraph {
     let mut local_changes = LocalChanges {
         id: ids.get_unstaged().to_string(),
@@ -169,7 +172,7 @@ pub fn build(
                     .map(|f| working_file(f, ids, cwd_prefix))
                     .collect();
             }
-            Section::Branch { names, commits } => {
+            Section::Branch { names, commits, .. } => {
                 // Co-located names share one edge, so the first answers.
                 let edge = names
                     .first()
@@ -177,7 +180,10 @@ pub fn build(
                     .cloned()
                     .unwrap_or_default();
                 branches.push(BranchGroup {
-                    names: names.iter().map(|(n, r)| branch_name(n, r, ids)).collect(),
+                    names: names
+                        .iter()
+                        .map(|(n, r)| branch_name(n, r, ids, foreign.contains(n)))
+                        .collect(),
                     stacked_on: edge.below,
                     stacked_on_hidden: edge.below_hidden,
                     commits: commits.iter().map(|c| commit(c, ids, cwd_prefix)).collect(),
@@ -224,7 +230,12 @@ fn file_state(f: &FileChange) -> FileState {
     }
 }
 
-fn branch_name(name: &str, remote: &Option<RemoteStatus>, ids: &IdAllocator) -> BranchName {
+fn branch_name(
+    name: &str,
+    remote: &Option<RemoteStatus>,
+    ids: &IdAllocator,
+    foreign: bool,
+) -> BranchName {
     BranchName {
         id: ids.get_branch(name).to_string(),
         name: name.to_string(),
@@ -233,6 +244,7 @@ fn branch_name(name: &str, remote: &Option<RemoteStatus>, ids: &IdAllocator) -> 
             RemoteStatus::Different => Remote::Different,
             RemoteStatus::Gone => Remote::Gone,
         }),
+        foreign,
     }
 }
 

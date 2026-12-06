@@ -61,7 +61,7 @@ repository, staged changes included, rather than leaving resumable state.
 | Non-woven (tip is on the first-parent line) | Drop its owned commits from the integration line and delete its ref. |
 | Co-located woven | Preserve shared commits and merge topology, assign the section to the first surviving sibling in branch order, and delete only the target ref. |
 | Co-located non-woven | Preserve shared commits and delete only the target ref. |
-| Inner/stacked woven (tip inside another branch's section) | Delete only the ref; the outer branch keeps every commit and nothing is rewritten. Use the sibling-keeping messages with the outer branch as the sibling. |
+| Inner/stacked woven (tip inside another branch's section) | Delete only the ref; the outer branch keeps every commit and nothing is rewritten. Use the sibling-keeping messages with the outer branch as the sibling. A foreign ref inside a foreign branch's merged tip is one too (Spec 025). |
 | Inner/stacked non-woven (tip on the first-parent line) | Follow the non-woven rule: its owned commits leave the integration line and the branches stacked on it are rewritten. |
 
 Confirmation and success must both state how much is removed, so `-y` users
@@ -125,4 +125,8 @@ git-loom drop zz -y       # discard all tracked and untracked changes
 ```
 
 Dropping a woven branch removes its owned commits and merge entry; dropping a
-co-located branch removes only that ref and transfers section ownership.
+co-located branch removes only that ref and transfers section ownership. A
+foreign branch is refused while it, or a merged tip it moved off, holds
+commits no remote branch holds, and while an own branch is stacked on a
+section it takes out; its ref is deleted only while still at the tip vetted
+(Spec 025).

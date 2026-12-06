@@ -306,6 +306,34 @@ fn merge_refuses_branch_woven_in_other_worktree() {
     assert_eq!(test_repo.head_oid(), head);
 }
 
+/// A branch is woven into one integration branch at most, foreign or not:
+/// unmarked there, that worktree could still rewrite it.
+#[test]
+fn merge_foreign_refuses_a_branch_woven_in_other_worktree() {
+    for marked in [false, true] {
+        let (test_repo, _path) = woven_in_other_worktree();
+        if marked {
+            crate::core::foreign::mark(&test_repo.workdir(), "feature-a").unwrap();
+        }
+        let head = test_repo.head_oid();
+
+        let err = test_repo
+            .in_dir(|| super::run_as(Some("feature-a".to_string()), false, true))
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            err.contains("`\nUnmerge it there first: `loom unmerge feature-a`"),
+            "got: {err}"
+        );
+        assert_eq!(
+            crate::core::foreign::is_foreign(&test_repo.repo, "feature-a"),
+            marked
+        );
+        assert_eq!(test_repo.head_oid(), head);
+    }
+}
+
 #[test]
 fn merge_refuses_other_worktree_integration_branch() {
     let (test_repo, _path) = woven_in_other_worktree();
@@ -1315,4 +1343,186 @@ fn merge_refuses_a_file_removed_from_the_index_but_kept_on_disk() {
     assert!(!state_exists(&test_repo));
     assert_eq!(test_repo.status_porcelain(), status);
     assert_eq!(test_repo.read_file("foo.txt"), "my local edits\n");
+}
+
+#[test]
+fn aborting_a_paused_foreign_merge_unmarks_a_branch_it_marked() {
+    let test_repo = TestRepo::new_with_remote();
+    conflicting_branch(&test_repo);
+
+    test_repo
+        .in_dir(|| super::run_as(Some("feature-c".to_string()), false, true))
+        .unwrap();
+    assert!(crate::git::merge_is_in_progress(test_repo.repo.path()));
+    assert!(crate::core::foreign::is_foreign(
+        &test_repo.repo,
+        "feature-c"
+    ));
+
+    crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(test_repo.branch_exists("feature-c"));
+    assert!(
+        test_repo
+            .repo
+            .config()
+            .unwrap()
+            .get_entry(&crate::core::foreign::key("feature-c"))
+            .is_err()
+    );
+}
+
+#[test]
+fn aborting_a_paused_foreign_merge_keeps_a_mark_it_found() {
+    let test_repo = TestRepo::new_with_remote();
+    conflicting_branch(&test_repo);
+    crate::core::foreign::mark(&test_repo.workdir(), "feature-c").unwrap();
+
+    test_repo
+        .in_dir(|| super::run_as(Some("feature-c".to_string()), false, true))
+        .unwrap();
+    crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(crate::core::foreign::is_foreign(
+        &test_repo.repo,
+        "feature-c"
+    ));
+}
+
+#[test]
+fn merge_foreign_refuses_a_branch_built_on_a_woven_own_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("mine", &base_oid.to_string());
+    test_repo.switch_branch("mine");
+    test_repo.commit("A", "a.txt");
+    test_repo.create_branch("theirs");
+    test_repo.switch_branch("theirs");
+    test_repo.commit("B", "b.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("mine");
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run_as(Some("theirs".to_string()), false, true))
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Foreign branch `theirs` is built on branch `mine`, which loom does not support"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert!(!crate::core::foreign::is_foreign(&test_repo.repo, "theirs"));
+}
+
+/// A remote pick is refused under the local branch it would create.
+#[test]
+fn merge_foreign_of_a_remote_branch_names_the_local_one_in_its_refusal() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let mine = test_repo.branch_with_commits("mine", base, &["A"]);
+    test_repo.branch_with_commits("theirs", mine, &["B"]);
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "theirs"]).unwrap();
+    test_repo.delete_branch("theirs");
+    test_repo.merge_no_ff("mine");
+
+    let err = test_repo
+        .in_dir(|| super::run_as(Some("origin/theirs".to_string()), false, true))
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Foreign branch `theirs` is built on branch `mine`, which loom does not support"
+    );
+    assert!(!test_repo.branch_exists("theirs"));
+}
+
+/// HEAD on foreign `theirs`: the merge would land on the colleague's branch,
+/// past the topology checks an integration branch gets.
+#[test]
+fn merge_refuses_a_foreign_checkout() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.branch_with_commits("other", base, &["O1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.switch_branch("theirs");
+
+    for foreign in [false, true] {
+        let err = test_repo
+            .in_dir(|| super::run_as(Some("other".to_string()), false, foreign))
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            err,
+            "Branch `theirs` is foreign: loom never rewrites, targets or pushes it\n\
+             Switch to an integration branch"
+        );
+    }
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+    assert!(!crate::core::foreign::is_foreign(&test_repo.repo, "other"));
+    assert!(!crate::git::merge_is_in_progress(test_repo.repo.path()));
+}
+
+/// `mine` has `theirs`, woven foreign, merged in: once merged, every weave
+/// would refuse it, `unmerge mine` included, so the plain merge refuses
+/// first.
+#[test]
+fn merge_refuses_a_branch_with_a_woven_foreign_branch_merged_in() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.branch_with_commits("mine", base, &["M1"]);
+    test_repo.switch_branch("mine");
+    test_repo.merge_no_ff("theirs");
+    test_repo.commit("M2", "m2.txt");
+    test_repo.switch_branch("integration");
+    // The fixture's switches leave the other branches' files behind, which
+    // the merges below would refuse to overwrite.
+    crate::git::run_git(&workdir, &["clean", "-fdq"]).unwrap();
+    test_repo
+        .in_dir(|| super::run_as(Some("theirs".to_string()), false, true))
+        .unwrap();
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), false))
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Branch `mine` has foreign branch `theirs` merged in, which loom does not support\n\
+         Clear its mark: `git config --unset branch.theirs.loomForeign`"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert!(
+        crate::core::transaction::load(test_repo.repo.path())
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// With nothing marked, a plain merge checks nothing foreign.
+#[test]
+fn merge_without_foreign_branches_merges_a_branch_with_a_merge_in_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.branch_with_commits("mine", base, &["M1"]);
+    test_repo.switch_branch("mine");
+    test_repo.merge_no_ff("theirs");
+    test_repo.switch_branch("integration");
+    crate::git::run_git(&workdir, &["clean", "-fdq"]).unwrap();
+
+    test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), false))
+        .unwrap();
+
+    assert_eq!(test_repo.head_commit().parent_count(), 2);
 }

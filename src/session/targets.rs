@@ -4,6 +4,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::core::foreign;
+use crate::core::foreign::boundary::{Boundary, Scope};
 use crate::core::repo::RepoInfo;
 use crate::session::Refusal;
 use crate::session::snapshot::{CommitDest, MoveSlot, Preview, Snapshot};
@@ -55,7 +57,23 @@ pub(crate) fn fold_targets(
     rows: &[&Row],
     hunks: bool,
 ) -> Result<Vec<FoldTarget>, Refusal> {
-    targets_of(tree, rows, hunks, || git2::Repository::open(workdir).ok())
+    let refused = foreign_args(workdir);
+    targets_of(tree, rows, hunks, &refused, || {
+        git2::Repository::open(workdir).ok()
+    })
+}
+
+/// The row arguments of foreign branches and their commits, which no
+/// command lands on (Spec 025). Empty without a repository.
+pub(crate) fn foreign_args(workdir: &Path) -> HashSet<String> {
+    let Ok(repo) = git2::Repository::open(workdir) else {
+        return HashSet::new();
+    };
+    let mut args = foreign::foreign_branches(&repo);
+    if let Ok(Scope::Integration(boundary)) = Boundary::scope(&repo) {
+        args.extend(boundary.pinned_commits().iter().map(git2::Oid::to_string));
+    }
+    args
 }
 
 /// Why [`fold_targets`] finds `rows` nowhere to go, short of opening the
@@ -63,17 +81,19 @@ pub(crate) fn fold_targets(
 /// taken to descend from every other, which the command checks.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn can_fold(tree: &[Row], rows: &[&Row]) -> Result<(), Refusal> {
-    targets_of(tree, rows, false, || None).map(drop)
+    targets_of(tree, rows, false, &HashSet::new(), || None).map(drop)
 }
 
 fn targets_of(
     tree: &[Row],
     rows: &[&Row],
     hunks: bool,
+    refused: &HashSet<String>,
     repo: impl FnOnce() -> Option<git2::Repository>,
 ) -> Result<Vec<FoldTarget>, Refusal> {
     let target = |row: &Row, effect| {
-        row.target.clone().map(|arg| FoldTarget {
+        let arg = row.target.clone().filter(|arg| !refused.contains(arg));
+        arg.map(|arg| FoldTarget {
             key: row.key.clone(),
             arg,
             effect,
@@ -140,11 +160,14 @@ fn targets_of(
 }
 
 /// Where a new commit can be put, in the order `tree` lists them: the
-/// integration line, then each branch.
-pub(crate) fn commit_dests(tree: &[Row]) -> Vec<CommitDest> {
+/// integration line, then each branch but a foreign one.
+pub(crate) fn commit_dests(tree: &[Row], workdir: &Path) -> Vec<CommitDest> {
+    let refused = foreign_args(workdir);
     let mut dests = vec![CommitDest::Integration];
     dests.extend(tree.iter().filter_map(|r| match &r.kind {
-        RowKind::BranchName { name, .. } => Some(CommitDest::Branch(name.clone())),
+        RowKind::BranchName { name, .. } if !refused.contains(name) => {
+            Some(CommitDest::Branch(name.clone()))
+        }
         _ => None,
     }));
     dests
@@ -202,6 +225,7 @@ pub(crate) fn move_slots(
     commit: git2::Oid,
 ) -> Vec<MoveSlot> {
     let info = &snapshot.info;
+    let refused = foreign_args(&snapshot.workdir);
     // Three ranks per row: above it, the row itself, below it. A branch
     // tip ranks with the row after its name, behind an `--above` there.
     let mut candidates: Vec<(usize, MoveSlot)> = Vec::new();
@@ -211,11 +235,17 @@ pub(crate) fn move_slots(
                 candidates.push((3 * i + 1, MoveSlot::Stay));
                 continue;
             }
-            RowKind::Commit { oid, .. } if row.target.is_some() => vec![
-                (3 * i, MoveSlot::Above(*oid)),
-                (3 * i + 2, MoveSlot::Below(*oid)),
-            ],
-            RowKind::BranchName { name, .. } => vec![(3 * i + 3, MoveSlot::Branch(name.clone()))],
+            RowKind::Commit { oid, .. }
+                if row.target.as_ref().is_some_and(|t| !refused.contains(t)) =>
+            {
+                vec![
+                    (3 * i, MoveSlot::Above(*oid)),
+                    (3 * i + 2, MoveSlot::Below(*oid)),
+                ]
+            }
+            RowKind::BranchName { name, .. } if !refused.contains(name) => {
+                vec![(3 * i + 3, MoveSlot::Branch(name.clone()))]
+            }
             _ => continue,
         };
         candidates.extend(

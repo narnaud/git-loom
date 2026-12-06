@@ -57,6 +57,8 @@ From top to bottom:
 | `⏫` | Upstream has new commits; run [`update`](update.md) |
 | `·` | Context commit before the base (`-n`) |
 
+A [foreign branch](merge.md#foreign-branches) reads `foreign` after its name.
+
 On Gerrit, a review push sets no upstream: loom compares the branch with the patch set Gerrit has instead, as last seen by [`push`](push.md) or [`update`](update.md). `✗` means the change was merged or abandoned.
 
 ### Short IDs

@@ -30,7 +30,7 @@ A worktree made with `git worktree add` works too: run [`git loom init`](init.md
 
 ## One Integration Branch per Feature Branch
 
-A feature branch is woven into one integration branch at a time, so [`merge`](merge.md) refuses a branch woven into another worktree. To move it, unmerge it there first:
+A feature branch, a [foreign](merge.md#foreign-branches) one included, is woven into one integration branch at a time, so [`merge`](merge.md) refuses a branch woven into another worktree. To move it, unmerge it there first:
 
 ```bash
 cd ../repo-hotfix && git loom unmerge feature-x

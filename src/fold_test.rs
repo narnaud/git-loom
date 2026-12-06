@@ -5282,3 +5282,39 @@ fn fold_picked_hunks_refuses_an_octopus_merge_before_staging() {
     assert!(err.contains("octopus"), "{err}");
     assert_eq!(t.status_porcelain(), status_before, "{err}");
 }
+
+#[test]
+fn fold_refuses_a_synced_foreign_checkout_before_amending() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.switch_branch("theirs");
+    test_repo.write_file("mine.txt", "mine");
+    crate::git::run_git(&workdir, &["add", "mine.txt"]).unwrap();
+
+    let err = test_repo
+        .in_dir(|| {
+            super::run(
+                false,
+                false,
+                None,
+                HunkArgs::default(),
+                vec!["HEAD".to_string()],
+                vec![],
+                &crate::core::graph::Theme::dark(),
+            )
+        })
+        .unwrap_err();
+
+    assert!(
+        err.to_string().contains("Branch `theirs` is foreign"),
+        "{err:#}"
+    );
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+    let staged =
+        crate::git::run_git_stdout(&workdir, &["diff", "--cached", "--name-only"]).unwrap();
+    assert_eq!(staged.trim(), "mine.txt");
+}

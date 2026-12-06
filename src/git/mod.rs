@@ -16,8 +16,8 @@ pub use git_apply::{
     save_patch_aside,
 };
 pub use git_branch::{
-    branch_create, branch_delete, branch_force_create, branch_rename, branch_switch,
-    branch_switch_create_tracking, branch_switch_detach, branch_validate_name,
+    branch_create, branch_delete, branch_delete_at, branch_force_create, branch_rename,
+    branch_switch, branch_switch_create_tracking, branch_switch_detach, branch_validate_name,
 };
 pub use git_commit::{
     commit_amend, commit_amend_message_unverified, commit_amend_no_edit, commit_captured,

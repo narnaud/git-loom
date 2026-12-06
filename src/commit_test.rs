@@ -212,6 +212,52 @@ fn a_commit_failing_after_it_is_created_puts_back_the_staging() {
     assert!(status.contains("A  kept.txt"), "{status}");
 }
 
+/// `on-line` sits on the integration line, so the weave built once the commit
+/// exists has no section to move it to: the commit must not stay behind.
+#[test]
+fn a_commit_the_weave_cannot_move_is_taken_back_off_head() {
+    let test_repo = TestRepo::new_with_remote();
+    let before = test_repo.commit("A1", "a1.txt");
+    test_repo.create_branch("on-line");
+    test_repo.write_file("file.txt", "content");
+
+    let err = test_repo
+        .in_dir(|| {
+            run(
+                Some("on-line".to_string()),
+                Some("Message".to_string()),
+                vec!["file.txt".to_string()],
+            )
+        })
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("not found in weave graph"), "{err}");
+    assert_eq!(test_repo.head_oid(), before);
+    assert_eq!(test_repo.status_porcelain(), "A  file.txt\n");
+    assert!(test_repo.branch_exists("on-line"));
+}
+
+#[test]
+fn take_back_restores_head_and_deletes_the_created_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let before = test_repo.head_oid();
+    test_repo.write_file("file.txt", "content");
+    test_repo.stage_files(&["file.txt"]);
+    test_repo.commit_staged("Message");
+    test_repo.create_branch_at("made", &before.to_string());
+
+    super::take_back(
+        &test_repo.workdir(),
+        &before.to_string(),
+        Some(&"made".to_string()),
+    );
+
+    assert_eq!(test_repo.head_oid(), before);
+    assert_eq!(test_repo.status_porcelain(), "A  file.txt\n");
+    assert!(!test_repo.branch_exists("made"));
+}
+
 /// A failure between staging and the commit puts the set-aside work back too:
 /// which files were staged is state git keeps no second copy of.
 #[test]
@@ -1548,4 +1594,123 @@ fn loose_commit_works_over_an_octopus_merge() {
         .unwrap();
 
     assert_eq!(t.head_commit().parent_id(0).unwrap(), octopus);
+}
+
+#[test]
+fn commit_b_stacks_on_a_foreign_branch_topped_by_a_merge() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_topped_by_merge("theirs", base);
+    test_repo.create_branch_at("mine", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.write_file("mine.txt", "mine");
+
+    test_repo
+        .in_dir(|| {
+            run(
+                Some("mine".to_string()),
+                Some("Mine one".to_string()),
+                vec!["mine.txt".to_string()],
+            )
+        })
+        .unwrap();
+
+    let mine = test_repo.find_commit(test_repo.get_branch_target("mine"));
+    assert_eq!(mine.parent_id(0).unwrap(), tip);
+    assert_eq!(test_repo.get_branch_target("theirs"), tip);
+}
+
+/// `mine` sits at a merge-topped pin `theirs` moved on past: it is still
+/// woven there, so it takes the commit.
+#[test]
+fn commit_b_stacks_on_a_merge_pin_its_foreign_ref_moved_on_past() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_topped_by_merge("theirs", base);
+    test_repo.create_branch_at("mine", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+    test_repo.write_file("mine.txt", "mine");
+
+    test_repo
+        .in_dir(|| {
+            run(
+                Some("mine".to_string()),
+                Some("Mine one".to_string()),
+                vec!["mine.txt".to_string()],
+            )
+        })
+        .unwrap();
+
+    let mine = test_repo.find_commit(test_repo.get_branch_target("mine"));
+    assert_eq!(mine.parent_id(0).unwrap(), tip);
+}
+
+/// `theirs` moved on past its merged tip, which `mine` sits at: the pin is
+/// still `theirs`', so the commit goes on top of it instead of vanishing
+/// into the section nothing replays.
+#[test]
+fn commit_b_stacks_on_a_pin_its_foreign_ref_moved_on_past() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.create_branch_at("mine", &tip.to_string());
+    test_repo.switch_branch("theirs");
+    let moved = test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+    test_repo.write_file("mine.txt", "mine");
+
+    test_repo
+        .in_dir(|| {
+            run(
+                Some("mine".to_string()),
+                Some("Mine one".to_string()),
+                vec!["mine.txt".to_string()],
+            )
+        })
+        .unwrap();
+
+    let mine = test_repo.find_commit(test_repo.get_branch_target("mine"));
+    assert_eq!(mine.summary().unwrap(), Some("Mine one"));
+    assert_eq!(mine.parent_id(0).unwrap(), tip);
+    assert!(crate::core::repo::contains(&test_repo.repo, test_repo.head_oid(), mine.id()).unwrap());
+    assert_eq!(test_repo.read_file("mine.txt"), "mine");
+    assert_eq!(test_repo.get_branch_target("theirs"), moved);
+}
+
+/// HEAD on foreign `theirs`, which has an upstream like an integration
+/// branch: a loose commit would land on the colleague's branch.
+#[test]
+fn commit_refuses_a_foreign_checkout() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.switch_branch("theirs");
+    test_repo.write_file("mine.txt", "mine");
+    crate::git::run_git(&workdir, &["add", "mine.txt"]).unwrap();
+
+    let err = test_repo
+        .in_dir(|| run_integration("Mine", vec![]))
+        .unwrap_err();
+
+    assert_eq!(
+        format!("{err:#}"),
+        "Must be on an integration branch to use commit\n\
+         Use `git commit` directly on feature branches: \
+         Branch `theirs` is foreign: loom never rewrites, targets or pushes it\n\
+         Switch to an integration branch"
+    );
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+    let staged =
+        crate::git::run_git_stdout(&workdir, &["diff", "--cached", "--name-only"]).unwrap();
+    assert_eq!(staged.trim(), "mine.txt");
 }

@@ -390,6 +390,54 @@ impl TestRepo {
             .unwrap();
     }
 
+    /// Create branch `name` at `base` with one commit per message, each
+    /// writing `<message>.txt`, and switch back; returns the new tip.
+    pub fn branch_with_commits(&self, name: &str, base: git2::Oid, messages: &[&str]) -> git2::Oid {
+        let current = self.current_branch_name();
+        self.create_branch_at(name, &base.to_string());
+        self.switch_branch(name);
+        for message in messages {
+            self.commit(message, &format!("{message}.txt"));
+        }
+        let tip = self.head_oid();
+        self.switch_branch(&current);
+        tip
+    }
+
+    /// Foreign branch `theirs`: T1 published on `origin/theirs`, T2 committed
+    /// on it and woven here, then its ref moved back to T1, so nothing but the
+    /// merge holds T2. Returns `[T1, T2]`.
+    pub fn foreign_pin_ahead_of_its_ref(&self) -> [git2::Oid; 2] {
+        let workdir = self.workdir();
+        let base = self.find_remote_branch_target("origin/main");
+        let t1 = self.branch_with_commits("theirs", base, &["T1"]);
+        crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+        let current = self.current_branch_name();
+        self.switch_branch("theirs");
+        let t2 = self.commit("T2", "T2.txt");
+        self.switch_branch(&current);
+        crate::core::foreign::mark(&workdir, "theirs").unwrap();
+        self.merge_no_ff("theirs");
+        self.repo
+            .reference("refs/heads/theirs", t1, true, "test")
+            .unwrap();
+        [t1, t2]
+    }
+
+    /// Create branch `name` at `base` with commit `T1` and a merge of a side
+    /// commit `S1` on top, and switch back; returns the merge.
+    pub fn branch_topped_by_merge(&self, name: &str, base: git2::Oid) -> git2::Oid {
+        let current = self.current_branch_name();
+        let side = self.branch_with_commits("side", base, &["S1"]);
+        self.branch_with_commits(name, base, &["T1"]);
+        self.switch_branch(name);
+        self.merge_no_ff(&side.to_string());
+        let tip = self.head_oid();
+        self.switch_branch(&current);
+        crate::git::run_git(&self.workdir(), &["branch", "-q", "-D", "side"]).unwrap();
+        tip
+    }
+
     /// Hard-reset the current branch to a specific commit.
     pub fn reset_hard(&self, oid: git2::Oid) {
         let commit = self.find_commit(oid);
@@ -1153,6 +1201,7 @@ pub fn base_info() -> RepoInfo {
         branches: vec![],
         working_changes: vec![],
         context_commits: vec![],
+        foreign_owners: Default::default(),
     }
 }
 
@@ -1168,6 +1217,7 @@ pub fn status_graph_in(info: RepoInfo, cwd_prefix: &str) -> status_json::StatusG
         &stacks,
         &ids,
         cwd_prefix,
+        &Default::default(),
     )
 }
 

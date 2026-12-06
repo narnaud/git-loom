@@ -342,3 +342,139 @@ fn a_branch_picked_in_the_menu_is_not_confirmed_again() {
     let info = repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
     assert!(info.branches.is_empty());
 }
+
+#[test]
+fn unmerge_clears_the_foreign_mark() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("theirs", &base.to_string());
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T1", "t1.txt");
+    test_repo.switch_branch("integration");
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+
+    test_repo
+        .in_dir(|| super::run(Some("theirs".to_string())))
+        .unwrap();
+
+    assert!(!crate::core::foreign::is_foreign(&test_repo.repo, "theirs"));
+}
+
+/// `unmerge a-mine`, an own ref at foreign `theirs`'s tip, leaves the
+/// foreign section `y-mine` is stacked on in place.
+#[test]
+fn unmerge_refuses_an_own_ref_at_a_foreign_tip_with_an_own_stack_on_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.create_branch_at("a-mine", &theirs.to_string());
+    test_repo.branch_with_commits("y-mine", theirs, &["Y1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("y-mine");
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("a-mine".to_string())))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Branch `a-mine` has `y-mine` stacked on it\nUnmerge `y-mine` first"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert!(crate::core::foreign::is_foreign(&test_repo.repo, "theirs"));
+}
+
+/// `theirs` merged at T1, then again at T2 once its ref moved on.
+fn foreign_merged_twice() -> (TestRepo, git2::Oid) {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let first = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    let second = test_repo.branch_with_commits("scratch", first, &["T2"]);
+    test_repo
+        .repo
+        .reference("refs/heads/theirs", second, true, "test")
+        .unwrap();
+    test_repo
+        .repo
+        .find_branch("scratch", git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    test_repo.merge_no_ff("theirs");
+    (test_repo, first)
+}
+
+#[test]
+fn unmerge_of_a_foreign_branch_takes_every_merge_of_it_out() {
+    let (test_repo, first) = foreign_merged_twice();
+
+    test_repo
+        .in_dir(|| super::run(Some("theirs".to_string())))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, first).unwrap());
+    assert!(test_repo.branch_exists("theirs"));
+}
+
+/// `theirs` moved on past its merged tip: the pin is still named after it.
+#[test]
+fn unmerge_takes_out_a_foreign_branch_moved_on_past_its_merged_tip() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.switch_branch("theirs");
+    let moved = test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+
+    test_repo
+        .in_dir(|| super::run(Some("theirs".to_string())))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+    assert_eq!(test_repo.get_branch_target("theirs"), moved);
+    assert!(!crate::core::foreign::is_foreign(&test_repo.repo, "theirs"));
+}
+
+/// The ref left T2 for the published T1: unmerging would take out the only
+/// thing holding T2, until the ref holds it again.
+#[test]
+fn unmerge_of_a_foreign_branch_is_refused_while_its_pin_holds_more_than_its_ref() {
+    let test_repo = TestRepo::new_with_remote();
+    let [_, t2] = test_repo.foreign_pin_ahead_of_its_ref();
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("theirs".to_string())))
+        .unwrap_err()
+        .to_string();
+
+    let short = crate::git::short_hash(&t2.to_string()).to_string();
+    assert!(
+        err.starts_with(&format!(
+            "Foreign branch `theirs`'s merged tip {short} holds 1 commit no remote branch holds"
+        )),
+        "{err}"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert!(crate::core::foreign::is_foreign(&test_repo.repo, "theirs"));
+
+    crate::git::run_git(
+        &test_repo.workdir(),
+        &["branch", "-f", "theirs", &t2.to_string()],
+    )
+    .unwrap();
+    test_repo
+        .in_dir(|| super::run(Some("theirs".to_string())))
+        .unwrap();
+    assert!(!crate::core::repo::contains(&test_repo.repo, test_repo.head_oid(), t2).unwrap());
+    assert_eq!(test_repo.get_branch_target("theirs"), t2);
+}

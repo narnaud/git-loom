@@ -2186,3 +2186,1209 @@ fn update_refuses_a_branch_whose_remote_is_gone() {
         "`origin/feature-a` is gone: the remote no longer has it"
     );
 }
+
+// ── Own branches stacked on a foreign branch (Spec 025) ────────────────
+
+/// `own` (O1) stacked on foreign `theirs` (T1), merged once at `own`;
+/// `theirs` tracks `origin/theirs`, at T1.
+fn stacked_on_foreign() -> (TestRepo, git2::Oid) {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("theirs", &base.to_string());
+    test_repo.switch_branch("theirs");
+    let theirs_tip = test_repo.commit("T1", "t1.txt");
+    test_repo
+        .repo
+        .reference("refs/remotes/origin/theirs", theirs_tip, true, "test")
+        .unwrap();
+    test_repo.set_config("branch.theirs.remote", "origin");
+    test_repo.set_config("branch.theirs.merge", "refs/heads/theirs");
+    test_repo.create_branch("own");
+    test_repo.switch_branch("own");
+    test_repo.commit("O1", "o1.txt");
+    test_repo.switch_branch("integration");
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("own");
+    (test_repo, theirs_tip)
+}
+
+#[test]
+fn refresh_moves_an_own_stack_onto_the_new_foreign_tip() {
+    let (test_repo, theirs_tip) = stacked_on_foreign();
+    let repo = &test_repo.repo;
+    let tree = repo.find_commit(theirs_tip).unwrap().tree().unwrap();
+    let sig = Signature::now("Test", "test@test.com").unwrap();
+    let parent = repo.find_commit(theirs_tip).unwrap();
+    let new_tip = repo
+        .commit(None, &sig, &sig, "T2", &tree, &[&parent])
+        .unwrap();
+    repo.reference("refs/remotes/origin/theirs", new_tip, true, "test")
+        .unwrap();
+    let upstream = test_repo.find_remote_branch_target("origin/main");
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, upstream).unwrap();
+
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].old, theirs_tip.to_string());
+    assert_eq!(moves[0].new, new_tip.to_string());
+    let todo = graph.to_todo();
+    assert!(todo.contains(&format!("reset {new_tip}\npick")), "{todo}");
+    assert!(!todo.contains("refs/heads/theirs"), "{todo}");
+}
+
+#[test]
+fn refresh_moves_an_own_stack_to_onto_when_the_foreign_remote_is_gone() {
+    let (test_repo, theirs_tip) = stacked_on_foreign();
+    let repo = &test_repo.repo;
+    repo.find_reference("refs/remotes/origin/theirs")
+        .unwrap()
+        .delete()
+        .unwrap();
+    let upstream = test_repo.find_remote_branch_target("origin/main");
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, upstream).unwrap();
+
+    assert!(moves.is_empty());
+    let todo = graph.to_todo();
+    assert!(todo.contains("reset onto\npick"), "{todo}");
+    assert!(!todo.contains(&theirs_tip.to_string()), "{todo}");
+    assert!(todo.contains("Merge branch 'own'"), "{todo}");
+}
+
+#[test]
+fn filtering_a_landed_foreign_branch_moves_the_own_stack_to_onto() {
+    let (test_repo, theirs_tip) = stacked_on_foreign();
+    let repo = &test_repo.repo;
+    // The upstream took the foreign branch as is.
+    repo.reference("refs/remotes/origin/main", theirs_tip, true, "test")
+        .unwrap();
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let emptied = graph
+        .filter_upstream_commits(repo, &test_repo.workdir(), theirs_tip)
+        .unwrap();
+
+    assert_eq!(emptied, vec!["theirs".to_string()]);
+    let todo = graph.to_todo();
+    assert!(todo.contains("reset onto\npick"), "{todo}");
+    assert!(todo.contains("update-ref refs/heads/own"), "{todo}");
+}
+
+#[test]
+fn foreign_remotes_lists_each_remote_not_yet_fetched_once() {
+    let test_repo = TestRepo::new_with_remote();
+    for (name, remote, foreign) in [
+        ("a", "colleague", true),
+        ("b", "colleague", true),
+        ("c", "origin", true),
+        ("d", ".", true),
+        ("own", "other", false),
+    ] {
+        test_repo.create_branch(name);
+        test_repo.set_config(&format!("branch.{name}.remote"), remote);
+        test_repo.set_config(
+            &format!("branch.{name}.merge"),
+            &format!("refs/heads/{name}"),
+        );
+        if foreign {
+            crate::core::foreign::mark(&test_repo.workdir(), name).unwrap();
+        }
+    }
+
+    assert_eq!(
+        super::foreign_remotes(&test_repo.repo, &["origin"]),
+        vec!["colleague".to_string()]
+    );
+}
+
+/// A co-located own ref follows the foreign tip, so it stays in the weave
+/// and `commit -b` can still target it.
+#[test]
+fn refresh_moves_an_own_ref_co_located_with_the_foreign_tip() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("theirs", &base.to_string());
+    test_repo.switch_branch("theirs");
+    let theirs_tip = test_repo.commit("T1", "t1.txt");
+    let new_tip = test_repo.commit("T2", "t2.txt");
+    test_repo
+        .repo
+        .reference("refs/heads/theirs", theirs_tip, true, "test")
+        .unwrap();
+    test_repo
+        .repo
+        .reference("refs/remotes/origin/theirs", new_tip, true, "test")
+        .unwrap();
+    test_repo.set_config("branch.theirs.remote", "origin");
+    test_repo.set_config("branch.theirs.merge", "refs/heads/theirs");
+    test_repo.switch_branch("integration");
+    test_repo.create_branch_at("mine", &theirs_tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, base).unwrap();
+
+    assert_eq!(moves.len(), 1);
+    let todo = graph.to_todo();
+    assert!(
+        todo.contains(&format!("reset {new_tip}\nupdate-ref refs/heads/mine\n")),
+        "{todo}"
+    );
+    assert!(!todo.contains("refs/heads/theirs"), "{todo}");
+}
+
+/// The colleague's amended branch lands while the local foreign ref holds a
+/// commit of its own: the section goes as merged, and `update -y` keeps the
+/// ref holding the only copy of that commit.
+#[test]
+fn update_keeps_a_foreign_ref_whose_local_tip_did_not_land() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("theirs", &base.to_string());
+    test_repo.switch_branch("theirs");
+    let published = test_repo.commit("T1", "t1.txt");
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    let local = test_repo.commit("Local only", "local.txt");
+    test_repo.switch_branch("integration");
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    // The colleague amends T1 and lands it; the remote branch stays.
+    let repo = &test_repo.repo;
+    let sig = Signature::now("Colleague", "c@test.com").unwrap();
+    let amended = repo
+        .commit(
+            None,
+            &sig,
+            &sig,
+            "T1 amended",
+            &repo.find_commit(published).unwrap().tree().unwrap(),
+            &[&repo.find_commit(base).unwrap()],
+        )
+        .unwrap();
+    let refspec = |dst: &str| format!("{amended}:refs/heads/{dst}");
+    crate::git::run_git(
+        &workdir,
+        &[
+            "push",
+            "-q",
+            "-f",
+            "origin",
+            &refspec("theirs"),
+            &refspec("main"),
+        ],
+    )
+    .unwrap();
+
+    let result = test_repo.in_dir(|| super::run(None, true));
+
+    assert!(result.is_ok(), "update failed: {:?}", result.err());
+    assert_eq!(test_repo.get_branch_target("theirs"), local);
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, local).unwrap());
+}
+
+/// `theirs` (T1, T2) woven at `woven`, its ref at `local` and its remote
+/// branch at `remote`.
+fn foreign_at(woven: usize, local: usize, remote: usize) -> (TestRepo, Vec<git2::Oid>) {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("theirs", &base.to_string());
+    test_repo.switch_branch("theirs");
+    let tips = vec![
+        base,
+        test_repo.commit("T1", "t1.txt"),
+        test_repo.commit("T2", "t2.txt"),
+    ];
+    test_repo.set_config("branch.theirs.remote", "origin");
+    test_repo.set_config("branch.theirs.merge", "refs/heads/theirs");
+    test_repo.switch_branch("integration");
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    let repo = &test_repo.repo;
+    repo.reference("refs/heads/theirs", tips[woven], true, "test")
+        .unwrap();
+    test_repo.merge_no_ff("theirs");
+    repo.reference("refs/heads/theirs", tips[local], true, "test")
+        .unwrap();
+    repo.reference("refs/remotes/origin/theirs", tips[remote], true, "test")
+        .unwrap();
+    (test_repo, tips)
+}
+
+/// A ref the post-rebase move skipped catches up on a later update, with the
+/// remote at the woven tip.
+#[test]
+fn refresh_fast_forwards_a_foreign_ref_left_behind() {
+    let (test_repo, tips) = foreign_at(2, 1, 2);
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].old, tips[1].to_string());
+    assert_eq!(moves[0].new, tips[2].to_string());
+}
+
+/// A ref left behind follows a remote that moved on too, from where it is.
+#[test]
+fn refresh_moves_a_foreign_ref_left_behind_from_where_it_is() {
+    let (test_repo, tips) = foreign_at(1, 0, 2);
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].old, tips[0].to_string());
+    assert_eq!(moves[0].new, tips[2].to_string());
+}
+
+/// A local foreign ref ahead of its remote branch is never rewound to it, so
+/// its own commit stays in the integration branch.
+#[test]
+fn refresh_keeps_a_foreign_branch_ahead_of_its_remote() {
+    let (test_repo, tips) = foreign_at(2, 2, 1);
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert!(moves.is_empty());
+    assert_eq!(graph.branch_sections[0].pinned_tip, Some(tips[2]));
+}
+
+/// A foreign ref checked out in a linked worktree keeps its merged tip
+/// pinned through a remote force-push, so no weave replays the colleague's
+/// commits.
+#[test]
+fn refresh_leaves_a_foreign_branch_checked_out_elsewhere_pinned() {
+    let (test_repo, tips) = foreign_at(1, 1, 2);
+    test_repo.add_worktree("wt-theirs", &["theirs"]);
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert!(moves.is_empty());
+    assert_eq!(graph.branch_sections[0].pinned_tip, Some(tips[1]));
+}
+
+/// A pruned remote branch does not take the merge of a foreign branch
+/// checked out elsewhere out of the weave either.
+#[test]
+fn refresh_leaves_a_gone_foreign_branch_checked_out_elsewhere_pinned() {
+    let (test_repo, tips) = foreign_at(1, 1, 1);
+    test_repo
+        .repo
+        .find_reference("refs/remotes/origin/theirs")
+        .unwrap()
+        .delete()
+        .unwrap();
+    test_repo.add_worktree("wt-theirs", &["theirs"]);
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert!(moves.is_empty());
+    assert_eq!(graph.branch_sections[0].pinned_tip, Some(tips[1]));
+    assert!(graph.to_todo().contains("Merge branch 'theirs'"));
+}
+
+/// Woven at T2 with its ref moved back to T1, a gone foreign branch keeps
+/// its merge: T2 would be lost with it.
+#[test]
+fn refresh_keeps_a_gone_pin_nothing_else_reaches() {
+    let (test_repo, tips) = foreign_at(2, 1, 2);
+    test_repo
+        .repo
+        .find_reference("refs/remotes/origin/theirs")
+        .unwrap()
+        .delete()
+        .unwrap();
+    let repo = &test_repo.repo;
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert!(moves.is_empty());
+    assert_eq!(graph.branch_sections[0].pinned_tip, Some(tips[2]));
+    assert!(graph.to_todo().contains("Merge branch 'theirs'"));
+}
+
+/// The same, end to end: the fetch prunes the remote branch.
+#[test]
+fn update_keeps_a_gone_pin_nothing_else_reaches() {
+    let (test_repo, tips) = foreign_at(2, 1, 2);
+
+    test_repo.in_dir(|| super::run(None, true)).unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(crate::core::repo::contains(&test_repo.repo, head, tips[2]).unwrap());
+    assert_eq!(test_repo.get_branch_target("theirs"), tips[1]);
+}
+
+/// The colleague merged the upstream, which already holds T1, into their
+/// branch: the new tip M adds no commit of its own, and the own ref at T1
+/// still follows it.
+///
+/// ```text
+///   M      origin/theirs
+///   |\
+///   | U    upstream
+///   |/
+///   T1     theirs, mine
+/// ```
+#[test]
+fn refresh_moves_an_own_ref_co_located_with_the_foreign_tip_to_a_merge_only_tip() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("theirs", &base.to_string());
+    test_repo.switch_branch("theirs");
+    let theirs_tip = test_repo.commit("T1", "t1.txt");
+    test_repo.set_config("branch.theirs.remote", "origin");
+    test_repo.set_config("branch.theirs.merge", "refs/heads/theirs");
+    test_repo.switch_branch("integration");
+    test_repo.create_branch_at("mine", &theirs_tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    let repo = &test_repo.repo;
+    let sig = Signature::now("Colleague", "c@test.com").unwrap();
+    let t1 = repo.find_commit(theirs_tip).unwrap();
+    let tree = t1.tree().unwrap();
+    let upstream = repo.commit(None, &sig, &sig, "U", &tree, &[&t1]).unwrap();
+    let u = repo.find_commit(upstream).unwrap();
+    let merge = repo
+        .commit(None, &sig, &sig, "M", &tree, &[&t1, &u])
+        .unwrap();
+    repo.reference("refs/remotes/origin/theirs", merge, true, "test")
+        .unwrap();
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let moves = super::refresh_foreign(repo, &mut graph, upstream).unwrap();
+
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].new, merge.to_string());
+    let todo = graph.to_todo();
+    assert!(
+        todo.contains(&format!("reset {merge}\nupdate-ref refs/heads/mine\n")),
+        "{todo}"
+    );
+}
+
+/// Refused before its upstream is looked at, which a local-only foreign
+/// branch lacks, or anything is fetched.
+#[test]
+fn update_of_a_foreign_branch_is_refused_first() {
+    let t = TestRepo::new_with_remote();
+    t.create_branch("theirs");
+    crate::core::foreign::mark(&t.workdir(), "theirs").unwrap();
+
+    assert_eq!(
+        update_error(&t, "theirs"),
+        "Branch `theirs` is foreign: `loom update` follows its remote branch by itself"
+    );
+}
+
+#[test]
+fn refresh_refuses_a_foreign_remote_built_on_a_woven_own_branch() {
+    let (test_repo, tips) = foreign_at(1, 1, 1);
+    test_repo.switch_branch("theirs");
+    test_repo.create_branch("mine");
+    test_repo.switch_branch("mine");
+    let own = test_repo.commit("A", "a.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("mine");
+    let repo = &test_repo.repo;
+    let sig = Signature::now("Colleague", "c@test.com").unwrap();
+    let built_on_own = repo
+        .commit(
+            None,
+            &sig,
+            &sig,
+            "T3",
+            &repo.find_commit(own).unwrap().tree().unwrap(),
+            &[&repo.find_commit(own).unwrap()],
+        )
+        .unwrap();
+    repo.reference("refs/remotes/origin/theirs", built_on_own, true, "test")
+        .unwrap();
+
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let err = super::refresh_foreign(repo, &mut graph, tips[0])
+        .err()
+        .unwrap();
+
+    assert_eq!(
+        err.to_string(),
+        "Foreign branch `theirs` is built on branch `mine`, which loom does not support"
+    );
+}
+
+/// A colleague building on the own branch stacked on theirs is refused: the
+/// own commit never counts as foreign, nor does the own ref move to their tip.
+#[test]
+fn update_refuses_a_foreign_remote_built_on_the_own_branch_stacked_on_it() {
+    let (test_repo, theirs_tip) = stacked_on_foreign();
+    let workdir = test_repo.workdir();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "theirs"]).unwrap();
+    let own = test_repo.get_branch_target("own");
+    let repo = &test_repo.repo;
+    let sig = Signature::now("Colleague", "c@test.com").unwrap();
+    let built_on_own = repo
+        .commit(
+            None,
+            &sig,
+            &sig,
+            "T2",
+            &repo.find_commit(own).unwrap().tree().unwrap(),
+            &[&repo.find_commit(own).unwrap()],
+        )
+        .unwrap();
+    let refspec = format!("{built_on_own}:refs/heads/theirs");
+    crate::git::run_git(&workdir, &["push", "-q", "-f", "origin", &refspec]).unwrap();
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(None, true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Foreign branch `theirs` is built on branch `own`, which loom does not support"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("own"), own);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs_tip);
+}
+
+/// A commit on `parent` writing `<message>.txt`, on no branch.
+fn commit_on(repo: &Repository, parent: git2::Oid, message: &str) -> git2::Oid {
+    let sig = Signature::now("Colleague", "c@test.com").unwrap();
+    let parent = repo.find_commit(parent).unwrap();
+    let blob = repo.blob(message.as_bytes()).unwrap();
+    let mut tree = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    tree.insert(format!("{message}.txt"), blob, 0o100644)
+        .unwrap();
+    let tree = repo.find_tree(tree.write().unwrap()).unwrap();
+    repo.commit(None, &sig, &sig, message, &tree, &[&parent])
+        .unwrap()
+}
+
+/// Force `origin`'s `branch` to `oid` as a colleague's push would: this
+/// clone's remote-tracking ref stays until the next fetch.
+fn force_remote(test_repo: &TestRepo, branch: &str, oid: git2::Oid) {
+    let tracking = format!("refs/remotes/origin/{branch}");
+    let before = test_repo.repo.refname_to_id(&tracking).ok();
+    let refspec = format!("{oid}:refs/heads/{branch}");
+    crate::git::run_git(
+        &test_repo.workdir(),
+        &["push", "-q", "-f", "origin", &refspec],
+    )
+    .unwrap();
+    if let Some(before) = before {
+        test_repo
+            .repo
+            .reference(&tracking, before, true, "test")
+            .unwrap();
+    }
+}
+
+/// A divergent force-push never moves the ref off an unpublished commit, which
+/// only the reflog would hold then.
+#[test]
+fn update_keeps_a_foreign_branch_with_unpublished_commits_pinned() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let published = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    let local = commit_on(&test_repo.repo, published, "Local only");
+    test_repo
+        .repo
+        .reference("refs/heads/theirs", local, true, "test")
+        .unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    force_remote(
+        &test_repo,
+        "theirs",
+        commit_on(&test_repo.repo, base, "T1 again"),
+    );
+
+    test_repo.in_dir(|| super::run(None, true)).unwrap();
+
+    assert_eq!(test_repo.get_branch_target("theirs"), local);
+    assert!(crate::core::repo::contains(&test_repo.repo, test_repo.head_oid(), local).unwrap());
+}
+
+/// `lower` stacked on `theirs`, `upper` on `lower`; the colleague's remote
+/// branch takes `lower` in. The own refs never move to the colleague's tip.
+#[test]
+fn update_refuses_a_foreign_remote_taking_a_lower_own_layer() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    let lower = test_repo.branch_with_commits("lower", theirs, &["L1"]);
+    let upper = test_repo.branch_with_commits("upper", lower, &["U1"]);
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("upper");
+    force_remote(
+        &test_repo,
+        "theirs",
+        commit_on(&test_repo.repo, lower, "T2"),
+    );
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(None, true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Foreign branch `theirs` is built on branch `lower`, which loom does not support"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("lower"), lower);
+    assert_eq!(test_repo.get_branch_target("upper"), upper);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+}
+
+/// `mine` (O1) stacked on foreign `theirs` (T1), both published; the
+/// colleague then replaces T1 with T1'.
+fn own_published_on_replaced_foreign() -> (TestRepo, git2::Oid, git2::Oid, git2::Oid) {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    let mine = test_repo.branch_with_commits("mine", theirs, &["O1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs", "mine"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("mine");
+    let replaced = commit_on(&test_repo.repo, base, "T1 amended");
+    force_remote(&test_repo, "theirs", replaced);
+    (test_repo, theirs, mine, replaced)
+}
+
+/// `update mine` never picks the stale T1 its remote holds onto T1'.
+#[test]
+fn update_refuses_an_own_remote_not_stacked_on_the_refreshed_foreign_tip() {
+    let (test_repo, theirs, mine, _) = own_published_on_replaced_foreign();
+    force_remote(&test_repo, "mine", commit_on(&test_repo.repo, mine, "O2"));
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot update `mine`: `origin/mine` is not stacked on foreign branch `theirs`'s tip"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+}
+
+#[test]
+fn update_takes_an_own_remote_stacked_on_the_refreshed_foreign_tip() {
+    let (test_repo, _, _, replaced) = own_published_on_replaced_foreign();
+    let rebased = commit_on(&test_repo.repo, replaced, "O1 rebased");
+    force_remote(&test_repo, "mine", rebased);
+
+    test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true))
+        .unwrap();
+
+    let mine = test_repo.find_commit(test_repo.get_branch_target("mine"));
+    assert_eq!(mine.summary().unwrap(), Some("O1 rebased"));
+    assert_eq!(mine.parent_id(0).unwrap(), replaced);
+    assert_eq!(test_repo.get_branch_target("theirs"), replaced);
+}
+
+/// `mine` and `origin/mine` agree at O1, on T1, which the colleague replaced:
+/// the remote lacks the tip `mine` would be rebased onto.
+#[test]
+fn update_refuses_a_synced_own_branch_whose_foreign_tip_moved() {
+    let (test_repo, theirs, mine, _) = own_published_on_replaced_foreign();
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot update `mine`: `origin/mine` is not stacked on foreign branch `theirs`'s tip"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("mine"), mine);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+}
+
+/// `mine`, made with `branch --on theirs`, has no commit; its remote got M1
+/// on the foreign tip from another clone. `mine` is stacked on `theirs`.
+#[test]
+fn update_gives_an_own_ref_at_a_foreign_tip_its_remote_commits() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.create_branch_at("mine", &theirs.to_string());
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs", "mine"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    force_remote(&test_repo, "mine", commit_on(&test_repo.repo, theirs, "M1"));
+
+    test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true))
+        .unwrap();
+
+    let mine = test_repo.find_commit(test_repo.get_branch_target("mine"));
+    assert_eq!(mine.summary().unwrap(), Some("M1"));
+    assert_eq!(mine.parent_id(0).unwrap(), theirs);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+    let head = test_repo.head_commit();
+    assert_eq!(head.parent_id(1).unwrap(), mine.id());
+}
+
+/// An update state with one foreign move planned, saved as a crash before
+/// the rebase started would leave it.
+fn update_state_with_a_move(test_repo: &TestRepo, old: git2::Oid, new: git2::Oid) {
+    let state = crate::core::transaction::LoomState {
+        command: crate::core::transaction::Resumable::Update,
+        rollback: Default::default(),
+        context: serde_json::json!({
+            "branch_name": "integration",
+            "upstream_name": "origin/main",
+            "skip_confirm": true,
+            "head_log_len": test_repo.repo.reflog("HEAD").unwrap().len(),
+            "foreign_moves": [{"name": "theirs", "old": old.to_string(), "new": new.to_string()}],
+        }),
+        protect: Vec::new(),
+        targets: Vec::new(),
+        skipped_fixups: Vec::new(),
+    };
+    crate::core::transaction::save(test_repo.repo.path(), &state).unwrap();
+}
+
+/// An update killed between saving its state and starting git, woven at
+/// `woven`, its planned move T1 to T2: `loom continue` finishes nothing,
+/// and keeps the state for `loom abort`.
+fn continue_after_an_update_that_never_rebased(woven: usize) {
+    let (test_repo, tips) = foreign_at(woven, 1, 2);
+    update_state_with_a_move(&test_repo, tips[1], tips[2]);
+
+    let err = crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path())
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "The update has not landed\nRun `loom abort`, then `loom update` again"
+    );
+    assert_eq!(test_repo.get_branch_target("theirs"), tips[1]);
+    let state = crate::core::transaction::load(test_repo.repo.path()).unwrap();
+    assert!(state.is_some());
+    crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+    assert_eq!(test_repo.get_branch_target("theirs"), tips[1]);
+}
+
+#[test]
+fn continue_after_an_update_that_never_rebased_moves_no_foreign_ref() {
+    continue_after_an_update_that_never_rebased(1);
+}
+
+/// HEAD already holds the planned tip, through the woven T2, so reaching it
+/// is no evidence the rebase ran.
+#[test]
+fn continue_after_an_update_that_never_rebased_ignores_a_tip_head_holds() {
+    continue_after_an_update_that_never_rebased(2);
+}
+
+/// Run the integration branch's own rebase, stopped at a `break` and
+/// continued, as an update's rebase finishing by hand: every merge replays
+/// as is, so it ends at the tip it started from.
+fn rebase_back_to_the_same_tip(test_repo: &TestRepo, onto: &str) {
+    let workdir = test_repo.workdir();
+    crate::git::run_git(
+        &workdir,
+        &[
+            "-c",
+            "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f",
+            "rebase",
+            "-i",
+            "--rebase-merges",
+            onto,
+        ],
+    )
+    .unwrap();
+    assert!(crate::git::rebase_is_in_progress(test_repo.repo.path()));
+    crate::git::run_git(&workdir, &["rebase", "--continue"]).unwrap();
+}
+
+/// An update killed after its rebase landed cannot be aborted: nothing is
+/// left to restore it from. It finished where it started, so the tip is no
+/// evidence it ran.
+#[test]
+fn abort_refuses_an_update_whose_rebase_landed() {
+    let (test_repo, tips) = foreign_at(1, 1, 2);
+    update_state_with_a_move(&test_repo, tips[1], tips[2]);
+    let head = test_repo.head_oid();
+    rebase_back_to_the_same_tip(&test_repo, "origin/main");
+    assert_eq!(test_repo.head_oid(), head);
+
+    let err = crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path())
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("The update has already landed"), "{err}");
+    assert!(
+        crate::core::transaction::load(test_repo.repo.path())
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// The converse: `loom continue` finishes an update whose rebase ended at
+/// the tip it started from.
+#[test]
+fn continue_finishes_an_update_whose_rebase_landed_at_the_same_tip() {
+    let (test_repo, tips) = foreign_at(1, 1, 1);
+    update_state_with_a_move(&test_repo, tips[0], tips[1]);
+    rebase_back_to_the_same_tip(&test_repo, "origin/main");
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(
+        crate::core::transaction::load(test_repo.repo.path())
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// `update_keeps_staging_across_continue`'s conflict: `Local` replays onto
+/// an upstream edit of the same file.
+fn conflicting_update() -> TestRepo {
+    let t = TestRepo::new_with_remote();
+    t.write_file("shared.txt", "local\n");
+    t.stage_files(&["shared.txt"]);
+    t.commit_staged("Local");
+    let remote = git2::Repository::open_bare(t.remote_path().unwrap()).unwrap();
+    let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+    let parent = remote
+        .find_branch("main", git2::BranchType::Local)
+        .unwrap()
+        .get()
+        .peel_to_commit()
+        .unwrap();
+    let blob = remote.blob(b"upstream\n").unwrap();
+    let mut builder = remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert("shared.txt", blob, 0o100644).unwrap();
+    let tree = remote.find_tree(builder.write().unwrap()).unwrap();
+    remote
+        .commit(
+            Some("refs/heads/main"),
+            &sig,
+            &sig,
+            "Upstream",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+    t.in_dir(|| crate::update::run(None, true)).unwrap();
+    assert!(crate::git::rebase_is_in_progress(t.repo.path()));
+    t
+}
+
+/// The user gave up with `git rebase --abort` and committed: the tip moved,
+/// but no rebase landed. `loom continue` finishes nothing, and `loom abort`
+/// still ends the update.
+#[test]
+fn an_update_aborted_by_hand_then_committed_on_has_not_landed() {
+    let t = conflicting_update();
+    let workdir = t.workdir();
+    crate::git::run_git(&workdir, &["rebase", "--abort"]).unwrap();
+    t.commit("After giving up", "after.txt");
+
+    let err = crate::resume::continue_cmd(&workdir, t.repo.path())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        err,
+        "The update has not landed\nRun `loom abort`, then `loom update` again"
+    );
+
+    crate::resume::abort_cmd(&workdir, t.repo.path()).unwrap();
+    assert!(
+        crate::core::transaction::load(t.repo.path())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(t.get_subject(0), "After giving up");
+}
+
+/// An update aborted by hand, then a rebase of the user's own that
+/// finished: the first rebase after the save is the update's, and it was
+/// aborted.
+#[test]
+fn a_rebase_after_an_update_aborted_by_hand_is_not_the_update() {
+    let t = conflicting_update();
+    let workdir = t.workdir();
+    crate::git::run_git(&workdir, &["rebase", "--abort"]).unwrap();
+    rebase_back_to_the_same_tip(&t, "HEAD~1");
+
+    let err = crate::resume::continue_cmd(&workdir, t.repo.path())
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("The update has not landed"), "{err}");
+}
+
+/// `theirs` (T1) published and woven, `mine` at its tip; then the remote
+/// branch is deleted.
+fn foreign_gone(test_repo: &TestRepo) -> git2::Oid {
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "--delete", "theirs"]).unwrap();
+    theirs
+}
+
+/// T2, committed on `theirs` here, is on no remote branch: removing the gone
+/// branch would lose it.
+#[test]
+fn update_keeps_a_gone_foreign_branch_holding_an_unpublished_commit() {
+    let test_repo = TestRepo::new_with_remote();
+    let theirs = foreign_gone(&test_repo);
+    test_repo.switch_branch("theirs");
+    let local = test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+
+    test_repo.in_dir(|| super::run(None, true)).unwrap();
+
+    assert_eq!(test_repo.get_branch_target("theirs"), local);
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, theirs).unwrap());
+}
+
+/// `mine` at the gone foreign tip owns none of its commits: it goes back to
+/// the base with the section, as `drop theirs` puts it.
+#[test]
+fn update_parks_an_own_ref_at_a_gone_foreign_tip_at_the_base() {
+    let test_repo = TestRepo::new_with_remote();
+    let theirs = foreign_gone(&test_repo);
+    test_repo.create_branch_at("mine", &theirs.to_string());
+
+    test_repo.in_dir(|| super::run(None, true)).unwrap();
+
+    let mine = test_repo.get_branch_target("mine");
+    assert_eq!(mine, test_repo.find_remote_branch_target("origin/main"));
+    let head = test_repo.head_oid();
+    assert!(crate::core::repo::contains(&test_repo.repo, head, mine).unwrap());
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, theirs).unwrap());
+}
+
+/// Foreign `a` and `b` at T1, each published to its own remote branch.
+fn two_foreign_at_one_tip(test_repo: &TestRepo) -> git2::Oid {
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("a", base, &["T1"]);
+    test_repo.create_branch_at("b", &tip.to_string());
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "a", "b"]).unwrap();
+    crate::core::foreign::mark(&workdir, "a").unwrap();
+    crate::core::foreign::mark(&workdir, "b").unwrap();
+    test_repo.merge_no_ff("a");
+    tip
+}
+
+/// `a`'s remote branch went, `b`'s holds T1 still: the pin stays for `b`.
+#[test]
+fn update_keeps_a_shared_pin_while_another_ref_holds_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let tip = two_foreign_at_one_tip(&test_repo);
+    let workdir = test_repo.workdir();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "--delete", "a"]).unwrap();
+
+    test_repo.in_dir(|| super::run(None, true)).unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+    assert_eq!(test_repo.get_branch_target("b"), tip);
+}
+
+/// `a`'s remote branch moved on, `b`'s stayed at T1: one pin cannot follow
+/// both.
+#[test]
+fn update_refuses_a_shared_pin_whose_remote_branches_go_different_ways() {
+    let test_repo = TestRepo::new_with_remote();
+    let tip = two_foreign_at_one_tip(&test_repo);
+    force_remote(&test_repo, "a", commit_on(&test_repo.repo, tip, "T2"));
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(None, true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot update: foreign branches `a` and `b` share a tip, \
+         and their remote branches went different ways\n\
+         Drop one of them first (`loom drop b`)"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("a"), tip);
+}
+
+/// `mine` is woven on its own; its remote was rebased onto the colleague's
+/// replaced T1', which the refresh pins here: T1' is never taken as `mine`'s.
+#[test]
+fn update_refuses_an_own_remote_holding_the_refreshed_foreign_tip() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.branch_with_commits("mine", base, &["O1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs", "mine"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.merge_no_ff("mine");
+    let replaced = commit_on(&test_repo.repo, base, "T1 amended");
+    force_remote(&test_repo, "theirs", replaced);
+    force_remote(
+        &test_repo,
+        "mine",
+        commit_on(&test_repo.repo, replaced, "O1 rebased"),
+    );
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot update `mine`: `origin/mine` holds commits of foreign branch `theirs`"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+/// `gone` moved to a new commit while the removal question was open: it
+/// keeps it, and `done`, still where it was vetted, goes with its config.
+#[test]
+fn removal_skips_a_branch_that_moved_after_it_was_vetted() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let vetted = test_repo.branch_with_commits("gone", base, &["G1"]);
+    let moved = test_repo.branch_with_commits("scratch", vetted, &["G2"]);
+    test_repo
+        .repo
+        .reference("refs/heads/gone", moved, true, "test")
+        .unwrap();
+    let done = test_repo.branch_with_commits("done", base, &["D1"]);
+    test_repo.set_config("branch.done.remote", "origin");
+    let (gone_name, done_name) = ("gone".to_string(), "done".to_string());
+
+    super::remove_branches(
+        &test_repo.workdir(),
+        &test_repo.repo,
+        &[(&gone_name, vetted), (&done_name, done)],
+    );
+
+    assert_eq!(test_repo.get_branch_target("gone"), moved);
+    assert!(!test_repo.branch_exists("done"));
+    let config = test_repo.repo.config().unwrap().snapshot().unwrap();
+    assert!(config.get_string("branch.done.remote").is_err());
+}
+
+/// Run `work` in `test_repo` as the TUI would, every prompt dismissed: the
+/// warnings it gave, and its result.
+fn warnings_of<R: Send>(test_repo: &TestRepo, work: impl FnOnce() -> R + Send) -> (Vec<String>, R) {
+    use crate::core::ui::{self, Request};
+
+    test_repo.in_dir(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                ui::install(tx, ui::test_words);
+                let result = work();
+                ui::uninstall();
+                result
+            });
+            let mut warnings = Vec::new();
+            for request in rx {
+                match request {
+                    Request::Prompt { reply, .. } => {
+                        let _ = reply.send(None);
+                    }
+                    Request::Message {
+                        level: ui::Level::Warn,
+                        text,
+                    } => warnings.push(text),
+                    _ => {}
+                }
+            }
+            (warnings, worker.join().unwrap())
+        })
+    })
+}
+
+/// A commit on `parent` that no ref holds.
+fn loose_commit(repo: &git2::Repository, parent: git2::Oid, message: &str) -> git2::Oid {
+    let parent = repo.find_commit(parent).unwrap();
+    let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+    repo.commit(
+        None,
+        &sig,
+        &sig,
+        message,
+        &parent.tree().unwrap(),
+        &[&parent],
+    )
+    .unwrap()
+}
+
+/// Woven at T2, its ref moved back to the published T1, whose remote branch
+/// then moves on to T3 beside T2: following it would lose T2.
+#[test]
+fn refresh_keeps_a_pin_its_ref_moved_back_from_when_the_remote_moves_on() {
+    let (test_repo, tips) = foreign_at(2, 1, 1);
+    let repo = &test_repo.repo;
+    let mut graph = crate::core::weave::Weave::from_repo(repo).unwrap();
+    let t3 = loose_commit(repo, tips[1], "T3");
+    repo.reference("refs/remotes/origin/theirs", t3, true, "test")
+        .unwrap();
+
+    let moves = super::refresh_foreign(repo, &mut graph, tips[0]).unwrap();
+
+    assert!(moves.is_empty());
+    assert_eq!(graph.branch_sections[0].pinned_tip, Some(tips[2]));
+}
+
+/// The same, end to end: the colleague pushed T3 on T1.
+#[test]
+fn update_keeps_a_pin_its_ref_moved_back_from_when_the_remote_moves_on() {
+    let test_repo = TestRepo::new_with_remote();
+    let [t1, t2] = test_repo.foreign_pin_ahead_of_its_ref();
+    let t3 = test_repo.branch_with_commits("their-next", t1, &["T3"]);
+    let workdir = test_repo.workdir();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "their-next:theirs"]).unwrap();
+    test_repo.delete_branch("their-next");
+
+    let (warnings, result) = warnings_of(&test_repo, || super::run(None, true));
+
+    result.unwrap();
+    let short = crate::git::short_hash(&t2.to_string()).to_string();
+    assert!(
+        warnings.contains(&format!(
+            "Nothing but `integration` holds foreign branch `theirs`'s merged tip {short}; kept it merged"
+        )),
+        "{warnings:?}"
+    );
+    let head = test_repo.head_oid();
+    assert!(crate::core::repo::contains(&test_repo.repo, head, t2).unwrap());
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, t3).unwrap());
+    assert_eq!(test_repo.get_branch_target("theirs"), t1);
+}
+
+/// A planned move of a ref checked out elsewhere is skipped as checked out:
+/// the ref did not move.
+#[test]
+fn move_foreign_refs_reports_a_ref_checked_out_elsewhere_as_checked_out() {
+    let (test_repo, tips) = foreign_at(2, 1, 2);
+    test_repo.add_worktree("wt-theirs", &["theirs"]);
+    let moves = [super::ForeignMove {
+        name: "theirs".to_string(),
+        old: tips[1].to_string(),
+        new: tips[2].to_string(),
+    }];
+
+    let (warnings, result) = warnings_of(&test_repo, || {
+        let repo = git2::Repository::discover(".").unwrap();
+        super::move_foreign_refs(repo.workdir().unwrap(), &repo, &moves)
+    });
+
+    result.unwrap();
+    let short = crate::git::short_hash(&tips[1].to_string()).to_string();
+    assert_eq!(
+        warnings,
+        [format!(
+            "Branch `theirs` is checked out in another worktree; left at {short}"
+        )]
+    );
+    assert_eq!(test_repo.get_branch_target("theirs"), tips[1]);
+}
+
+/// `theirs` is woven foreign into worktree `wt-b`'s integration branch
+/// only. Its remote branch is gone, and `origin/copy` still holds its tip,
+/// so nothing unpublished stops its removal: an update here leaves it to
+/// the update there.
+#[test]
+fn update_offers_no_foreign_branch_woven_into_another_worktree() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "theirs:copy"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.create_branch_tracking("integration-b", "origin/main");
+    let wt = test_repo.add_worktree("wt-b", &["integration-b"]);
+    crate::git::run_git(&wt, &["merge", "-q", "--no-ff", "theirs"]).unwrap();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "--delete", "theirs"]).unwrap();
+
+    test_repo.in_dir(|| super::run(None, true)).unwrap();
+
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+    assert!(crate::core::foreign::is_foreign(&test_repo.repo, "theirs"));
+}
+
+/// Another worktree is rebasing `feat`, whose remote branch is gone: git
+/// counts it as checked out there, so the cleanup keeps it.
+#[test]
+fn update_keeps_a_gone_branch_another_worktree_is_rebasing() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let feat = test_repo.branch_with_commits("feat", base, &["F1", "F2"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "feat"]).unwrap();
+    let wt = test_repo.add_worktree("wt-feat", &["feat"]);
+    crate::git::run_git(
+        &wt,
+        &[
+            "-c",
+            "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f",
+            "rebase",
+            "-i",
+            "HEAD~1",
+        ],
+    )
+    .unwrap();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", "--delete", "feat"]).unwrap();
+
+    let (warnings, result) = warnings_of(&test_repo, || super::run(None, true));
+
+    result.unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Skipped branch `feat` — could not delete it")),
+        "{warnings:?}"
+    );
+    assert_eq!(test_repo.get_branch_target("feat"), feat);
+    crate::git::run_git(&wt, &["rebase", "--continue"]).unwrap();
+}

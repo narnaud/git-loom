@@ -759,4 +759,47 @@ OUT=$(cd "$WORK" && PATH="$TMPROOT/bin:$PATH" NO_COLOR=1 GIT_TERMINAL_PROMPT=0 "
 assert_exit_ok "$CODE" "gerrit_update_https_ok"
 assert_not_contains "$OUT" "Gerrit" "gerrit_update_https_silent"
 
+describe "update keeps a gone branch another worktree is rebasing"
+setup_repo_with_remote
+create_feature_branch feat
+switch_to feat
+commit_file "Feat one" "feat1.txt"
+commit_file "Feat two" "feat2.txt"
+git -C "$WORK" push -q -u origin feat
+switch_to integration
+git -C "$WORK" worktree add -q "$TMPROOT/wt-feat" feat
+git -C "$TMPROOT/wt-feat" -c 'sequence.editor=f() { { echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"; }; f' \
+    rebase -q -i HEAD~1 > /dev/null 2>&1
+feat_tip=$(branch_oid feat)
+git -C "$WORK" push -q origin --delete feat
+gl_capture update -y
+assert_exit_ok "$CODE" "rebasing_elsewhere_update_ok"
+assert_contains "$OUT" "Skipped branch feat — could not delete it" "rebasing_elsewhere_skipped"
+assert_eq "$(branch_oid feat)" "$feat_tip" "rebasing_elsewhere_kept"
+CODE=0
+git -C "$TMPROOT/wt-feat" rebase --continue > /dev/null 2>&1 || CODE=$?
+assert_exit_ok "$CODE" "rebasing_elsewhere_finishes"
+
+describe "an update given up with git rebase --abort, then committed on, has not landed"
+setup_repo_with_remote
+commit_file "Local" "shared.txt"
+OTHER="$TMPROOT/other"
+git clone -q "$TMPROOT/remote.git" "$OTHER"
+git -C "$OTHER" config user.email "upstream@test.com"
+git -C "$OTHER" config user.name "Upstream"
+git -C "$OTHER" config core.autocrlf false
+commit_file_in "$OTHER" "Upstream" "shared.txt"
+git -C "$OTHER" push -q origin "$(git -C "$OTHER" rev-parse --abbrev-ref HEAD)"
+gl_capture update -y
+assert_contains "$OUT" "loom continue" "manual_abort_update_paused"
+git -C "$WORK" rebase --abort
+commit_file "After giving up" "after.txt"
+gl_capture continue
+assert_exit_fail "$CODE" "manual_abort_continue_refused"
+assert_contains "$OUT" "The update has not landed" "manual_abort_continue_msg"
+gl_capture abort
+assert_exit_ok "$CODE" "manual_abort_abort_ok"
+assert_eq "$(head_msg)" "After giving up" "manual_abort_commit_kept"
+assert_eq "no" "$([ -e "$WORK/.git/loom/state.json" ] && echo yes || echo no)" "manual_abort_state_gone"
+
 pass

@@ -77,8 +77,9 @@ then a single Weave-based rebase folds each fixup into its target.
 ### In-Scope Commits
 
 A commit is "in scope" if it is a non-merge commit between the upstream
-merge-base and HEAD. Commits before the merge-base (from upstream history)
-are out of scope — they cannot be amended via rebase.
+merge-base and HEAD that no foreign branch owns (Spec 025). Commits before
+the merge-base (from upstream history) are out of scope — they cannot be
+amended via rebase.
 
 ### Per-Hunk Granularity
 

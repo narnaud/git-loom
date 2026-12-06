@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use crate::core::diff;
+use crate::core::foreign;
 use crate::core::graph;
 use crate::core::hunk_select::{self, HunkArgs, Picker};
 use crate::core::hunks::FileEntry;
@@ -98,6 +99,8 @@ pub fn run(
     let git_opts: Vec<&str> = git_args.iter().map(String::as_str).collect();
 
     let repo = repo::open_repo()?;
+    // Before any path, the direct amend included, can rewrite it (Spec 025).
+    foreign::refuse_head(&repo)?;
 
     if let Some(anchor) = anchor {
         no_git_args(&git_opts, "moving commits next to another")?;
@@ -158,6 +161,8 @@ pub fn run(
             TargetKind::Unstaged,
         ],
     )?;
+
+    foreign::refuse_targets(&repo, resolved_sources.iter().chain([&resolved_target]))?;
 
     match classify(&resolved_sources, &resolved_target)? {
         FoldOp::FilesIntoCommit { files, commit } => {
@@ -224,9 +229,13 @@ fn run_create(repo: &Repository, args: &[String]) -> Result<()> {
     let branch_name = &branch_name[0];
     let workdir = repo::require_workdir(repo, COMMAND)?;
 
+    let sources = source_args
+        .iter()
+        .map(|arg| repo::resolve_arg(repo, arg, &[TargetKind::Commit]))
+        .collect::<Result<Vec<_>>>()?;
+    foreign::refuse_targets(repo, &sources)?;
     let mut commit_hashes = Vec::new();
-    for source_arg in source_args {
-        let source = repo::resolve_arg(repo, source_arg, &[TargetKind::Commit])?;
+    for source in sources {
         match source {
             Target::Commit(hash) => commit_hashes.push(hash),
             _ => unreachable!(),
@@ -440,14 +449,20 @@ fn run_relative(repo: &Repository, args: &[String], anchor: Anchor) -> Result<()
         Anchor::Below(target) => (Position::Below, target),
     };
 
+    let sources = args
+        .iter()
+        .map(|arg| repo::resolve_arg(repo, arg, &[TargetKind::Commit]))
+        .collect::<Result<Vec<_>>>()?;
+    let target = repo::resolve_arg(repo, target_arg, &[TargetKind::Commit])?;
+    foreign::refuse_targets(repo, sources.iter().chain([&target]))?;
     let mut commit_hashes = Vec::new();
-    for arg in args {
-        match repo::resolve_arg(repo, arg, &[TargetKind::Commit])? {
+    for source in sources {
+        match source {
             Target::Commit(hash) => commit_hashes.push(hash),
             _ => unreachable!(),
         }
     }
-    let target_hash = match repo::resolve_arg(repo, target_arg, &[TargetKind::Commit])? {
+    let target_hash = match target {
         Target::Commit(hash) => hash,
         _ => unreachable!(),
     };
@@ -661,6 +676,7 @@ fn run_patch_fold(
         if let Ok(Target::Commit(source_hash)) =
             repo::resolve_arg(repo, source_arg, &[TargetKind::Commit])
         {
+            foreign::refuse_target(repo, &Target::Commit(source_hash.clone()))?;
             if target_arg == "zz" {
                 let picker = fold_picker(
                     hunks,
@@ -680,6 +696,7 @@ fn run_patch_fold(
             if let Ok(Target::Commit(target_hash)) =
                 repo::resolve_arg(repo, target_arg, &[TargetKind::Commit])
             {
+                foreign::refuse_target(repo, &Target::Commit(target_hash.clone()))?;
                 let picker = fold_picker(
                     hunks,
                     &format!(
@@ -723,6 +740,7 @@ fn run_patch_fold(
     }
 
     let resolved = repo::resolve_arg(repo, target_arg, &[TargetKind::Commit])?;
+    foreign::refuse_target(repo, &resolved)?;
     let commit_hash = match resolved {
         Target::Commit(hash) => hash,
         _ => unreachable!(),
@@ -784,6 +802,7 @@ pub fn run_picked(picked: &[FileEntry], stamp: &[Option<git2::Oid>], target: &st
     else {
         bail!("'{}' did not resolve to a commit", target);
     };
+    foreign::refuse_target(&repo, &Target::Commit(commit_hash.clone()))?;
     // Before staging, as `run_patch_fold` does: a target the weave cannot
     // rewrite would be refused with the picked hunks left staged.
     let target_oid = git2::Oid::from_str(&commit_hash)?;
@@ -1394,6 +1413,7 @@ fn run_patch_fold_commit_to_unstaged(
 /// commit. If nothing is staged, bails with the same message as `loom commit`.
 fn run_staged(repo: &Repository, target_arg: &str, git_opts: &[&str]) -> Result<()> {
     let resolved = repo::resolve_arg(repo, target_arg, &[TargetKind::Commit])?;
+    foreign::refuse_target(repo, &resolved)?;
     let commit_hash = match resolved {
         Target::Commit(hash) => hash,
         _ => unreachable!(),

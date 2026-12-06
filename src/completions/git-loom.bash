@@ -92,7 +92,7 @@ __git_loom_candidates() {
             fi
             ;;
         branch) flags="--on" ;;
-        merge) flags="-a --all" ;;
+        merge) flags="-a --all --foreign" ;;
         worktree)
             if [[ -z $nested && $cur != -* ]]; then
                 echo "new list ls drop rm path"

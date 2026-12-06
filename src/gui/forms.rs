@@ -214,7 +214,7 @@ impl State {
 
     /// Where a commit can go, in the order of the board.
     pub(crate) fn commit_dests(&self) -> Vec<CommitDest> {
-        targets::commit_dests(&self.rows)
+        targets::commit_dests(&self.rows, &self.snapshot.workdir)
     }
 
     /// Which of [`State::commit_dests`] the last commit went to; none when

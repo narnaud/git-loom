@@ -69,6 +69,8 @@ To build a stack, start a branch on another with [`branch b --on a`](branch.md),
 
 [Hidden branches](../configuration.md#loomhidebranchpattern) are never pushed, nor is a branch stacked on one.
 
+A [foreign branch](merge.md#foreign-branches) is never pushed either, nor re-pushed from above. A stack of yours on one is pushed alone, its bottom pull request targeting the foreign branch's. On GitHub that branch needs an open pull request in the repository yours go to, which heads the stack; a stack it is already in is extended only from its top. Azure DevOps, Gerrit, forks, and a foreign branch on another repository refuse such a stack unless you push with `--no-pr`. A push of yours that would land on a foreign branch's remote branch, under its own name or through a `remote.<name>.push` mapping, is refused.
+
 ## PR Title and Description
 
 A new pull request is titled and described from its branch's commits:

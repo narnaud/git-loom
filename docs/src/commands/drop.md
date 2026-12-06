@@ -28,7 +28,7 @@ Every drop asks for confirmation first, listing what it will remove; `-y` skips 
 
 ### Commit
 
-Removes the commit from history. A branch whose only commit it was is kept, empty, at the base, ready for a new `git loom commit -b`:
+Removes the commit from history; a [foreign branch](merge.md#foreign-branches)'s commit is refused. A branch whose only commit it was is kept, empty, at the base, ready for a new `git loom commit -b`:
 
 ```bash
 git loom drop pop
@@ -49,8 +49,8 @@ git loom drop feature-a
 
 An empty branch is deleted without asking. When the commits are shared, only the branch goes:
 
-- **Co-located branches** (same tip): the commits stay with the other branch.
-- **Stacked branches**: dropping the lower branch keeps its commits on the branch above. Dropping the upper one keeps the lower branch.
+- **Co-located branches** (same tip): the commits stay with the other branch. A [foreign branch](merge.md#foreign-branches)'s stay only with another foreign branch: dropping it takes its commits out, and a branch of yours at its tip goes back to the base. A foreign branch holding commits no remote branch holds is refused, as is one merged at a tip it has since moved off whose commits nothing else holds. A foreign branch that moved while the question was open, say by a commit in another worktree, keeps its new commits: its merges go, the branch stays.
+- **Stacked branches**: dropping the lower branch keeps its commits on the branch above. Dropping the upper one keeps the lower branch. A foreign branch with a branch of yours stacked on it is refused, as [`unmerge`](unmerge.md) refuses it: drop or unmerge yours first.
 
 ```bash
 git loom drop feat1

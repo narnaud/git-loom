@@ -213,6 +213,106 @@ fn host_port(url: &str) -> &str {
     authority.rsplit_once('@').map_or(authority, |(_, h)| h)
 }
 
+/// Whether a push to remote `pushed` lands in the repository remote
+/// `fetched` fetches from: the same remote, or one of its push URLs (a
+/// push goes to every one) once normalized.
+pub fn same_repository(workdir: &Path, fetched: &str, pushed: &str) -> bool {
+    if fetched == pushed {
+        return true;
+    }
+    let urls = |args: &[&str]| {
+        git::run_git_stdout(workdir, args)
+            .map(|out| out.lines().map(|url| normalized_url(url.trim())).collect())
+            .unwrap_or_else(|_| Vec::new())
+    };
+    let fetched = urls(&["remote", "get-url", fetched]);
+    urls(&["remote", "get-url", "--push", "--all", pushed])
+        .iter()
+        .any(|url| fetched.contains(url))
+}
+
+/// The ref `git push <remote> <branch>` writes, read from config as git
+/// maps a source without a destination: the first `remote.<remote>.push`
+/// refspec with a destination whose source matches, else
+/// `branch.<branch>.merge` under `push.default = upstream`, else the same
+/// name. A destination not under `refs/` is read as a branch, as git does
+/// when the remote has no such ref.
+pub fn push_destination_ref(repo: &Repository, remote: &str, branch: &str) -> String {
+    let source = format!("refs/heads/{branch}");
+    let mapped = repo.find_remote(remote).ok().and_then(|remote| {
+        let specs: Vec<git2::Refspec> = remote
+            .refspecs()
+            .filter(|spec| spec.direction() == git2::Direction::Push)
+            .collect();
+        let text = |spec: &git2::Refspec| {
+            spec.str()
+                .unwrap_or_default()
+                .trim_start_matches('+')
+                .to_string()
+        };
+        // A negative refspec has no destination: git maps past it.
+        specs
+            .iter()
+            .filter(|spec| {
+                text(spec)
+                    .split_once(':')
+                    .is_some_and(|(_, dst)| !dst.is_empty())
+            })
+            .find(|spec| spec.src_matches(&source))
+            .and_then(|spec| spec.transform(&source).ok())
+            .and_then(|dst| dst.as_str().ok().map(str::to_string))
+    });
+    let upstream = || {
+        let config = repo.config().ok()?.snapshot().ok()?;
+        let default = config.get_string("push.default").ok()?;
+        if !matches!(default.as_str(), "upstream" | "tracking") {
+            return None;
+        }
+        let mut merges = Vec::new();
+        config
+            .multivar(&format!("branch.{branch}.merge"), None)
+            .ok()?
+            .for_each(|entry| merges.extend(entry.value().map(str::to_string)))
+            .ok()?;
+        match merges.as_slice() {
+            [merge] => Some(merge.clone()),
+            _ => None,
+        }
+    };
+    let dest = mapped.or_else(upstream).unwrap_or(source);
+    if dest.starts_with("refs/") {
+        dest
+    } else {
+        format!("refs/heads/{dest}")
+    }
+}
+
+/// A remote URL as host and path: the scheme, user, port, a trailing `/`
+/// and `.git` dropped, the host lowercased, an scp-style `host:path` read
+/// as `host/path`. A local path stays a path.
+fn normalized_url(url: &str) -> String {
+    let rest = match url.split_once("://") {
+        Some((_, rest)) => rest.to_string(),
+        None => match url.split_once(':') {
+            // Not a Windows drive letter, nor a path holding a colon.
+            Some((host, path)) if host.len() > 1 && !host.contains(['/', '\\']) => {
+                format!("{host}/{path}")
+            }
+            _ => {
+                return url
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git")
+                    .to_string();
+            }
+        },
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((&rest, ""));
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    let path = path.trim_end_matches('/').trim_end_matches(".git");
+    format!("{host}/{path}")
+}
+
 /// The repository `origin_repo` (`owner/repo` on github.com) is a fork of,
 /// as `(owner/repo, default branch)`; `None` when it is none or `gh` cannot
 /// tell.

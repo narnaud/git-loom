@@ -63,9 +63,12 @@ git-loom update [<branch>] [--yes]
    branch tracks, including tags. Moved tags are force-updated. Deleted remote
    branches are pruned locally. When the push remote differs from that remote
    (fork workflow), it is fetched and pruned as well — branches only, no tags.
-3. **Branch update** (with `<branch>`): the branch's section takes its remote
-   branch's commits (see "Updating a Branch from its Remote" below), which
-   the next steps treat like its own.
+   So is each other remote a foreign branch tracks (Spec 025).
+3. **Foreign refresh and branch update**: each foreign branch's pin is
+   refreshed from its remote branch, under Spec 025's refresh rules. Then,
+   with `<branch>`, the branch's section takes its remote branch's commits
+   (see "Updating a Branch from its Remote" below), which the next steps
+   treat like its own.
 4. **Upstream commit filtering**: Before rebasing, any feature-branch commits
    already present in the new upstream are removed from the rebase todo. This
    uses two detection strategies (see "Upstream Commit Filtering" below).
@@ -112,9 +115,14 @@ git-loom update [<branch>] [--yes]
    TUI menu (Spec 020); without a prompt (`--yes`, the config below, agent
    mode) the two kinds are listed as warnings instead.
    Use `--yes`, or set `loom.pruneGoneBranches` to `true` in git config, to
-   skip the prompt. Branches are force-deleted (`git branch -D`); each one
-   prints a success message with the tip it had, so it can be revived. If a
-   branch cannot be deleted (checked out in another worktree, for instance),
+   skip the prompt. Branches are force-deleted as `git branch -D` deletes
+   them, but only while still at the tip they had when listed: `git
+   update-ref -d` with that tip, then the `branch.<name>` config. A branch
+   that moved since is skipped: `"Skipped branch '<name>' — it moved after it
+   was checked (was <short>)"`. Each deleted one prints a success message
+   with the tip it had, so it can be revived. If a branch cannot be deleted
+   (checked out in a worktree as Spec 004 counts it, a rebase or bisect
+   there included, for instance),
    a warning is printed instead: `"Skipped branch '<name>' — could not delete
    it (run 'loom trace' for the git error)"` — the remaining branches are
    still processed.
@@ -135,7 +143,8 @@ built (an octopus merge, Spec 004), loom warns with the cause and falls back to
 puts every branch on the new upstream as the weave does (Git's default keeps a
 branch forked below a merge-base that moved on its old base). Git still skips
 commits already upstream, but branches already merged upstream are not
-offered for removal, and a named `<branch>` is refused.
+offered for removal, and a named `<branch>` is refused. The fallback is
+refused while any branch is foreign (Spec 025).
 
 ## Upstream Commit Filtering
 

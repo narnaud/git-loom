@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use git2::Repository;
 
+use crate::core::foreign;
 use crate::core::hidden;
 use crate::core::msg;
 use crate::core::repo;
@@ -46,6 +47,17 @@ pub fn run(name: Option<String>, target: Option<String>) -> Result<()> {
     let info = repo::gather_commit_graph(&repo).ok();
 
     let commit_hash = resolve_commit(&repo, &info, target.as_deref())?;
+    // On a foreign branch's tip it is stacked on it; inside, it would claim
+    // the commits above as its own (Spec 025).
+    let commit_oid = git2::Oid::from_str(&commit_hash)?;
+    let scope = foreign::boundary::Boundary::scope(&repo)?;
+    if let Some(owner) = foreign::owner(&scope, &repo, commit_oid)
+        && !foreign::is_tip(&scope, &repo, &owner, commit_oid)
+    {
+        bail!(
+            "Cannot stack a branch inside foreign branch `{owner}`: stack it on the tip (`--on {owner}`)"
+        );
+    }
 
     let weave = match &info {
         Some(info) if should_weave(info, &repo, &commit_hash)? => {

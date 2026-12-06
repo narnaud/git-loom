@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use chrono::DateTime;
 use git2::{BranchType, Repository, StatusOptions};
 
+use crate::core::foreign;
 use crate::core::gerrit;
 use crate::core::msg;
 use crate::git;
@@ -842,6 +843,9 @@ pub struct RepoInfo {
     pub working_changes: Vec<FileChange>,
     /// Context commits before the base (for history context display).
     pub context_commits: Vec<ContextCommit>,
+    /// The foreign branch owning each pinned commit (Spec 025), which a
+    /// parent walk from its tip misses past a merge.
+    pub foreign_owners: HashMap<git2::Oid, String>,
 }
 
 impl RepoInfo {
@@ -1025,7 +1029,11 @@ pub fn gather_status(
 /// Like [`gather_repo_info`], but skips the working tree scan — `working_changes`
 /// comes back empty. For commands that only need the commit graph and would
 /// otherwise pay for a full `git status` on every invocation.
+///
+/// Refuses HEAD on a foreign branch, before any command built on it changes
+/// anything (Spec 025).
 pub fn gather_commit_graph(repo: &Repository) -> Result<RepoInfo> {
+    foreign::refuse_head(repo)?;
     gather(repo, GatherOpts::default())
 }
 
@@ -1077,13 +1085,24 @@ fn gather(repo: &Repository, opts: GatherOpts) -> Result<RepoInfo> {
 
     let commits = walk_commits(repo, head_oid, merge_base_oid, opts.commit_files)?;
     let commit_set: std::collections::HashSet<git2::Oid> = commits.iter().map(|c| c.oid).collect();
-    let branches = find_branches_in_range(
+    let mut branches = find_branches_in_range(
         repo,
         &commit_set,
-        merge_base_oid,
+        head_oid,
         &branch_name,
-        &upstream_name,
-        &upstream_branch,
+        &UpstreamCounterpart {
+            label: upstream_name.clone(),
+            branch: upstream_branch.clone(),
+            merge_base: merge_base_oid,
+        },
+    )?;
+    let foreign_owners = place_foreign_pins(
+        repo,
+        &mut branches,
+        &branch_name,
+        head_oid,
+        upstream_oid,
+        merge_base_oid,
     )?;
     let working_changes = if opts.working_changes {
         get_working_changes(repo)?
@@ -1123,6 +1142,7 @@ fn gather(repo: &Repository, opts: GatherOpts) -> Result<RepoInfo> {
         branches,
         working_changes,
         context_commits,
+        foreign_owners,
     })
 }
 
@@ -1325,17 +1345,72 @@ fn get_commit_files(repo: &Repository, commit: &git2::Commit) -> Result<Vec<File
     Ok(files)
 }
 
+/// The integration branch's upstream, whose local counterparts are no
+/// feature branch (Spec 001).
+pub(crate) struct UpstreamCounterpart {
+    /// As `origin/main`.
+    label: String,
+    /// The upstream's branch, as `main`.
+    branch: String,
+    merge_base: git2::Oid,
+}
+
+impl UpstreamCounterpart {
+    /// `integration`'s upstream, `integration` standing at `tip`; None
+    /// without one.
+    pub(crate) fn of(repo: &Repository, integration: &str, tip: git2::Oid) -> Option<Self> {
+        let upstream = repo
+            .find_branch(integration, BranchType::Local)
+            .ok()?
+            .upstream()
+            .ok()?;
+        let label = upstream.name().ok()??.to_string();
+        let (_, branch) =
+            upstream_remote_and_branch(repo, &format!("refs/heads/{integration}")).ok()?;
+        let merge_base = repo.merge_base(tip, upstream.get().target()?).ok()?;
+        Some(Self {
+            label,
+            branch,
+            merge_base,
+        })
+    }
+
+    /// Whether local branch `name` at `tip` is one: it tracks the upstream
+    /// (`main` tracking `origin/main`), or it is named after the upstream's
+    /// branch and sits at the merge-base, whatever it tracks.
+    pub(crate) fn is(&self, branch: &git2::Branch, name: &str, tip: git2::Oid) -> bool {
+        let tracks = branch
+            .upstream()
+            .ok()
+            .is_some_and(|up| up.name().ok().flatten() == Some(self.label.as_str()));
+        tracks || (tip == self.merge_base && name == self.branch)
+    }
+}
+
 /// Find all local branches whose tip is in the commit range or at the
 /// merge-base, excluding the current (integration) branch and branches
-/// that track the same upstream remote.
+/// that track the same upstream remote. A foreign branch may end in a merge
+/// commit, which the range leaves out: its tip, and a ref at it, count when
+/// HEAD holds it and the merge-base does not, wherever the branch forked
+/// (Spec 025).
 fn find_branches_in_range(
     repo: &Repository,
     commit_set: &std::collections::HashSet<git2::Oid>,
-    merge_base_oid: git2::Oid,
+    head_oid: git2::Oid,
     current_branch: &str,
-    upstream_name: &str,
-    upstream_branch: &str,
+    counterpart: &UpstreamCounterpart,
 ) -> Result<Vec<BranchInfo>> {
+    let merge_base_oid = counterpart.merge_base;
+    let foreign_tips: HashSet<git2::Oid> = foreign::foreign_branches(repo)
+        .iter()
+        .filter_map(|name| repo.refname_to_id(&format!("refs/heads/{name}")).ok())
+        .collect();
+    let foreign_merge_tip = |tip: git2::Oid| -> Result<bool> {
+        Ok(foreign_tips.contains(&tip)
+            && repo.find_commit(tip)?.parent_count() > 1
+            && repo.graph_descendant_of(head_oid, tip)?
+            && !repo.graph_descendant_of(merge_base_oid, tip)?)
+    };
     let mut branches = Vec::new();
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
@@ -1347,21 +1422,14 @@ fn find_branches_in_range(
         if name == current_branch {
             continue;
         }
-        // Skip branches that track the same upstream (e.g. main tracking origin/main)
-        if let Ok(up) = branch.upstream()
-            && let Ok(Some(up_name)) = up.name()
-            && up_name == upstream_name
-        {
-            continue;
-        }
         if let Some(tip_oid) = branch.get().target() {
-            // Skip the upstream's local counterpart sitting at merge-base
-            // (e.g. local "main" when upstream is "origin/main", even if it
-            // tracks a different remote)
-            if tip_oid == merge_base_oid && name == upstream_branch {
+            if counterpart.is(&branch, &name, tip_oid) {
                 continue;
             }
-            if commit_set.contains(&tip_oid) || tip_oid == merge_base_oid {
+            if commit_set.contains(&tip_oid)
+                || tip_oid == merge_base_oid
+                || foreign_merge_tip(tip_oid)?
+            {
                 let remote = detect_remote_status(repo, &branch, tip_oid);
                 branches.push(BranchInfo {
                     name,
@@ -1373,6 +1441,62 @@ fn find_branches_in_range(
     }
 
     Ok(branches)
+}
+
+/// Place the pins as the weave sees them (Spec 025): list each foreign
+/// branch whose ref moved on past the pin named after it at that pin's tip,
+/// and each own ref at a pin's tip, so status, `drop` and `unmerge` find
+/// them, and return the owner of every pinned commit. A weave the boundary
+/// refuses gets neither.
+fn place_foreign_pins(
+    repo: &Repository,
+    branches: &mut Vec<BranchInfo>,
+    branch_name: &str,
+    head_oid: git2::Oid,
+    upstream_oid: git2::Oid,
+    merge_base_oid: git2::Oid,
+) -> Result<HashMap<git2::Oid, String>> {
+    let mut owners = HashMap::new();
+    let refs = foreign::boundary::ForeignRefs::read(repo)?;
+    if refs.is_empty() {
+        return Ok(owners);
+    }
+    let integration = foreign::boundary::Integration::new(
+        repo,
+        branch_name,
+        head_oid,
+        upstream_oid,
+        merge_base_oid,
+    )?;
+    let Ok(boundary) = foreign::boundary::Boundary::compute(repo, integration, refs) else {
+        return Ok(owners);
+    };
+    for pin in &boundary.pins {
+        for oid in &pin.commits {
+            if let Some(owner) = boundary.pinned_owner(*oid) {
+                owners.insert(*oid, owner.to_string());
+            }
+        }
+        // An own ref at a pin topped by a merge is in no commit range
+        // either, once the foreign ref moved on past it.
+        for name in pin.foreign_at_tip.iter().chain(&pin.own_at_tip) {
+            if branches.iter().any(|b| b.name == *name) {
+                continue;
+            }
+            let Ok(branch) = repo.find_branch(name, BranchType::Local) else {
+                continue;
+            };
+            let Some(local) = branch.get().target() else {
+                continue;
+            };
+            branches.push(BranchInfo {
+                name: name.clone(),
+                tip_oid: pin.tip,
+                remote: detect_remote_status(repo, &branch, local),
+            });
+        }
+    }
+    Ok(owners)
 }
 
 /// Determine the remote tracking status of a feature branch.

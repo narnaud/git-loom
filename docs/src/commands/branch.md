@@ -29,7 +29,7 @@ git loom branch [<name>] [--on <branch|commit>]
 Where the new branch starts depends on `--on`:
 
 - **Nothing**: an empty branch at the upstream base. Its first commit makes it a branch of its own.
-- **A woven branch**: an empty branch at that branch's tip. Its first commit stacks on it.
+- **A woven branch**: an empty branch at that branch's tip. Its first commit stacks on it. On a [foreign branch](merge.md#foreign-branches) only its tip is accepted.
 - **A commit inside a branch**: splits the branch in two. The new branch takes that commit and the ones below it; the existing branch keeps the commits above and is stacked on the new one.
 - **A loose commit** on the integration branch: the loose commits up to and including it become the new branch. `--on HEAD` takes all of them.
 

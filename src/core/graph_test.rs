@@ -9,6 +9,7 @@ fn default_opts() -> RenderOpts {
         terminal_width: None,
         theme: Theme::dark(),
         cwd_prefix: String::new(),
+        foreign: Default::default(),
     }
 }
 
@@ -28,6 +29,7 @@ fn render_plain_with_width(info: RepoInfo, width: u16) -> String {
         terminal_width: Some(width),
         theme: Theme::dark(),
         cwd_prefix: String::new(),
+        foreign: Default::default(),
     };
     let ids = crate::core::shortid::IdAllocator::new(info.collect_entities());
     strip_ansi(&graph::render_sections(
@@ -1252,4 +1254,41 @@ fn stack_parents_maps_every_stacked_name() {
     .map(|(b, p)| (b.to_string(), p.to_string()))
     .collect();
     assert_eq!(parents, expected);
+}
+
+/// Foreign `theirs` ends in merge M (0x50), which the commit list leaves out:
+/// its pinned commits still form its group, and `mine` on M stacks on it.
+#[test]
+fn a_foreign_branch_topped_by_a_merge_owns_its_pinned_commits() {
+    let mut info = base_info();
+    info.commits = vec![
+        commit(4, "M1", Some(0x50)),
+        commit(3, "S1", None),
+        commit(2, "T2", Some(1)),
+        commit(1, "T1", None),
+    ];
+    info.branches = vec![
+        BranchInfo {
+            name: "mine".to_string(),
+            tip_oid: oid(4),
+            remote: None,
+        },
+        BranchInfo {
+            name: "theirs".to_string(),
+            tip_oid: oid(0x50),
+            remote: None,
+        },
+    ];
+    info.foreign_owners = [1, 2, 3]
+        .into_iter()
+        .map(|n| (oid(n), "theirs".to_string()))
+        .collect();
+
+    assert_eq!(graph::commits_in_branch(&info, "theirs").len(), 3);
+    assert!(graph::loose_commits(&info).is_empty());
+    let output = render_plain(info);
+    assert!(
+        output.contains("││\n│├─"),
+        "expected one stack, got:\n{output}"
+    );
 }

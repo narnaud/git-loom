@@ -464,6 +464,7 @@ fn stacked_on_hidden_survives_the_hidden_branch_leaving_the_graph() {
         &stacks,
         &ids,
         "",
+        &Default::default(),
     ))
     .unwrap();
     let group = &j["branches"][0];
@@ -503,6 +504,7 @@ fn every_json_id_appears_in_the_rendered_tree() {
         &stacks,
         &ids,
         "",
+        &Default::default(),
     ))
     .unwrap();
     let tree = strip_ansi(&graph::render_sections(
@@ -512,6 +514,7 @@ fn every_json_id_appears_in_the_rendered_tree() {
             terminal_width: None,
             theme: graph::Theme::dark(),
             cwd_prefix: String::new(),
+            foreign: Default::default(),
         },
     ));
 

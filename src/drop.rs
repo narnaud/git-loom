@@ -1,8 +1,9 @@
-use anyhow::{Context, Result, bail};
-use git2::Repository;
+use anyhow::{Context, Result, anyhow, bail};
+use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::repo::{self, Target, TargetKind};
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
@@ -254,6 +255,7 @@ fn drop_commit(repo: &Repository, commit_hash: &str, skip_confirm: bool) -> Resu
     let git_dir = repo.path().to_path_buf();
 
     let commit_oid = git2::Oid::from_str(commit_hash)?;
+    foreign::refuse_commit(repo, commit_oid)?;
     let info = repo::gather_commit_graph(repo)?;
 
     // Refuse commits outside the local range (upstream..HEAD). Stale SHAs from
@@ -368,6 +370,21 @@ fn report_dropped(ctx: &DropContext) {
 fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Result<()> {
     let workdir = repo::require_workdir(repo, "drop")?;
     let info = &repo::gather_commit_graph(repo)?;
+    // Only another foreign branch keeps a foreign branch's commits: an own one
+    // at its tip has none of its own (Spec 025).
+    let foreign = foreign::foreign_branches(repo);
+    let dropped_foreign = foreign.contains(branch_name);
+    // The tip every check below vets: a foreign ref goes only while still
+    // there, as one moved since may hold new work (Spec 025).
+    let vetted = dropped_foreign
+        .then(|| {
+            repo.refname_to_id(&format!("refs/heads/{branch_name}"))
+                .ok()
+        })
+        .flatten();
+    if let Some(tip) = vetted {
+        foreign::refuse_unpublished_at(repo, branch_name, tip, &[repo::head_oid(repo)?])?;
+    }
 
     let branch_info = info
         .branches
@@ -386,15 +403,16 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
 
     // An empty branch owns nothing, so there is nothing to confirm losing.
     if branch_info.tip_oid == merge_base_oid {
-        git::branch_delete(workdir, branch_name)?;
+        delete_vetted(workdir, repo, branch_name, vetted)?;
         msg::success(&dropped_message(branch_name, &DropScope::Empty));
         return Ok(());
     }
 
-    let colocated_branch = info
-        .branches
-        .iter()
-        .find(|b| b.name != branch_name && b.tip_oid == branch_info.tip_oid);
+    let colocated_branch = info.branches.iter().find(|b| {
+        b.name != branch_name
+            && b.tip_oid == branch_info.tip_oid
+            && (!dropped_foreign || foreign.contains(&b.name))
+    });
 
     // Determine if the branch is woven (tip NOT on first-parent line)
     let is_woven = branch_info.tip_oid != head_oid
@@ -413,9 +431,61 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
             None => DropScope::KeptInHistory,
         };
         confirm_or_bail(skip_confirm, &drop_prompt(branch_name, &scope))?;
+        delete_vetted(workdir, repo, branch_name, vetted)?;
+        msg::success(&dropped_message(branch_name, &scope));
+        return Ok(());
+    }
+
+    // An own ref at a foreign tip owns none of its commits: only the ref
+    // goes, and nothing rewrites (Spec 025).
+    if !dropped_foreign && let Some(label) = graph.pinned_sections_of(branch_name).first() {
+        let scope = match graph
+            .section_branch_names(label)
+            .iter()
+            .find(|n| foreign.contains(*n))
+        {
+            Some(keeper) => DropScope::KeptBy(keeper),
+            None => DropScope::KeptInHistory,
+        };
+        confirm_or_bail(skip_confirm, &drop_prompt(branch_name, &scope))?;
         git::branch_delete(workdir, branch_name)?;
         msg::success(&dropped_message(branch_name, &scope));
         return Ok(());
+    }
+
+    // Every merge of a foreign branch goes, but one another foreign branch at
+    // its tip keeps: decided before the keeper takes its label over. Own refs
+    // at a dropped tip go back to the base (Spec 025).
+    let pinned: Vec<String> = if is_woven && dropped_foreign {
+        graph
+            .pinned_sections_of(branch_name)
+            .into_iter()
+            .filter(|label| {
+                let others = graph.other_refs_in_section(label).unwrap_or_default();
+                !std::iter::once(label)
+                    .chain(&others)
+                    .any(|n| foreign.contains(n) && n != branch_name)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    graph.refuse_stacked_on(branch_name, &pinned)?;
+    if !pinned.is_empty() {
+        let held = surviving_tips(repo, &graph, &pinned, branch_name, &info.branch_name)?;
+        if let Some(tip) = vetted {
+            foreign::refuse_unpublished_at(repo, branch_name, tip, &held)?;
+        }
+        // A pin the ref moved off holds what the ref does not.
+        let pins: Vec<(String, Oid)> = graph
+            .branch_sections
+            .iter()
+            .filter(|s| pinned.contains(&s.label))
+            .filter_map(|s| s.pinned_tip)
+            .filter(|tip| Some(*tip) != vetted)
+            .map(|tip| (branch_name.to_string(), tip))
+            .collect();
+        foreign::refuse_unpublished_pins(repo, &pins, &held)?;
     }
 
     let owned = if is_woven {
@@ -454,11 +524,15 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
     confirm_or_bail(skip_confirm, &drop_prompt(branch_name, &scope))?;
 
     if is_woven {
-        let removed = if let Some(keep) = colocated_branch {
-            graph.reassign_branch(branch_name, &keep.name)
-        } else {
-            graph.drop_branch(branch_name)
+        let mut removed = match colocated_branch {
+            Some(keep) => graph.reassign_branch(branch_name, &keep.name, |oid| {
+                weave::merged_branch(repo, oid)
+            }),
+            None => !dropped_foreign && graph.drop_branch(branch_name),
         };
+        for label in &pinned {
+            removed |= graph.drop_pinned_section(label);
+        }
         if !removed {
             bail!(
                 "Cannot drop branch: '{}' not found in weave graph",
@@ -467,7 +541,7 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
         }
     } else if owned.is_empty() {
         // Co-located non-woven: no commits to drop, just delete the ref
-        git::branch_delete(workdir, branch_name)?;
+        delete_vetted(workdir, repo, branch_name, vetted)?;
         msg::success(&dropped_message(branch_name, &scope));
         return Ok(());
     } else {
@@ -486,15 +560,95 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
     weave::run_rebase_or_abort(workdir, Some(&graph.base_oid.to_string()), &todo)?;
 
     // Delete the branch ref (warn on failure — extremely unlikely)
-    if let Err(e) = git::branch_delete(workdir, branch_name) {
-        msg::warn(&format!(
-            "Could not delete branch ref '{}': {} (may have been cleaned up automatically)",
-            branch_name, e
-        ));
+    match delete_vetted(workdir, repo, branch_name, vetted) {
+        Ok(()) => msg::success(&dropped_message(branch_name, &scope)),
+        Err(e) if e.is::<Moved>() => {
+            msg::warn(&e.to_string());
+            msg::success(&format!(
+                "Unmerged `{}` from integration branch",
+                branch_name
+            ));
+        }
+        Err(e) => {
+            msg::warn(&format!(
+                "Could not delete branch ref '{}': {} (may have been cleaned up automatically)",
+                branch_name, e
+            ));
+            msg::success(&dropped_message(branch_name, &scope));
+        }
     }
-
-    msg::success(&dropped_message(branch_name, &scope));
     Ok(())
+}
+
+/// A foreign ref [`delete_vetted`] kept, as it left the tip it was vetted at.
+#[derive(Debug)]
+struct Moved {
+    name: String,
+    vetted: Oid,
+}
+
+impl std::fmt::Display for Moved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Kept branch `{}`: it moved after it was checked (was {})",
+            self.name,
+            git::short_hash(&self.vetted.to_string())
+        )
+    }
+}
+
+impl std::error::Error for Moved {}
+
+/// Delete branch `name`; a foreign one, vetted at `vetted`, by
+/// compare-and-swap, so one that moved since stays ([`Moved`]).
+fn delete_vetted(workdir: &Path, repo: &Repository, name: &str, vetted: Option<Oid>) -> Result<()> {
+    let Some(tip) = vetted else {
+        return git::branch_delete(workdir, name);
+    };
+    git::branch_delete_at(workdir, name, &tip.to_string()).map_err(|e| {
+        if repo
+            .refname_to_id(&format!("refs/heads/{name}"))
+            .is_ok_and(|at| at != tip)
+        {
+            anyhow!(Moved {
+                name: name.to_string(),
+                vetted: tip,
+            })
+        } else {
+            e
+        }
+    })
+}
+
+/// The tips that still hold commits once the pinned sections `dropped` of
+/// `branch` leave the integration branch: every other local branch but the
+/// integration branch itself and the own refs at a dropped tip, which go
+/// back to the base.
+fn surviving_tips(
+    repo: &Repository,
+    graph: &Weave,
+    dropped: &[String],
+    branch: &str,
+    integration: &str,
+) -> Result<Vec<git2::Oid>> {
+    let dropped_tips: Vec<git2::Oid> = graph
+        .branch_sections
+        .iter()
+        .filter(|s| dropped.contains(&s.label))
+        .filter_map(|s| s.pinned_tip)
+        .collect();
+    let mut tips = Vec::new();
+    for entry in repo.branches(Some(git2::BranchType::Local))? {
+        let (local, _) = entry?;
+        let (Some(name), Some(tip)) = (local.name()?, local.get().target()) else {
+            continue;
+        };
+        if name != branch && name != integration && !dropped_tips.contains(&tip) {
+            tips.push(tip);
+        }
+    }
+    Ok(tips)
 }
 
 /// What a branch drop takes with it.

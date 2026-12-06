@@ -75,12 +75,12 @@ The `graph` fields:
 - `schema` (bumped on breaking changes), `integration_branch`, and
   `cwd_prefix`, the directory every path is relative to.
 - `branches[]` — branch groups, top of stack first. `names[]` holds the
-  co-located branches sharing one tip, each with `id`, `name` and `remote`
+  co-located branches sharing one tip, each with `id`, `name`, `remote`
   (`synced` / `different` / `gone` / `null` when never pushed; on Gerrit,
-  `gone` means the change was merged or abandoned).
+  `gone` means the change was merged or abandoned) and `foreign`.
 - `stacked_on` — the branch directly below in the stack, or `null`. A stacked
-  push includes it. Each group's `commits[]` already excludes what the branch
-  below owns. `stacked_on_hidden: true` means the branch below is hidden:
+  push includes it, unless it is foreign: the push stops there. Each group's
+  `commits[]` already excludes what the branch below owns. `stacked_on_hidden: true` means the branch below is hidden:
   `push` refuses this group, and `stacked_on` is `null` unless `status -a`.
 - `commits[]` — newest first, with `id`, `hash`, `oid`, `subject`,
   `change_id`, and `files[]` under `-f`.
@@ -108,7 +108,8 @@ The `graph` fields:
 | Reorder | `git loom swap <a> <b>`. |
 | Delete/discard/reset | `git loom drop <target> -y`; explicitly name commits, branches, or files; never `zz`. Dropping a branch also deletes its commits: check with `status --agent -a -f` that each one is meant to go. |
 | Create branch | Usually commit with `-b <new-name>`; empty branch: `git loom branch <name>`. `--on <branch>` starts it empty on that branch's tip, so its first commit stacks on it. `--on <commit>`: a commit inside a branch splits that branch into two stacked layers, the new one owning that commit and those below; a loose commit moves the loose commits up to it into the new branch. |
-| Merge/unmerge | `git loom merge <branch>` / `git loom unmerge <branch>`. A branch woven into another worktree's integration branch is refused: unmerge it there first. |
+| Merge/unmerge | `git loom merge <branch>` / `git loom unmerge <branch>`. A branch woven into another worktree's integration branch is refused: unmerge it there first. Someone else's branch (a colleague's PR) goes in with `git loom merge --foreign <branch>`, refused the same way. |
+| Foreign branches | `foreign: true` in status: never rewrite, commit to, fold into or push it; commands refuse, and refuse to run while it is checked out. Build on it with `git loom branch <new> --on <foreign>`, then `commit -b <new>`; `update` follows its remote branch by itself. |
 | Pull-rebase | `git loom update -y`. `git loom update <branch>` first replaces a woven branch's commits with its remote branch's (another machine's or a teammate's push), whatever the local branch had; the report names the old tip. |
 | Push / PR | `git loom push <branch> [--title "<title>"] [--draft]` pushes and opens or updates its PR (see Pull requests); `--no-pr` skips PR/review creation. |
 | Diff/show | `git loom diff` / `git loom show`; short IDs work; Git options follow `--`. |

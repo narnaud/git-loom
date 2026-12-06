@@ -56,6 +56,8 @@ The state file contains:
     whichever way the rebase ends, not only on abort — see *Staging survives a
     rebase that completed* below
   - `saved_worktree_patch`: Full working-tree diff saved before the rebase
+  - `unmark_foreign`: Branches this operation marked foreign (to unmark on
+    abort, Spec 025)
 - `protect`: Commits the resumed rebase MUST NOT drop as empty (Spec 004). A
   `run_rebase_protecting` caller that can pause MUST record them here, or
   `loom continue` replays without the protection the command started with.
@@ -262,7 +264,14 @@ loom continue
 3. A merge in progress runs `git merge --continue` instead, then moves to
    dispatch the same way.
 4. With neither in progress, assumes the user already ran `git rebase
-   --continue` manually and moves to dispatch.
+   --continue` manually and moves to dispatch. An `update` has landed when
+   the first rebase HEAD's reflog records after `head_log_len` ended with
+   `(finish): returning to refs/heads/<branch_name>`; one that never started,
+   ended `(abort)`, or gave way to another rebase's `(start)` never landed,
+   wherever the integration tip is: the continue is refused, `The update has
+   not landed` / `Run `loom abort`, then `loom update` again`, and the state
+   file stays. Without `head_log_len`, or with a HEAD reflog that is empty or
+   shorter than it, neither this refusal nor abort's applies.
 5. Applies each commit in `skipped_fixups` to the working tree three-way, or
    parks it as `unfolded-<n>.patch` and names it; one whose diff cannot be
    read, or that can be neither applied nor parked, fails the continue with
@@ -285,11 +294,16 @@ loom abort
 2. Aborts the active rebase or merge if one is in progress. If the abort itself
    fails (a concurrent git process, a stale `index.lock`), the command stops
    there: the rollback is not applied on top of a live rebase, and the state
-   file stays so the user can retry once the repository is free.
+   file stays so the user can retry once the repository is free. An `update`
+   with no rebase in progress that has landed (continue's step 4) is not
+   aborted: the abort is refused, `The update has already landed` / `Run
+   `loom continue` to finish it`, and the state file stays.
 3. Applies the rollback the command saved:
    - `reset --mixed` to `reset_mixed_to` (if non-empty)
    - `reset --hard` to `reset_hard_to` (if non-empty)
    - Deletes branches listed in `delete_branches`
+   - Unsets `branch.<name>.loomForeign` for each branch in `unmark_foreign`
+     (Spec 025)
    - Re-applies `saved_staged_patch` (if non-empty)
    - Re-applies `saved_worktree_patch` (if non-empty)
 
@@ -433,14 +447,19 @@ which `after_continue` handler is invoked during dispatch
   "skip_confirm": false,
   "merged_branches": ["<branch whose every commit was already upstream>"],
   "updated_branch": {"name": "<branch>", "remote": "<remote branch>",
-                     "tip": "<its hash>", "old_tip": "<the hash it replaced>"}
+                     "tip": "<its hash>", "old_tip": "<the hash it replaced>"},
+  "foreign_moves": [{"name": "<foreign branch>", "old": "<hash>", "new": "<hash>"}],
+  "woven_foreign": ["<foreign branch woven here before the update>"],
+  "head_log_len": "<entries in HEAD's reflog when saved, a number; absent from an older loom>"
 }
 ```
 
-After continue: restores pre-existing staged changes, runs submodule update (if
+After continue: restores pre-existing staged changes, moves the foreign refs in
+`foreign_moves` whose new tip HEAD holds (Spec 025), runs submodule update (if
 applicable), reports the upstream commit info and the branch updated from its
 remote when one was named (Spec 010), and proposes removing merged and
-gone-upstream branches.
+gone-upstream branches, a foreign one only when `woven_foreign` names it
+(Spec 025).
 
 ### `commit` context
 

@@ -50,6 +50,40 @@ pub fn branch_delete(workdir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Delete local branch `name` only while it is at `oid`, as `git branch -D`
+/// does otherwise: the ref by compare-and-swap, then its `branch.<name>`
+/// config. Refused for a branch checked out in any worktree, which
+/// `update-ref` would delete regardless.
+pub fn branch_delete_at(workdir: &Path, name: &str, oid: &str) -> Result<()> {
+    if super::git_worktree::worktree_checkouts(workdir)?
+        .iter()
+        .any(|c| c.branch == name)
+    {
+        bail!("Branch `{name}` is checked out in a worktree");
+    }
+    run_git(
+        workdir,
+        &["update-ref", "-d", &format!("refs/heads/{name}"), oid],
+    )
+    .with_context(|| format!("Failed to delete branch '{}'", name))?;
+    let section = format!("branch.{name}.");
+    let mut configured = false;
+    git2::Repository::discover(workdir)?
+        .config()?
+        .open_level(git2::ConfigLevel::Local)?
+        .snapshot()?
+        .entries(None)?
+        .for_each(|entry| configured |= entry.name().is_ok_and(|n| n.starts_with(&section)))?;
+    if configured {
+        run_git(
+            workdir,
+            &["config", "--remove-section", &format!("branch.{name}")],
+        )
+        .with_context(|| format!("Failed to remove the config of branch '{}'", name))?;
+    }
+    Ok(())
+}
+
 /// Switch to an existing local branch.
 ///
 /// Wraps `git switch <name>`.

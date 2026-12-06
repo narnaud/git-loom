@@ -209,6 +209,7 @@ _git-loom() {
             flags=(
                 '-a:Also show remote branches'
                 '--all:Also show remote branches'
+                '--foreign:Merge as a foreign branch, never rewritten or pushed'
             ) ;;
         worktree)
             if [[ -z $nested ]]; then

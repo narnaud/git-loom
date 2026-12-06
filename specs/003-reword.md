@@ -63,5 +63,6 @@ git-loom reword abc1234                         # Git editor
 - On an integration branch, the weave must build and hold the target (Spec 004).
 - Outside one, any Git repository works for a Git-reference target, but the replay is linear: the target must be in HEAD's history with no merge between it and HEAD (Spec 004).
 - A merge commit is never a target (Spec 002).
+- A commit of a foreign branch is refused; renaming a foreign branch is allowed (Spec 025).
 - Branch rename requires an existing local branch.
 - Any short-ID target requires a current branch with upstream tracking and successful shared graph gathering (Spec 002).

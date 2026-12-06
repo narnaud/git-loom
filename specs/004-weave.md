@@ -52,7 +52,7 @@ Mutations MUST remain repository-free until serialization/execution.
 | Edit commit | Mark it `Edit`. |
 | Add branch section / merge | Add corresponding topology, including an empty/new branch. |
 | Weave branch | Move non-woven integration commits to a new section and add its merge before the first remaining pick (all were built on the target), after every merge entry otherwise. |
-| Reassign branch | Transfer a co-located woven section to a surviving branch. |
+| Reassign branch | Transfer a co-located woven section to a surviving branch. Its merge keeps its message only while that message names the surviving label (`Merge branch '<label>'`); otherwise the merge gets a new one. |
 | Replace branch commits | Replace a section's commits with others (its remote version, Spec 010); refused for a section carrying any other ref, co-located or inner, which the new commits could not place. |
 
 ### Move commit
@@ -64,7 +64,7 @@ Remove the commit from its current location and append it to the target branch t
 
 ## Serialization
 
-Emit branch sections first in dependency order. Each resets to its fork and ends with a label. Then emit the integration line and merges referencing those labels. Preserve existing merge messages, use Git defaults for new merges, and retain non-woven refs through `update-ref` directives.
+Emit branch sections first in dependency order. Each resets to its fork and ends with a label. `onto` names the base, so no section label is `onto`: a branch named so is labelled `onto-2` (`-3`, … past a taken label). Then emit the integration line and merges referencing those labels. A section pinned at a foreign branch's tip emits nothing and its merge names that tip by hash; an own section stacked on it resets to that hash (Spec 025). Preserve existing merge messages, use Git defaults for new merges, and retain non-woven refs through `update-ref` directives.
 
 ## Execution and recovery
 
@@ -119,6 +119,6 @@ their mtimes are recorded before the rebase and put back after it (Spec 023).
 
 ## Worktree ref safety
 
-Before rebase, enumerate `git worktree list --porcelain` and reject the entire operation if **any branch the todo can move** is checked out in another non-prunable worktree. This includes refs moved by `update-ref` and HEAD's own branch, moved on rebase completion. The error MUST name the branch and worktree path.
+Before rebase, enumerate `git worktree list --porcelain` and reject the entire operation if **any branch the todo can move** is checked out in another non-prunable worktree. This includes refs moved by `update-ref` and HEAD's own branch, moved on rebase completion. The error MUST name the branch and worktree path. A branch is checked out in a worktree, here and for every loom guard against moving or deleting a checked-out branch, as git counts it: it is that worktree's HEAD, or the branch a rebase there (`rebase-merge/head-name`, `rebase-apply/head-name`) or a bisect there (`BISECT_START`) started from.
 
 The current worktree is exempt because ref, index, and files move together. git lists the main worktree at the common dir with a trailing `/.git` stripped, which is the checkout only when the git dir sits inside it (not for a submodule or `--separate-git-dir`), so the exemption MUST also match `git rev-parse --absolute-git-dir` stripped the same way — absolute, never common, so a linked worktree never exempts the main one. Ignore detached-HEAD worktrees (no branch), bare worktrees, and prunable worktrees whose directories are gone. This guard prevents another worktree retaining its old index/files while its ref moves, which would appear there as phantom staged changes.

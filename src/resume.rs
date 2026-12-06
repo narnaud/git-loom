@@ -250,6 +250,8 @@ pub fn abort_cmd(workdir: &Path, git_dir: &Path) -> Result<()> {
     // state file is the only record of what to undo — so keep both and stop.
     if git::rebase_is_in_progress(git_dir) {
         git::rebase_abort(workdir).context(ABORT_FAILED_HINT.as_str())?;
+    } else if state.command == Resumable::Update {
+        crate::update::refuse_landed_abort(workdir, &state.context)?;
     } else if git::merge_is_in_progress(git_dir) && state.rollback.reset_hard_to.is_empty() {
         // With a hard reset to follow, which ends the merge too, skipped:
         // `git merge --abort` refuses a file staged and then edited again.

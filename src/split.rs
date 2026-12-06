@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use git2::{Oid, Repository};
 
+use crate::core::foreign;
 use crate::core::hunk_select::{self, HunkArgs, Picker};
 use crate::core::hunks::FileEntry;
 use crate::core::repo::{self, Target, TargetKind};
@@ -128,6 +129,7 @@ fn split_commit(
     let workdir = repo::require_workdir(repo, COMMAND)?;
     let commit = repo.revparse_single(commit_hash)?.peel_to_commit()?;
     let commit_oid = commit.id();
+    foreign::refuse_commit(repo, commit_oid)?;
 
     if commit.parent_count() > 1 {
         bail!("Cannot split a merge commit");

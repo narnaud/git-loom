@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use git2::Repository;
 use serde::{Deserialize, Serialize};
 
+use crate::core::foreign;
 use crate::core::repo::{self, Target};
 
 use crate::core::agent_mode;
@@ -114,6 +115,7 @@ fn reword_commit(
 
     let commit = repo.revparse_single(commit_hash)?.peel_to_commit()?;
     let commit_oid = commit.id();
+    foreign::refuse_commit(repo, commit_oid)?;
     // The identity survives the reword: re-stamped on the new message, or
     // restored after an editor that dropped it (Spec 002).
     let keep = commit.message().ok().and_then(changeid::from_message);

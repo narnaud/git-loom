@@ -156,11 +156,21 @@ fn build_plan(
     changed_files: &[String],
     weave_graph: &Weave,
 ) -> Result<AbsorbPlan> {
-    let in_scope: HashMap<Oid, &CommitInfo> = info.commits.iter().map(|c| (c.oid, c)).collect();
+    // Foreign commits are never rewritten, so nothing absorbs into them (Spec 025).
+    let pinned = weave_graph.pinned_commits();
+    let in_scope: HashMap<Oid, &CommitInfo> = info
+        .commits
+        .iter()
+        .filter(|c| !pinned.contains(&c.oid))
+        .map(|c| (c.oid, c))
+        .collect();
     let commit_to_branch: HashMap<Oid, String> = weave_graph
         .branch_sections
         .iter()
-        .flat_map(|s| s.commits.iter().map(move |c| (c.oid, s.label.clone())))
+        .flat_map(|s| {
+            let name = weave::display_label(&s.label);
+            s.commits.iter().map(move |c| (c.oid, name.clone()))
+        })
         .collect();
 
     let mut whole_file_assigned: Vec<(String, Oid)> = Vec::new();

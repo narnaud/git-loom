@@ -192,14 +192,14 @@ same order (Spec 001), same short IDs — so an agent never parses glyphs:
                "state":"tracked"}]
   },
   "branches": [
-    {"names": [{"id":"fu","name":"feature-ui","remote":null}],
+    {"names": [{"id":"fu","name":"feature-ui","remote":null,"foreign":false}],
      "stacked_on": "feature-api", "stacked_on_hidden": false,
      "commits": [
        {"id":"dog","hash":"9c1d044","oid":"9c1d0448…",
         "subject":"feat(ui): render the settings panel","change_id":"I9c1d…",
         "files":[{"id":"dog:0","path":"src/ui.rs","index":"M","worktree":" "}]}
      ]},
-    {"names": [{"id":"fa","name":"feature-api","remote":"synced"}],
+    {"names": [{"id":"fa","name":"feature-api","remote":"synced","foreign":false}],
      "stacked_on": null, "stacked_on_hidden": false,
      "commits": [{"id":"pop","hash":"1a2b3c4","oid":"1a2b3c4d…",
                   "subject":"feat(api): add the settings endpoint",
@@ -232,6 +232,8 @@ same order (Spec 001), same short IDs — so an agent never parses glyphs:
 - `remote` is `synced`, `different`, `gone`, or `null` for a branch never
   pushed — the `✓`/`↑`/`✗` indicators, or none. On Gerrit, `gone` means the
   change was merged or abandoned (Spec 001).
+- `foreign` is `true` for a foreign branch, which no command rewrites,
+  targets or pushes (Spec 025).
 - `state` on a working-tree file is `conflicted`, `tracked` or `untracked`:
   the three groups the local-changes section renders, already classified.
   `index` and `worktree` carry the raw `XY` characters alongside.
@@ -284,7 +286,7 @@ mentions the skipped action in `messages`).
 
 | Command / prompt | Class | Agent-mode behavior |
 |---|---|---|
-| `commit` branch picker (no `-b`, no `-l`) | pre-flight | `needs_input` (select, `allow_other`) listing woven branches; hint: `loom commit -b <branch> -m <message> [files...]` (a new name creates the branch), or `-l` for a loose commit on the integration branch. With `-p` it is raised before the hunk listing, and its hint keeps `-p` and the file filter: the branch prompt answered without them stages whole files, which would undo the picking |
+| `commit` branch picker (no `-b`, no `-l`) | pre-flight | `needs_input` (select, `allow_other`) listing woven branches, foreign ones left out (Spec 025); hint: `loom commit -b <branch> -m <message> [files...]` (a new name creates the branch), or `-l` for a loose commit on the integration branch. With `-p` it is raised before the hunk listing, and its hint keeps `-p` and the file filter: the branch prompt answered without them stages whole files, which would undo the picking |
 | `commit` editor (no `-m`) | pre-flight | `needs_input` (text); hint: pass `-m <message>`; with `-p` it keeps `-p` and the file filter |
 | `split` message editor (no `-m`) | pre-flight | `needs_input` (text); hint repeats the invocation with `-m <message>`, `-p` and the file filter included |
 | `split` file picker (no files, no `-p`) | pre-flight | `needs_input` (multiselect) listing the commit's files; hint: `loom split <target> -m <message> <files...>` |
@@ -292,7 +294,7 @@ mentions the skipped action in `messages`).
 | `reword` commit editor (no `-m`) | pre-flight | `needs_input` (text); hint: pass `-m <message>` |
 | `reword` branch-rename prompt (no `-m`) | pre-flight | `needs_input` (text); hint: `loom reword <target> -m <new-name>` |
 | `drop` confirmations | pre-flight | `needs_confirmation`; hint: `loom drop <target> -y` |
-| `push` branch picker (no branch) | pre-flight | `needs_input` (select) listing woven branches; hint: `loom push <branch>` |
+| `push` branch picker (no branch) | pre-flight | `needs_input` (select) listing woven branches, foreign ones left out (Spec 025); hint: `loom push <branch>` |
 | `push` remote type menu (no `loom.remoteType`, nothing detected) | pre-flight | `needs_input` (select) with every type; hint: `git config loom.remoteType <github\|gitlab\|azure\|gerrit\|plain>`, then re-run |
 | `push` Gerrit `wip/` prefix choice (`--no-pr`) | pre-flight | `needs_input` (select) with the three choices; no flag exists to answer it — ask the user, then rename with `loom reword` or re-run interactively |
 | `push` PR title (GitHub/Azure, multi-commit layer, no `--title` for it) | post-mutation | branch is already pushed → that PR is not created, report `ok`; its `push.prs` entry is `not_created` with the `hint` `Re-run with `loom push <branch> --title <title>`` (Spec 011). Every other PR is created as in a terminal; no browser is ever opened |

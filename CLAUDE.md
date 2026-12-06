@@ -67,6 +67,7 @@ keep it terse and normative, and do not duplicate rules, docs, or examples.
 | `specs/022-worktree.md` | Worktrees, each holding its own integration branch |
 | `specs/023-mtime.md` | Working-tree mtimes kept across a rebase for files whose bytes are unchanged |
 | `specs/024-gui.md` | GUI: the `git-loom-gui` window on the integration branch |
+| `specs/025-foreign.md` | Foreign branches: woven at a fixed tip, never rewritten, targeted or pushed; own branches stack on them; `update` follows their remote |
 
 ## Commands
 
@@ -108,6 +109,7 @@ branches, and autostash), then `Rollback::apply_abort()` applies populated field
 | `delete_branches` | remove temp refs; `commit`, fold files/commit/relative, `merge` (remote pick's tracking branch) |
 | `saved_staged_patch` | restore index; `absorb`, `commit`, `drop`, `fold`, `merge`, `reword`, `swap`, `update` |
 | `saved_worktree_patch` | restore worktree; `absorb`, `merge` |
+| `unmark_foreign` | unset the foreign mark the operation set; `merge --foreign` (Spec 025) |
 
 The index comes back unstaged otherwise: `git rebase --abort` replays its
 autostash into the working tree only. `commit` saves the whole pre-commit index
@@ -117,7 +119,9 @@ the success path lives in `CommitContext` (Spec 014).
 Every new resumable `weave::run_rebase` caller must populate `Rollback` before
 saving `LoomState`, under its own `transaction::Resumable`, which
 `resume::dispatch_after_continue` must then dispatch.
-There is no abort dispatcher; `Rollback::apply_abort()` owns cleanup.
+There is no abort dispatcher; `Rollback::apply_abort()` owns cleanup. The one
+command check is a refusal: an `update` whose rebase landed is not aborted
+(`update::refuse_landed_abort`, Spec 014).
 
 `roll_back_failed_rebase` skips that cleanup when the rebase never started,
 because nothing was autostashed — unless `reset_mixed_to` or `reset_hard_to` is

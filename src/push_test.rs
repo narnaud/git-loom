@@ -1,4 +1,5 @@
 use crate::core::test_helpers::TestRepo;
+use std::collections::HashMap;
 
 // ── append_remote_urls tests ─────────────────────────────────────────────
 
@@ -370,6 +371,7 @@ fn stack_info(
         ],
         working_changes: vec![],
         context_commits: vec![],
+        foreign_owners: Default::default(),
     }
 }
 
@@ -394,7 +396,7 @@ fn layer(branch: &str, base: &str) -> super::Layer {
 #[test]
 fn plan_push_of_a_lone_branch_targets_upstream() {
     let info = stack_info(None, None, None);
-    let plan = super::plan_push(&info, "x", "main");
+    let plan = super::plan_push_on(&info, "x", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("x", "main")]);
     assert!(plan.republish.is_empty());
     assert!(plan.not_pushed.is_empty());
@@ -405,7 +407,7 @@ fn plan_push_of_a_lone_branch_targets_upstream() {
 #[test]
 fn plan_push_chains_bases_bottom_up() {
     let info = stack_info(None, None, None);
-    let plan = super::plan_push(&info, "c", "main");
+    let plan = super::plan_push_on(&info, "c", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(
         plan.layers,
         vec![layer("a", "main"), layer("b", "a"), layer("c", "b")]
@@ -417,7 +419,7 @@ fn plan_push_chains_bases_bottom_up() {
 #[test]
 fn plan_push_republishes_stale_upstack_and_hints_the_rest() {
     let info = stack_info(None, Some(RemoteStatus::Different), None);
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("a", "main"), layer("b", "a")]);
     assert_eq!(plan.republish, vec![layer("c", "b")]);
     assert_eq!(plan.not_pushed, vec!["d"]);
@@ -452,7 +454,7 @@ fn refuse_hidden_names_the_hidden_layer() {
 #[test]
 fn plan_push_skips_synced_and_gone_upstack() {
     let info = stack_info(None, Some(RemoteStatus::Synced), Some(RemoteStatus::Gone));
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert!(plan.republish.is_empty());
     assert!(plan.not_pushed.is_empty());
 }
@@ -460,7 +462,7 @@ fn plan_push_skips_synced_and_gone_upstack() {
 #[test]
 fn plan_push_drops_a_gone_bottom_layer() {
     let info = with_remote(stack_info(None, None, None), "a", Some(RemoteStatus::Gone));
-    let plan = super::plan_push(&info, "c", "main");
+    let plan = super::plan_push_on(&info, "c", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("b", "main"), layer("c", "b")]);
     assert_eq!(plan.requested(), "c");
     assert_eq!(plan.branches(), vec!["b", "c"]);
@@ -469,7 +471,7 @@ fn plan_push_drops_a_gone_bottom_layer() {
 #[test]
 fn plan_push_drops_a_gone_middle_layer() {
     let info = stack_info(Some(RemoteStatus::Gone), None, None);
-    let plan = super::plan_push(&info, "c", "main");
+    let plan = super::plan_push_on(&info, "c", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("a", "main"), layer("c", "a")]);
 }
 
@@ -480,7 +482,7 @@ fn plan_push_keeps_the_requested_branch_when_it_is_gone() {
         "a",
         Some(RemoteStatus::Gone),
     );
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("b", "main")]);
     assert_eq!(plan.requested(), "b");
     assert!(!plan.is_stacked());
@@ -493,7 +495,7 @@ fn plan_push_rebases_a_republished_layer_over_a_gone_one() {
         Some(RemoteStatus::Gone),
         Some(RemoteStatus::Different),
     );
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("a", "main"), layer("b", "a")]);
     assert_eq!(plan.republish, vec![layer("d", "b")]);
     assert!(plan.not_pushed.is_empty());
@@ -502,7 +504,7 @@ fn plan_push_rebases_a_republished_layer_over_a_gone_one() {
 #[test]
 fn plan_push_republishes_over_a_never_pushed_layer() {
     let info = stack_info(None, None, Some(RemoteStatus::Different));
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.republish, vec![layer("d", "b")]);
     assert_eq!(plan.not_pushed, vec!["c"]);
 }
@@ -510,7 +512,7 @@ fn plan_push_republishes_over_a_never_pushed_layer() {
 #[test]
 fn plan_push_republishes_a_layer_that_only_added_commits() {
     let info = stack_info(None, Some(RemoteStatus::Different), None);
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.republish, vec![layer("c", "b")]);
     assert_eq!(plan.not_pushed, vec!["d"]);
 }
@@ -522,7 +524,7 @@ fn plan_push_keeps_a_synced_layer_as_a_republished_base() {
         Some(RemoteStatus::Synced),
         Some(RemoteStatus::Different),
     );
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.republish, vec![layer("d", "c")]);
     assert!(plan.not_pushed.is_empty());
 }
@@ -538,7 +540,7 @@ fn plan_push_falls_back_to_upstream_when_everything_below_is_gone() {
         "a",
         Some(RemoteStatus::Gone),
     );
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(plan.layers, vec![layer("b", "main")]);
     assert_eq!(plan.republish, vec![layer("d", "b")]);
 }
@@ -550,7 +552,7 @@ fn plan_push_keeps_gone_out_of_the_message_but_still_hints_upstack() {
         "a",
         Some(RemoteStatus::Gone),
     );
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(
         super::pushed_message("origin", &plan),
         "Pushed `b` to `origin`
@@ -562,7 +564,7 @@ Re-pushed above `b`: `c`"
 #[test]
 fn is_chain_counts_republished_layers_too() {
     let info = stack_info(None, None, None);
-    let lone = super::plan_push(&info, "x", "main");
+    let lone = super::plan_push_on(&info, "x", "main", &HashMap::new(), &|_| false, None);
     assert!(!lone.is_stacked());
     assert!(!lone.is_chain());
 
@@ -571,13 +573,13 @@ fn is_chain_counts_republished_layers_too() {
         "a",
         None,
     );
-    let bottom = super::plan_push(&info, "a", "main");
+    let bottom = super::plan_push_on(&info, "a", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(bottom.layers, vec![layer("a", "main")]);
     assert_eq!(bottom.republish, vec![layer("b", "a")]);
     assert!(!bottom.is_stacked(), "a has nothing below it");
     assert!(bottom.is_chain(), "a and b form a PR chain");
 
-    let stacked = super::plan_push(&info, "b", "main");
+    let stacked = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert!(stacked.is_chain());
 
     assert!(!super::PushPlan::single("x").is_chain());
@@ -586,7 +588,7 @@ fn is_chain_counts_republished_layers_too() {
 #[test]
 fn unsupported_stacks_are_refused_with_one_message() {
     let info = stack_info(None, None, None);
-    let stacked = super::plan_push(&info, "b", "main");
+    let stacked = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     let refusal = |remote_type, has_cli| {
         super::refuse_unsupported_stack(&remote_type, &stacked, has_cli)
             .unwrap_err()
@@ -612,7 +614,7 @@ fn unsupported_stacks_are_refused_with_one_message() {
     ] {
         assert!(super::refuse_unsupported_stack(&supported, &stacked, true).is_ok());
     }
-    let lone = super::plan_push(&info, "x", "main");
+    let lone = super::plan_push_on(&info, "x", "main", &HashMap::new(), &|_| false, None);
     assert!(super::refuse_unsupported_stack(&super::RemoteType::AzureDevOps, &lone, false).is_ok());
     assert!(super::refuse_unsupported_stack(&super::RemoteType::GitHub, &lone, false).is_ok());
 }
@@ -639,7 +641,7 @@ fn pr_not_created_message_lists_link_then_hint() {
 #[test]
 fn pushed_message_lists_layers_and_republished() {
     let info = stack_info(None, Some(RemoteStatus::Different), None);
-    let plan = super::plan_push(&info, "b", "main");
+    let plan = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
     assert_eq!(
         super::pushed_message("origin", &plan),
         "Pushed `a`, `b` to `origin`\nRe-pushed above `b`: `c`"
@@ -733,7 +735,10 @@ fn push_report_serializes_only_what_happened() {
     };
     let mut report = super::PushReport::new("origin", &super::RemoteType::GitHub);
     let info = stack_info(None, Some(RemoteStatus::Different), None);
-    report.pushed(&super::plan_push(&info, "b", "main"), []);
+    report.pushed(
+        &super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None),
+        [],
+    );
     report.pr(
         &layer("a", "main"),
         super::PrState::Updated,
@@ -975,7 +980,14 @@ fn push_plain_sends_the_whole_chain_in_one_push() {
     let b_tip = test_repo.commit("B1", "b1.txt");
     test_repo.create_branch("feature-b");
     let info = crate::core::repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
-    let plan = super::plan_push(&info, "feature-b", "main");
+    let plan = super::plan_push_on(
+        &info,
+        "feature-b",
+        "main",
+        &HashMap::new(),
+        &|_| false,
+        None,
+    );
     assert_eq!(plan.branches(), vec!["feature-a", "feature-b"]);
 
     let mut report = super::PushReport::new("origin", &super::RemoteType::Plain);
@@ -1349,9 +1361,15 @@ fn a_gerrit_push_as_wip_shows_the_links_and_sets_the_upstream() {
         let worker = scope.spawn(|| {
             ui::install(tx, ui::test_words);
             let mut report = Default::default();
-            let result =
-                super::push_gerrit_no_pr(&workdir, "origin", "feature-a", false, &mut report)
-                    .map(|()| report);
+            let result = super::push_gerrit_no_pr(
+                &workdir,
+                "origin",
+                "feature-a",
+                false,
+                &Default::default(),
+                &mut report,
+            )
+            .map(|()| report);
             ui::uninstall();
             result
         });
@@ -1385,4 +1403,515 @@ fn a_gerrit_push_as_wip_shows_the_links_and_sets_the_upstream() {
     )
     .unwrap();
     assert_eq!(upstream.trim(), "origin/wip/feature-a");
+}
+
+/// `loom push feature-a --no-pr` on Gerrit, answering `choice` (`as is` or
+/// `wip`), beside foreign `theirs` tracking `origin/<tracked>`; returns the
+/// result and the remote branches the push left.
+fn gerrit_no_pr_push_beside(tracked: &str, choice: &str) -> (anyhow::Result<()>, Vec<String>) {
+    use crate::core::ui::{self, Answer, Request};
+
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    test_repo.set_config("loom.remoteType", "gerrit");
+    let base = test_repo.head_oid();
+    test_repo.create_branch_at_commit("theirs", base);
+    for (key, value) in [
+        ("branch.theirs.remote", "origin"),
+        ("branch.theirs.merge", &format!("refs/heads/{tracked}")),
+    ] {
+        crate::git::run_git(&workdir, &["config", key, value]).unwrap();
+    }
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    test_repo.branch_with_commits("feature-a", base, &["A1"]);
+    test_repo.merge_no_ff("feature-a");
+
+    let answer = match choice {
+        "wip" => "Push as `wip/feature-a` instead",
+        _ => "Push as `feature-a` (admin required to delete it later)",
+    };
+    let result = test_repo.in_dir(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                ui::install(tx, ui::test_words);
+                let result = super::run(Some("feature-a".to_string()), true, false, None, false);
+                ui::uninstall();
+                result
+            });
+            for request in rx {
+                if let Request::Prompt { reply, .. } = request {
+                    let _ = reply.send(Some(Answer::Text(answer.to_string())));
+                }
+            }
+            worker.join().unwrap()
+        })
+    });
+    let remote = crate::git::run_git_stdout(&workdir, &["ls-remote", "--heads", "origin"]).unwrap();
+    let heads = remote
+        .lines()
+        .filter_map(|l| l.split_once("refs/heads/").map(|(_, h)| h.to_string()))
+        .filter(|h| h != "main")
+        .collect();
+    (result, heads)
+}
+
+/// Refused only for the destination picked, after the pick.
+#[test]
+fn a_gerrit_no_pr_push_checks_the_destination_it_picks() {
+    let (result, heads) = gerrit_no_pr_push_beside("feature-a", "wip");
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(heads, ["wip/feature-a"]);
+
+    let (result, heads) = gerrit_no_pr_push_beside("wip/feature-a", "as is");
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(heads, ["feature-a"]);
+
+    let (result, heads) = gerrit_no_pr_push_beside("feature-a", "as is");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot push `feature-a`: `origin/feature-a` is foreign branch `theirs`'s remote branch\n\
+         Rename it first (`loom reword feature-a -m <new-name>`)"
+    );
+    assert!(heads.is_empty(), "{heads:?}");
+
+    let (result, heads) = gerrit_no_pr_push_beside("wip/feature-a", "wip");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot push `feature-a`: `origin/wip/feature-a` is foreign branch `theirs`'s remote branch\n\
+         Rename it first (`loom reword feature-a -m <new-name>`)"
+    );
+    assert!(heads.is_empty(), "{heads:?}");
+}
+
+// ── Stacked on a foreign branch (Spec 025) ──────────────────────────────
+
+fn foreign(
+    name: &str,
+    remote_branch: Option<&str>,
+) -> HashMap<String, Option<super::RemoteBranch>> {
+    let remote = remote_branch.map(|branch| super::RemoteBranch {
+        remote: "origin".to_string(),
+        branch: branch.to_string(),
+    });
+    HashMap::from([(name.to_string(), remote)])
+}
+
+#[test]
+fn plan_push_on_a_foreign_branch_targets_its_remote_branch() {
+    let info = stack_info(None, None, None);
+    let plan = super::plan_push_on(
+        &info,
+        "c",
+        "main",
+        &foreign("a", Some("theirs")),
+        &|_| false,
+        None,
+    );
+
+    assert_eq!(plan.layers, vec![layer("b", "theirs"), layer("c", "b")]);
+    assert_eq!(plan.branches(), vec!["b", "c"]);
+    assert_eq!(
+        plan.foreign_base,
+        Some(super::ForeignBase {
+            name: "a".to_string(),
+            remote: Some(super::RemoteBranch {
+                remote: "origin".to_string(),
+                branch: "theirs".to_string(),
+            }),
+        })
+    );
+}
+
+#[test]
+fn plan_push_cuts_everything_below_the_topmost_foreign_branch() {
+    let info = stack_info(None, None, None);
+    let plan = super::plan_push_on(&info, "c", "main", &foreign("b", None), &|_| false, None);
+
+    assert_eq!(plan.layers, vec![layer("c", "b")]);
+    assert!(!plan.is_stacked());
+    assert_eq!(plan.foreign_base.unwrap().remote, None);
+}
+
+/// An own ref at the foreign tip, the status graph's name for it, is cut
+/// like the foreign branch: it is no layer, and the PR targets the foreign one.
+#[test]
+fn plan_push_cuts_an_own_ref_at_the_foreign_tip() {
+    let mut info = stack_info(None, None, None);
+    info.branches.insert(0, branch("a-alias", 1, None));
+    let floor = Some((oid(1), "a".to_string()));
+    let plan = super::plan_push_on(
+        &info,
+        "c",
+        "main",
+        &foreign("a", Some("theirs")),
+        &|_| false,
+        floor,
+    );
+
+    assert_eq!(plan.layers, vec![layer("b", "theirs"), layer("c", "b")]);
+    assert_eq!(plan.foreign_base.unwrap().name, "a");
+}
+
+/// A foreign ref moved on past this worktree's HEAD, out of the downstack,
+/// still gives the bottom layer its base.
+#[test]
+fn plan_push_targets_a_foreign_branch_off_the_downstack() {
+    let mut info = stack_info(None, None, None);
+    info.branches.retain(|b| b.name != "a");
+    let floor = Some((oid(1), "a".to_string()));
+    let plan = super::plan_push_on(
+        &info,
+        "c",
+        "main",
+        &foreign("a", Some("theirs")),
+        &|_| false,
+        floor,
+    );
+
+    assert_eq!(plan.layers, vec![layer("b", "theirs"), layer("c", "b")]);
+    assert_eq!(plan.foreign_base.unwrap().name, "a");
+}
+
+#[test]
+fn a_foreign_base_the_forge_cannot_target_is_refused() {
+    let info = stack_info(None, None, None);
+    let on_remote = super::plan_push_on(
+        &info,
+        "b",
+        "main",
+        &foreign("a", Some("theirs")),
+        &|_| false,
+        None,
+    );
+    let refusal = |remote_type, plan| {
+        super::refuse_foreign_base(&remote_type, plan, "origin")
+            .err()
+            .map(|e| e.to_string())
+    };
+
+    for ok in [
+        super::RemoteType::GitHub,
+        super::RemoteType::GitLab,
+        super::RemoteType::Plain,
+    ] {
+        assert_eq!(refusal(ok, &on_remote), None);
+    }
+    assert_eq!(
+        refusal(super::RemoteType::AzureDevOps, &on_remote).unwrap(),
+        "Cannot create a PR stacked on foreign branch `a`\n\
+         Azure DevOps has no stacked pull requests\n\
+         Push without PRs (`--no-pr`)"
+    );
+    assert!(
+        refusal(super::RemoteType::Gerrit, &on_remote)
+            .unwrap()
+            .contains("upload `a`'s commits as changes of yours")
+    );
+
+    let no_remote = super::plan_push_on(&info, "b", "main", &foreign("a", None), &|_| false, None);
+    assert!(
+        refusal(super::RemoteType::GitHub, &no_remote)
+            .unwrap()
+            .contains("Foreign branch `a` has no remote branch for a PR to target")
+    );
+
+    let own = super::plan_push_on(&info, "b", "main", &HashMap::new(), &|_| false, None);
+    assert_eq!(refusal(super::RemoteType::Gerrit, &own), None);
+}
+
+#[test]
+fn a_lone_layer_on_a_foreign_branch_still_needs_gh() {
+    let info = stack_info(None, None, None);
+    let plan = super::plan_push_on(
+        &info,
+        "b",
+        "main",
+        &foreign("a", Some("theirs")),
+        &|_| false,
+        None,
+    );
+
+    let err = super::refuse_unsupported_stack(&super::RemoteType::GitHub, &plan, false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with("Cannot create stacked PRs: `b` is stacked on `a`"),
+        "{err}"
+    );
+    assert!(super::refuse_unsupported_stack(&super::RemoteType::GitHub, &plan, true).is_ok());
+}
+
+#[test]
+fn the_foreign_pr_heads_the_stack_chain() {
+    let chain = vec![
+        (layer("theirs", ""), Some(5)),
+        (layer("b", "theirs"), Some(2)),
+        (layer("c", "b"), Some(3)),
+    ];
+    assert_eq!(super::stack_pr_numbers(&chain), vec![5, 2, 3]);
+}
+
+#[test]
+fn stack_registration_on_a_foreign_pr() {
+    use super::StackAction;
+    // The foreign PR is in stack 3: the own PRs are added to it.
+    let in_stack = super::plan_stack_registration(&[Some(3), None, None]);
+    assert_eq!(in_stack, StackAction::Extend { stack: 3, from: 1 });
+    assert_eq!(super::foreign_link_notice(&in_stack, Some(("x", 5))), None);
+
+    // In no stack: a new one links the colleague's PR, and says so.
+    let none = super::plan_stack_registration(&[None, None]);
+    assert_eq!(none, StackAction::Create);
+    assert_eq!(
+        super::foreign_link_notice(&none, Some(("x", 5))).unwrap(),
+        "Linked `x`'s PR #5 into the new stack (it is a colleague's PR)"
+    );
+    assert_eq!(super::foreign_link_notice(&none, None), None);
+
+    // Own PRs already stacked elsewhere: left alone.
+    assert_eq!(
+        super::plan_stack_registration(&[None, Some(4)]),
+        StackAction::Conflict
+    );
+}
+
+/// A colleague's branch stacked on an own one is never re-published, however
+/// far its remote moved.
+#[test]
+fn plan_push_never_republishes_a_foreign_branch_above() {
+    let info = stack_info(
+        None,
+        Some(RemoteStatus::Different),
+        Some(RemoteStatus::Different),
+    );
+    let plan = super::plan_push_on(
+        &info,
+        "b",
+        "main",
+        &foreign("c", Some("c")),
+        &|_| false,
+        None,
+    );
+
+    assert!(plan.republish.is_empty(), "{:?}", plan.republish);
+    assert!(plan.not_pushed.is_empty());
+    assert_eq!(plan.branches(), vec!["a", "b"]);
+}
+
+/// A colleague's stack [#10, #11] is extended only at #11: the Stacks API
+/// appends onto the top.
+#[test]
+fn only_the_pr_no_open_member_is_based_on_tops_a_stack() {
+    // `GET repos/{o}/{r}/stacks/{n}`, members bottom first.
+    let stack = |second_state: &str| {
+        let member = |number: u64, state: &str, head: &str, base: &str| {
+            serde_json::json!({
+                "number": number, "state": state, "draft": false, "merged_at": null,
+                "head": {"ref": head, "sha": "0".repeat(40)}, "base": {"ref": base},
+            })
+        };
+        serde_json::json!({
+            "id": 1, "number": 3, "node_id": "S_1",
+            "url": "https://api.github.com/repos/o/r/stacks/3",
+            "base": {"ref": "main"}, "open": true, "created_at": "2026-01-01T00:00:00Z",
+            "pull_requests": [
+                member(10, "open", "x", "main"),
+                member(11, second_state, "x-2", "x"),
+            ]
+        })
+        .to_string()
+    };
+
+    assert_eq!(super::is_stack_top(&stack("open"), 10), Some(false));
+    assert_eq!(super::is_stack_top(&stack("open"), 11), Some(true));
+    assert_eq!(super::is_stack_top(&stack("closed"), 10), Some(true));
+    assert_eq!(super::is_stack_top(&stack("open"), 12), None);
+    assert_eq!(super::is_stack_top("null", 10), None);
+}
+
+#[test]
+fn a_stack_loom_could_not_read_is_reported_as_unread() {
+    assert_eq!(super::not_on_top_warning(Some(true), 3, 5), None);
+    assert!(
+        super::not_on_top_warning(Some(false), 3, 5)
+            .unwrap()
+            .starts_with("Stack #3 has PRs above #5 — left as it is")
+    );
+    assert_eq!(
+        super::not_on_top_warning(None, 3, 5).as_deref(),
+        Some(super::UNREAD_STACK_WARNING)
+    );
+}
+
+#[test]
+fn a_gitlab_foreign_base_on_another_remote_is_refused() {
+    let info = stack_info(None, None, None);
+    let plan = super::plan_push_on(
+        &info,
+        "b",
+        "main",
+        &foreign("a", Some("theirs")),
+        &|_| false,
+        None,
+    );
+
+    let err = super::refuse_foreign_base(&super::RemoteType::GitLab, &plan, "fork")
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot create a PR stacked on foreign branch `a`\n\
+         Its remote branch is not on `fork`\n\
+         Push without PRs (`--no-pr`)"
+    );
+}
+
+/// A plain remote opens no PR, so a foreign base without an upstream is
+/// pushed under.
+#[test]
+fn a_plain_push_on_a_foreign_base_without_an_upstream_is_not_refused() {
+    let info = stack_info(None, None, None);
+    let plan = super::plan_push_on(&info, "b", "main", &foreign("a", None), &|_| false, None);
+
+    super::refuse_foreign_base(&super::RemoteType::Plain, &plan, "origin").unwrap();
+    assert!(super::refuse_foreign_base(&super::RemoteType::GitHub, &plan, "origin").is_err());
+}
+
+/// Own `c` would land on `origin/c`, which foreign `a` tracks through
+/// `colleague`, another name for the same repository. A fetch pruned
+/// `colleague/c`, which the colleague may have pushed again since.
+#[test]
+fn a_push_onto_a_foreign_branch_remote_branch_is_refused() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let url = test_repo.remote_path().unwrap();
+    let url = url.to_str().unwrap();
+    crate::git::run_git(
+        &workdir,
+        &["remote", "add", "colleague", &format!("{url}/")],
+    )
+    .unwrap();
+    crate::git::run_git(&workdir, &["remote", "add", "fork", "/elsewhere/fork.git"]).unwrap();
+    let refs = [super::ForeignRef {
+        name: "a".to_string(),
+        local: git2::Oid::ZERO_SHA1,
+        upstream: super::Tracking::Gone,
+        remote: Some(super::RemoteBranch {
+            remote: "colleague".to_string(),
+            branch: "c".to_string(),
+        }),
+    }];
+
+    let err = super::refuse_foreign_destination(&workdir, &refs, "c", "c", "origin")
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot push `c`: `origin/c` is foreign branch `a`'s remote branch\n\
+         Rename it first (`loom reword c -m <new-name>`)"
+    );
+    super::refuse_foreign_destination(&workdir, &refs, "c", "c", "colleague").unwrap_err();
+    super::refuse_foreign_destination(&workdir, &refs, "c", "c", "fork").unwrap();
+    super::refuse_foreign_destination(&workdir, &refs, "c", "d", "origin").unwrap();
+}
+
+/// `theirs` is foreign and published on `origin`; `mine` is woven and not.
+fn repo_with_a_push_mapping(mapping: &str) -> (TestRepo, git2::Oid, git2::Oid) {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    test_repo.set_config("loom.remoteType", "plain");
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::git::run_git(&workdir, &["push", "-q", "-u", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&workdir, "theirs").unwrap();
+    let mine = test_repo.branch_with_commits("mine", base, &["M1"]);
+    test_repo.merge_no_ff("mine");
+    test_repo.set_config("remote.origin.push", mapping);
+    (test_repo, theirs, mine)
+}
+
+fn remote_tip(test_repo: &TestRepo, name: &str) -> Option<String> {
+    crate::git::run_git_stdout(
+        &test_repo.workdir(),
+        &["ls-remote", "origin", &format!("refs/heads/{name}")],
+    )
+    .unwrap()
+    .split_whitespace()
+    .next()
+    .map(str::to_string)
+}
+
+#[test]
+fn a_push_follows_a_push_mapping_to_a_free_name() {
+    let (test_repo, _, mine) = repo_with_a_push_mapping("refs/heads/*:refs/heads/me/*");
+
+    test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true, true, None, false))
+        .unwrap();
+
+    assert_eq!(remote_tip(&test_repo, "me/mine"), Some(mine.to_string()));
+    assert_eq!(remote_tip(&test_repo, "mine"), None);
+    let upstream = crate::git::run_git_stdout(
+        &test_repo.workdir(),
+        &["rev-parse", "--abbrev-ref", "mine@{upstream}"],
+    )
+    .unwrap();
+    assert_eq!(upstream.trim(), "origin/me/mine");
+}
+
+#[test]
+fn a_push_mapping_onto_a_foreign_remote_branch_is_refused() {
+    let (test_repo, theirs, _) = repo_with_a_push_mapping("refs/heads/mine:refs/heads/theirs");
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("mine".to_string()), true, true, None, false))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Cannot push `mine`: `origin/theirs` is foreign branch `theirs`'s remote branch\n\
+         Rename it first (`loom reword mine -m <new-name>`)"
+    );
+    assert_eq!(remote_tip(&test_repo, "theirs"), Some(theirs.to_string()));
+    assert_eq!(remote_tip(&test_repo, "mine"), None);
+}
+
+/// Without a foreign branch the push names the branch alone, as git maps
+/// it; with one it names the destination the check read, so git writes no
+/// other ref.
+#[test]
+fn checked_refspec_names_the_destination_only_with_a_foreign_branch() {
+    use crate::core::foreign::boundary::ForeignRefs;
+
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    test_repo.set_config("push.default", "upstream");
+    test_repo.set_config("branch.topic.remote", "origin");
+    test_repo.set_config("branch.topic.merge", "refs/heads/mine");
+    let spec = |refs: &ForeignRefs| super::checked_refspec(&workdir, refs, "topic", "origin");
+    assert_eq!(spec(&ForeignRefs::default()).unwrap(), None);
+
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("colleague", &base.to_string());
+    test_repo.set_config("branch.colleague.remote", "origin");
+    test_repo.set_config("branch.colleague.merge", "refs/heads/topic");
+    crate::core::foreign::mark(&workdir, "colleague").unwrap();
+    let refs = ForeignRefs::read(&test_repo.repo).unwrap();
+    assert_eq!(
+        spec(&refs).unwrap().as_deref(),
+        Some("refs/heads/topic:refs/heads/mine")
+    );
+
+    test_repo.set_config("branch.topic.merge", "refs/heads/topic");
+    let err = spec(&refs).unwrap_err().to_string();
+    assert!(
+        err.starts_with(
+            "Cannot push `topic`: `origin/topic` is foreign branch `colleague`'s remote branch"
+        ),
+        "{err}"
+    );
 }

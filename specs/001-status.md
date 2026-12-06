@@ -68,13 +68,15 @@ A feature branch is any local branch whose tip is in `upstream..HEAD` (including
   for `origin/main`, or a local upstream `main` itself) when it sits at the
   base.
 
+A foreign branch is placed at its pin's tip (Spec 025).
+
 Each section has a bracketed header (`│╭─ [name]`), owned commits (`│●`), and `├╯`. A branch at the base is an empty header/close section. Empty sections sit below the loose commits and above the branches that own commits. If several branches share a tip, render multiple headers over one commit set: alphabetically last on top with `│╭─`, then `│├─`.
 
-Ownership walks parents from each branch tip and stops at the base or another branch tip. Thus a stacked branch owns only commits above the branch below it. Adjacent sections are stacked (`│├─`, `││`) when the last commit of one parents the first commit of the next. The same adjacency determines stacked pushes (Spec 011).
+Ownership walks parents from each branch tip and stops at the base or another branch tip. Thus a stacked branch owns only commits above the branch below it. Adjacent sections are stacked (`│├─`, `││`) when the last commit of one parents the first commit of the next, or the next is an own section on a foreign tip (Spec 025). The same adjacency determines stacked pushes (Spec 011).
 
 Feature branches normally remain parallel: each forks from the base and is woven into the integration branch by its own merge commit (Specs 004 and 006).
 
-Append the applicable remote indicator (`✓`, `↑`, or `✗`) after `]`; show none for a never-pushed local-only branch. A branch with no upstream uses `branch.<name>.loomGerritRevision`, what Gerrit last held for it (Specs 010 and 011): `✓` when that revision is the tip, `✗` for `closed` (merged or abandoned), `↑` otherwise. `update` never removes a branch for it: only a gone upstream counts (Spec 010).
+Append the applicable remote indicator (`✓`, `↑`, or `✗`) after `]`; show none for a never-pushed local-only branch. A foreign branch's marker follows it (Spec 025). A branch with no upstream uses `branch.<name>.loomGerritRevision`, what Gerrit last held for it (Specs 010 and 011): `✓` when that revision is the tip, `✗` for `closed` (merged or abandoned), `↑` otherwise. `update` never removes a branch for it: only a gone upstream counts (Spec 010).
 
 ### Loose commits and base
 

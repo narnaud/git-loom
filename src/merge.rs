@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use git2::{BranchType, Oid, Repository};
 use serde::{Deserialize, Serialize};
 
+use crate::core::foreign;
+use crate::core::foreign::boundary::{Boundary, Scope};
 use crate::core::msg;
 use crate::core::repo;
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
@@ -24,6 +26,11 @@ struct MergeContext {
 /// not currently woven. With `--all`, also shows remote branches without a
 /// local counterpart.
 pub fn run(branch: Option<String>, all: bool) -> Result<()> {
+    run_as(branch, all, false)
+}
+
+/// [`run`], marking the branch foreign first when `foreign` (Spec 025).
+pub fn run_as(branch: Option<String>, all: bool, foreign: bool) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "merge")?;
     let git_dir = repo.path().to_path_buf();
@@ -49,6 +56,24 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
         None => pick_branch(&repo, &info, &others, &merged, all)?,
     };
     refuse_unreplayable(workdir, &branch_name)?;
+    // Whatever the weave would refuse once the branch is merged is refused
+    // before anything changes, a plain merge's included (Spec 025).
+    if (foreign || !foreign::foreign_branches(&repo).is_empty())
+        && let Scope::Integration(boundary) = Boundary::scope(&repo)?
+    {
+        let tip = repo.revparse_single(&branch_name)?.peel_to_commit()?.id();
+        if foreign {
+            let local = if repo.find_branch(&branch_name, BranchType::Local).is_ok() {
+                branch_name.clone()
+            } else {
+                repo::upstream_local_branch(&branch_name)
+            };
+            boundary.check_new_tip(&repo, &local, tip, &[])?;
+            boundary.check_merge(&repo, Some(&local), tip)?;
+        } else {
+            boundary.check_merge(&repo, None, tip)?;
+        }
+    }
 
     // Remote branches need a local tracking branch before they can be merged.
     let created = repo.find_branch(&branch_name, BranchType::Local).is_err();
@@ -67,14 +92,23 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
         local
     };
 
+    // Only a mark set here is undone.
+    let marked = foreign && !foreign::is_foreign(&repo, &local_name);
+
     // The merge is one transaction (Spec 005): the uncommitted work is saved in
     // the state and set aside, and `loom abort` returns to exactly where it
     // started, whatever happened in between.
-    let state = match begin(&repo, workdir, &git_dir, &local_name, created) {
+    let state = match begin(&repo, workdir, &git_dir, &local_name, created, marked) {
         Ok(state) => state,
         Err(e) => {
             if created {
                 discard_created(workdir, &local_name);
+            } else if marked && let Err(unmark) = foreign::unmark(&repo, workdir, &local_name) {
+                msg::warn(&format!(
+                    "Could not clear the foreign mark of `{local_name}` ({unmark})\n\
+                     Clear it with `git config --unset {}`",
+                    foreign::key(&local_name)
+                ));
             }
             return Err(e);
         }
@@ -130,6 +164,7 @@ fn begin(
     git_dir: &Path,
     local_name: &str,
     created: bool,
+    marked: bool,
 ) -> Result<LoomState> {
     let state = LoomState {
         command: Resumable::Merge,
@@ -142,6 +177,11 @@ fn begin(
             },
             saved_staged_patch: git::diff_cached_without_submodules(workdir)?,
             saved_worktree_patch: git::diff_head_without_submodules(workdir)?,
+            unmark_foreign: if marked {
+                vec![local_name.to_string()]
+            } else {
+                Vec::new()
+            },
             ..Rollback::default()
         },
         context: serde_json::to_value(MergeContext {
@@ -153,6 +193,12 @@ fn begin(
         skipped_fixups: Vec::new(),
     };
     transaction::save(git_dir, &state)?;
+    // Before the merge, so a paused one is already pinned, and after the
+    // save, so `loom abort` undoes it whenever it was set (Spec 025).
+    if marked && let Err(e) = foreign::mark(workdir, local_name) {
+        transaction::delete(git_dir)?;
+        return Err(e);
+    }
     git::snapshot_mtimes(workdir, Some("HEAD"));
     let dirty = !state.rollback.saved_worktree_patch.is_empty()
         || !state.rollback.saved_staged_patch.is_empty();

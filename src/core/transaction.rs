@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::core::foreign;
 use crate::git;
 
 /// A command `loom continue` can resume, named in the state file in lowercase.
@@ -90,6 +91,9 @@ pub struct Rollback {
     /// Working-tree diff saved before the rebase (may be empty).
     #[serde(default)]
     pub saved_worktree_patch: String,
+    /// Branches this operation marked foreign, unmarked on abort (Spec 025).
+    #[serde(default)]
+    pub unmark_foreign: Vec<String>,
 }
 
 impl Rollback {
@@ -117,6 +121,9 @@ impl Rollback {
             git::reset_hard(workdir, &self.reset_hard_to)?;
         }
         self.delete_temp_branches(workdir);
+        for branch in &self.unmark_foreign {
+            foreign::release(workdir, branch);
+        }
         if self.reset_mixed_to.is_empty() && self.reset_hard_to.is_empty() {
             git::restore_staged_after_rebase(workdir, &self.saved_staged_patch);
         } else {

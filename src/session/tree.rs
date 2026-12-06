@@ -232,7 +232,7 @@ pub(crate) fn build_rows(
                 }
                 rows.push(Row::structural(RowKind::Spacer("│")));
             }
-            Section::Branch { names, commits } => {
+            Section::Branch { names, commits, .. } => {
                 let dot_color = branch_color_idx;
                 branch_color_idx += 1;
 

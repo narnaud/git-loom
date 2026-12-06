@@ -1351,3 +1351,358 @@ fn after_continue_reads_a_state_file_without_the_emptied_branches() {
     )
     .unwrap();
 }
+
+/// `drop lower`, a foreign ref inside foreign `upper`'s woven tip, leaves
+/// `upper`'s merge in place.
+#[test]
+fn drop_of_a_foreign_ref_inside_a_pinned_tip_deletes_only_the_ref() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let lower = test_repo.branch_with_commits("lower", base, &["L1"]);
+    test_repo.branch_with_commits("upper", lower, &["U1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "lower").unwrap();
+    crate::core::foreign::mark(&test_repo.workdir(), "upper").unwrap();
+    test_repo.merge_no_ff("upper");
+    let head = test_repo.head_oid();
+
+    test_repo
+        .in_dir(|| super::run(vec!["lower".to_string()], true))
+        .unwrap();
+
+    assert_eq!(test_repo.head_oid(), head);
+    assert!(!test_repo.branch_exists("lower"));
+    assert!(test_repo.branch_exists("upper"));
+}
+
+#[test]
+fn drop_of_a_foreign_branch_takes_every_merge_of_it_out() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let first = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    let second = test_repo.branch_with_commits("scratch", first, &["T2"]);
+    test_repo
+        .repo
+        .reference("refs/heads/theirs", second, true, "test")
+        .unwrap();
+    test_repo
+        .repo
+        .find_branch("scratch", git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    test_repo.merge_no_ff("theirs");
+    crate::git::run_git(&test_repo.workdir(), &["push", "-q", "origin", "theirs"]).unwrap();
+
+    test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, first).unwrap());
+    assert!(!test_repo.branch_exists("theirs"));
+}
+
+#[test]
+fn drop_of_a_foreign_branch_topped_by_a_merge_takes_its_merge_out() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_topped_by_merge("theirs", base);
+    crate::git::run_git(&test_repo.workdir(), &["push", "-q", "origin", "theirs"]).unwrap();
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+
+    test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+    assert!(!test_repo.branch_exists("theirs"));
+}
+
+/// `theirs` moved on past its merged tip, which `mine` sits at: `mine`
+/// owns none of the pinned commits, so only its ref goes.
+#[test]
+fn drop_of_an_own_ref_at_a_pin_its_foreign_ref_moved_on_past_deletes_only_the_ref() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.create_branch_at("mine", &tip.to_string());
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+    let head = test_repo.head_oid();
+
+    test_repo
+        .in_dir(|| super::run(vec!["mine".to_string()], true))
+        .unwrap();
+
+    assert_eq!(test_repo.head_oid(), head);
+    assert!(!test_repo.branch_exists("mine"));
+}
+
+/// Dropping `theirs` would replay `y-mine`'s commits onto the base without
+/// the T1 they build on, as `unmerge` would.
+#[test]
+fn drop_of_a_foreign_branch_with_an_own_stack_on_it_is_refused() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let theirs = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    let mine = test_repo.branch_with_commits("y-mine", theirs, &["Y1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("y-mine");
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Branch `theirs` has `y-mine` stacked on it\nUnmerge `y-mine` first"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+    assert_eq!(test_repo.get_branch_target("y-mine"), mine);
+}
+
+/// `theirs` moved on past its merged tip T1 to T2.
+fn foreign_moved_on_past_its_merged_tip() -> (TestRepo, git2::Oid) {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    test_repo.switch_branch("theirs");
+    test_repo.commit("T2", "t2.txt");
+    test_repo.switch_branch("integration");
+    (test_repo, tip)
+}
+
+/// The pin is still named after it.
+#[test]
+fn drop_of_a_foreign_branch_moved_on_past_its_merged_tip_takes_the_merge_out() {
+    let (test_repo, tip) = foreign_moved_on_past_its_merged_tip();
+    crate::git::run_git(&test_repo.workdir(), &["push", "-q", "origin", "theirs"]).unwrap();
+
+    test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+    assert!(!test_repo.branch_exists("theirs"));
+}
+
+/// T2 is on no remote branch and in no pin, so the drop would lose it
+/// without counting it.
+#[test]
+fn drop_of_a_foreign_branch_holding_an_unpublished_commit_is_refused() {
+    let (test_repo, _) = foreign_moved_on_past_its_merged_tip();
+    let head = test_repo.head_oid();
+    let theirs = test_repo.get_branch_target("theirs");
+
+    let err = test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Foreign branch `theirs` holds 1 commit no remote branch holds\n\
+         Delete it with `git branch -D theirs` if you do not need them"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("theirs"), theirs);
+}
+
+/// Dropping `a`, the canonical one of two foreign refs at a tip, hands the
+/// section to `b`, whose merge stays.
+#[test]
+fn drop_of_one_of_two_foreign_refs_at_a_tip_keeps_the_merge() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("a", base, &["T1"]);
+    test_repo.create_branch_at("b", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "a").unwrap();
+    crate::core::foreign::mark(&test_repo.workdir(), "b").unwrap();
+    test_repo.merge_no_ff("a");
+
+    test_repo
+        .in_dir(|| super::run(vec!["a".to_string()], true))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+    assert!(!test_repo.branch_exists("a"));
+    assert!(test_repo.branch_exists("b"));
+}
+
+#[test]
+fn drop_of_the_foreign_ref_not_labelling_a_tip_keeps_the_merge() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("a", base, &["T1"]);
+    test_repo.create_branch_at("b", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "a").unwrap();
+    crate::core::foreign::mark(&test_repo.workdir(), "b").unwrap();
+    test_repo.merge_no_ff("a");
+
+    test_repo
+        .in_dir(|| super::run(vec!["b".to_string()], true))
+        .unwrap();
+
+    let head = test_repo.head_oid();
+    assert!(crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+    assert!(test_repo.branch_exists("a"));
+    assert!(!test_repo.branch_exists("b"));
+}
+
+/// T1 is on no remote branch, and the merge this drop removes is the only
+/// thing besides the ref that holds it.
+#[test]
+fn drop_of_a_woven_foreign_branch_never_published_is_refused() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.create_branch_at("mine", &tip.to_string());
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "Foreign branch `theirs` holds 1 commit no remote branch holds\n\
+         Delete it with `git branch -D theirs` if you do not need them"
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("theirs"), tip);
+}
+
+/// Another local branch holding T1 keeps it once the merge goes.
+#[test]
+fn drop_of_a_woven_foreign_branch_another_branch_holds_goes_through() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let tip = test_repo.branch_with_commits("theirs", base, &["T1"]);
+    test_repo.branch_with_commits("keeper", tip, &["K1"]);
+    crate::core::foreign::mark(&test_repo.workdir(), "theirs").unwrap();
+    test_repo.merge_no_ff("theirs");
+
+    test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap();
+
+    assert!(!test_repo.branch_exists("theirs"));
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+}
+
+/// The ref left T2 for the published T1: dropping the branch would take out
+/// the only thing holding T2.
+#[test]
+fn drop_of_a_foreign_branch_is_refused_while_its_pin_holds_more_than_its_ref() {
+    let test_repo = TestRepo::new_with_remote();
+    let [t1, t2] = test_repo.foreign_pin_ahead_of_its_ref();
+    let head = test_repo.head_oid();
+
+    let err = test_repo
+        .in_dir(|| super::run(vec!["theirs".to_string()], true))
+        .unwrap_err()
+        .to_string();
+
+    let short = crate::git::short_hash(&t2.to_string()).to_string();
+    assert_eq!(
+        err,
+        format!(
+            "Foreign branch `theirs`'s merged tip {short} holds 1 commit no remote branch holds\n\
+             Move the branch there first (`git branch -f theirs {short}`) to keep them"
+        )
+    );
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.get_branch_target("theirs"), t1);
+}
+
+/// Answer the drop's question for `theirs` after moving the ref to a new
+/// commit, as another worktree committing on it meanwhile would.
+fn drop_while_the_ref_moves(test_repo: &TestRepo) -> (Vec<String>, anyhow::Result<()>) {
+    use crate::core::ui::{self, Answer, Request};
+
+    test_repo.in_dir(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                ui::install(tx, ui::test_words);
+                let result = super::run(vec!["theirs".to_string()], false);
+                ui::uninstall();
+                result
+            });
+            let mut warnings = Vec::new();
+            for request in rx {
+                match request {
+                    Request::Prompt { reply, .. } => {
+                        let repo = &test_repo.repo;
+                        let tip = repo
+                            .find_commit(test_repo.get_branch_target("theirs"))
+                            .unwrap();
+                        let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+                        repo.commit(
+                            Some("refs/heads/theirs"),
+                            &sig,
+                            &sig,
+                            "New work",
+                            &tip.tree().unwrap(),
+                            &[&tip],
+                        )
+                        .unwrap();
+                        let _ = reply.send(Some(Answer::Bool(true)));
+                    }
+                    Request::Message {
+                        level: ui::Level::Warn,
+                        text,
+                    } => warnings.push(text),
+                    _ => {}
+                }
+            }
+            (warnings, worker.join().unwrap())
+        })
+    })
+}
+
+/// A ref that moved while the question was open may hold new work: the
+/// drop takes its merge out, and keeps the ref.
+#[test]
+fn drop_of_a_foreign_branch_keeps_a_ref_that_moved_after_it_was_checked() {
+    let (test_repo, tip) = foreign_moved_on_past_its_merged_tip();
+    crate::git::run_git(&test_repo.workdir(), &["push", "-q", "origin", "theirs"]).unwrap();
+    let vetted = test_repo.get_branch_target("theirs");
+
+    let (warnings, result) = drop_while_the_ref_moves(&test_repo);
+
+    result.unwrap();
+    let short = crate::git::short_hash(&vetted.to_string()).to_string();
+    assert_eq!(
+        warnings,
+        [format!(
+            "Kept branch `theirs`: it moved after it was checked (was {short})"
+        )]
+    );
+    let moved = test_repo.get_branch_target("theirs");
+    assert_ne!(moved, vetted);
+    assert_eq!(
+        crate::core::repo::commit_subject(&test_repo.find_commit(moved)),
+        "New work"
+    );
+    let head = test_repo.head_oid();
+    assert!(!crate::core::repo::contains(&test_repo.repo, head, tip).unwrap());
+}

@@ -260,3 +260,15 @@ fn a_path_that_is_not_utf8_counts_as_on_disk_where_bytes_cannot_name_a_file() {
     assert!(!super::is_on_disk(dir.path(), b"missing.txt"));
     assert_eq!(super::is_on_disk(dir.path(), b"caf\xe9.txt"), !cfg!(unix));
 }
+
+/// `update-ref` deletes a checked-out branch; `branch_delete_at` does not.
+#[test]
+fn branch_delete_at_refuses_a_branch_checked_out_in_a_worktree() {
+    let test_repo = crate::core::test_helpers::TestRepo::new_with_remote();
+    let tip = test_repo.head_oid();
+    test_repo.create_branch_at("busy", &tip.to_string());
+    test_repo.add_worktree("wt-busy", &["busy"]);
+
+    assert!(super::branch_delete_at(&test_repo.workdir(), "busy", &tip.to_string()).is_err());
+    assert!(test_repo.branch_exists("busy"));
+}
