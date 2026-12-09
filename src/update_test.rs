@@ -2211,3 +2211,518 @@ fn removal_skips_a_branch_that_moved_since_it_was_listed() {
     assert_eq!(test_repo.get_branch_target("gone"), moved);
     assert!(!test_repo.branch_exists("done"));
 }
+
+/// `feature-a` woven into the integration branch, and an update state saved
+/// as a crash before its rebase started would leave it.
+fn update_paused_before_its_rebase() -> TestRepo {
+    let test_repo = TestRepo::new_with_remote();
+    test_repo.create_branch_at_commit("feature-a", test_repo.head_oid());
+    test_repo.switch_branch("feature-a");
+    test_repo.commit("Feature A work", "feature-a.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("feature-a");
+    let state = crate::core::transaction::LoomState {
+        command: crate::core::transaction::Resumable::Update,
+        rollback: Default::default(),
+        context: serde_json::json!({
+            "branch_name": "integration",
+            "upstream_name": "origin/main",
+            "skip_confirm": true,
+            "head_log_len": test_repo.repo.reflog("HEAD").unwrap().len(),
+            "head_log_mark": test_repo
+                .repo
+                .reflog("HEAD")
+                .unwrap()
+                .get(0)
+                .map(|entry| super::reflog_mark(&entry)),
+        }),
+        protect: Vec::new(),
+        targets: Vec::new(),
+        skipped_fixups: Vec::new(),
+    };
+    crate::core::transaction::save(test_repo.repo.path(), &state).unwrap();
+    test_repo
+}
+
+fn update_state_kept(test_repo: &TestRepo) -> bool {
+    crate::core::transaction::load(test_repo.repo.path())
+        .unwrap()
+        .is_some()
+}
+
+/// An update killed between saving its state and starting git: `loom
+/// continue` finishes nothing, and keeps the state for `loom abort`.
+#[test]
+fn continue_after_an_update_that_never_rebased_is_refused() {
+    let test_repo = update_paused_before_its_rebase();
+    let head = test_repo.head_oid();
+
+    let err = crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path())
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "The update has not landed\nRun `loom abort`, then `loom update` again"
+    );
+    assert!(update_state_kept(&test_repo));
+    crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+    assert!(!update_state_kept(&test_repo));
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+/// Run the integration branch's own rebase, stopped at a `break` and
+/// continued, as an update's rebase finishing by hand: every merge replays
+/// as is, so it ends at the tip it started from.
+fn rebase_back_to_the_same_tip(test_repo: &TestRepo, onto: &str) {
+    let workdir = test_repo.workdir();
+    crate::git::run_git(
+        &workdir,
+        &[
+            "-c",
+            "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f",
+            "rebase",
+            "-i",
+            "--rebase-merges",
+            onto,
+        ],
+    )
+    .unwrap();
+    assert!(crate::git::rebase_is_in_progress(test_repo.repo.path()));
+    crate::git::run_git(&workdir, &["rebase", "--continue"]).unwrap();
+}
+
+/// Start a rebase of the integration branch onto `onto` and stop it at a
+/// `break` before its first step.
+fn rebase_stopped_at_a_break(test_repo: &TestRepo, onto: &str) {
+    crate::git::run_git(
+        &test_repo.workdir(),
+        &[
+            "-c",
+            "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f",
+            "rebase",
+            "-i",
+            onto,
+        ],
+    )
+    .unwrap();
+    assert!(crate::git::rebase_is_in_progress(test_repo.repo.path()));
+}
+
+/// An update finished by hand, then a rebase of the user's own that paused:
+/// `loom abort` is refused, and leaves both that rebase and the state.
+#[test]
+fn abort_refuses_a_landed_update_with_a_later_rebase_paused() {
+    let t = conflicting_update(&[]);
+    let workdir = t.workdir();
+    t.write_file("shared.txt", "resolved\n");
+    t.stage_files(&["shared.txt"]);
+    crate::git::run_git(
+        &workdir,
+        &["-c", "core.editor=true", "rebase", "--continue"],
+    )
+    .unwrap();
+    t.write_file("later.txt", "later\n");
+    crate::git::run_git(&workdir, &["add", "later.txt"]).unwrap();
+    crate::git::run_git(&workdir, &["commit", "-m", "Later"]).unwrap();
+    rebase_stopped_at_a_break(&t, "HEAD~1");
+
+    let err = crate::resume::abort_cmd(&workdir, t.repo.path())
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "The update has already landed, and another rebase is in progress\n\
+         Finish or abort that rebase with git, then run `loom continue`"
+    );
+    assert!(crate::git::rebase_is_in_progress(t.repo.path()));
+    assert!(update_state_kept(&t));
+}
+
+/// An update killed after its rebase landed cannot be aborted: nothing is
+/// left to restore it from. It finished where it started, so the tip is no
+/// evidence it ran.
+#[test]
+fn abort_refuses_an_update_whose_rebase_landed() {
+    let test_repo = update_paused_before_its_rebase();
+    let head = test_repo.head_oid();
+    rebase_back_to_the_same_tip(&test_repo, "origin/main");
+    assert_eq!(test_repo.head_oid(), head);
+
+    let err = crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path())
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        err,
+        "The update has already landed\nRun `loom continue` to finish it"
+    );
+    assert!(update_state_kept(&test_repo));
+}
+
+/// The converse: `loom continue` finishes an update whose rebase ended at
+/// the tip it started from.
+#[test]
+fn continue_finishes_an_update_whose_rebase_landed_at_the_same_tip() {
+    let test_repo = update_paused_before_its_rebase();
+    rebase_back_to_the_same_tip(&test_repo, "origin/main");
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// `update_keeps_staging_across_continue`'s conflict: `Local` replays onto
+/// an upstream edit of the same file, after a commit for each of `subjects`.
+fn conflicting_update(subjects: &[&str]) -> TestRepo {
+    let t = TestRepo::new_with_remote();
+    for (i, subject) in subjects.iter().enumerate() {
+        t.commit(subject, &format!("before-{i}.txt"));
+    }
+    t.write_file("shared.txt", "local\n");
+    t.stage_files(&["shared.txt"]);
+    t.commit_staged("Local");
+    let remote = git2::Repository::open_bare(t.remote_path().unwrap()).unwrap();
+    let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+    let parent = remote
+        .find_branch("main", git2::BranchType::Local)
+        .unwrap()
+        .get()
+        .peel_to_commit()
+        .unwrap();
+    let blob = remote.blob(b"upstream\n").unwrap();
+    let mut builder = remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert("shared.txt", blob, 0o100644).unwrap();
+    let tree = remote.find_tree(builder.write().unwrap()).unwrap();
+    remote
+        .commit(
+            Some("refs/heads/main"),
+            &sig,
+            &sig,
+            "Upstream",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+    t.in_dir(|| crate::update::run(None, true)).unwrap();
+    assert!(crate::git::rebase_is_in_progress(t.repo.path()));
+    t
+}
+
+/// The user gave up with `git rebase --abort` and committed: the tip moved,
+/// but no rebase landed. `loom continue` finishes nothing, and `loom abort`
+/// still ends the update.
+#[test]
+fn an_update_aborted_by_hand_then_committed_on_has_not_landed() {
+    let t = conflicting_update(&[]);
+    let workdir = t.workdir();
+    crate::git::run_git(&workdir, &["rebase", "--abort"]).unwrap();
+    t.commit("After giving up", "after.txt");
+
+    let err = crate::resume::continue_cmd(&workdir, t.repo.path())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        err,
+        "The update has not landed\nRun `loom abort`, then `loom update` again"
+    );
+
+    crate::resume::abort_cmd(&workdir, t.repo.path()).unwrap();
+    assert!(!update_state_kept(&t));
+    assert_eq!(t.get_subject(0), "After giving up");
+}
+
+/// An update aborted by hand, then a rebase of the user's own that
+/// finished: the first rebase after the save is the update's, and it was
+/// aborted.
+#[test]
+fn a_rebase_after_an_update_aborted_by_hand_is_not_the_update() {
+    let t = conflicting_update(&[]);
+    let workdir = t.workdir();
+    crate::git::run_git(&workdir, &["rebase", "--abort"]).unwrap();
+    rebase_back_to_the_same_tip(&t, "HEAD~1");
+
+    let err = crate::resume::continue_cmd(&workdir, t.repo.path())
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("The update has not landed"), "{err}");
+}
+
+/// A replayed commit's subject follows the event in its reflog entry: one
+/// that reads like `(start): ` or `(abort): ` is no rebase event, and `loom
+/// continue` finishes the update.
+#[test]
+fn continue_reads_no_rebase_event_in_a_commit_subject() {
+    for subject in ["Document (start): behavior", "Explain the (abort): message"] {
+        let t = conflicting_update(&[subject]);
+        t.write_file("shared.txt", "resolved\n");
+        t.stage_files(&["shared.txt"]);
+
+        crate::resume::continue_cmd(&t.workdir(), t.repo.path()).unwrap();
+
+        assert!(!update_state_kept(&t), "{subject}");
+    }
+}
+
+/// Append `messages` to HEAD's reflog as entries at the tip, which is
+/// unchanged.
+fn append_reflog_entries(test_repo: &TestRepo, messages: &[&str]) {
+    let mut log = test_repo.repo.reflog("HEAD").unwrap();
+    let (tip, when) = {
+        let newest = log.get(0).unwrap();
+        (newest.id_new(), newest.committer().when())
+    };
+    let sig = git2::Signature::new("Test", "test@test.com", &when).unwrap();
+    for message in messages {
+        log.append(tip, &sig, Some(message)).unwrap();
+    }
+    log.write().unwrap();
+}
+
+/// Append the entries of a rebase run under `action`, with the tip
+/// unchanged.
+fn append_rebase_entries(test_repo: &TestRepo, action: &str) {
+    append_reflog_entries(
+        test_repo,
+        &[
+            &format!("{action} (start): checkout origin/main"),
+            &format!("{action} (pick): Document (start): behavior"),
+            &format!("{action} (finish): returning to refs/heads/integration"),
+        ],
+    );
+}
+
+/// Record the action the update's rebase writes its entries under.
+fn save_reflog_action(test_repo: &TestRepo, action: &str) {
+    let mut state = crate::core::transaction::load(test_repo.repo.path())
+        .unwrap()
+        .unwrap();
+    state.context["reflog_action"] = serde_json::json!(action);
+    crate::core::transaction::save(test_repo.repo.path(), &state).unwrap();
+}
+
+/// `GIT_REFLOG_ACTION` may hold `: ` itself, as in `custom: action (start):
+/// checkout <onto>`: the update's events still read, and `loom continue`
+/// finishes it.
+#[test]
+fn continue_reads_rebase_events_of_an_action_holding_a_colon() {
+    let test_repo = update_paused_before_its_rebase();
+    save_reflog_action(&test_repo, "custom: action");
+    append_rebase_entries(&test_repo, "custom: action");
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// Entries other commands write while the update is paused follow their
+/// action with the user's text: one that reads like `(start): ` or
+/// `(abort): ` is no rebase event, under any saved action.
+#[test]
+fn continue_reads_no_rebase_event_in_another_commands_entry() {
+    for action in [None, Some("rebase"), Some("custom: action")] {
+        let test_repo = update_paused_before_its_rebase();
+        let own = action.unwrap_or("rebase");
+        if let Some(action) = action {
+            save_reflog_action(&test_repo, action);
+        }
+        append_reflog_entries(
+            &test_repo,
+            &[
+                &format!("{own} (start): checkout origin/main"),
+                "commit: Document (start): behavior",
+                "commit (amend): Explain the (abort): message",
+                "cherry-pick: Explain the (abort): message",
+                &format!("{own} (finish): returning to refs/heads/integration"),
+            ],
+        );
+
+        crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+        assert!(!update_state_kept(&test_repo), "{action:?}");
+    }
+}
+
+/// A `git rebase --continue` run under an action holding `: ` ends the
+/// update with `custom: action (finish): ...`, which no parse tells from a
+/// subject: the reflog cannot tell, and `loom continue` finishes the update.
+#[test]
+fn continue_finishes_an_update_continued_under_an_action_holding_a_colon() {
+    let test_repo = update_paused_before_its_rebase();
+    append_reflog_entries(
+        &test_repo,
+        &[
+            "rebase (start): checkout origin/main",
+            "custom: action (continue): Local",
+            "custom: action (finish): returning to refs/heads/integration",
+        ],
+    );
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// A `git rebase --continue` run under an action that is not UTF-8 ends the
+/// update with an entry no parse reads: the reflog cannot tell, and `loom
+/// continue` finishes the update.
+#[test]
+fn continue_finishes_an_update_continued_under_an_action_not_utf8() {
+    let test_repo = update_paused_before_its_rebase();
+    append_reflog_entries(&test_repo, &["rebase (start): checkout origin/main"]);
+    let log_path = test_repo.repo.path().join("logs").join("HEAD");
+    let tip = test_repo
+        .repo
+        .reflog("HEAD")
+        .unwrap()
+        .get(0)
+        .unwrap()
+        .id_new();
+    let mut line = format!("{tip} {tip} Test <test@test.com> 1700000000 +0000\t").into_bytes();
+    line.extend_from_slice(b"custom\xff (finish): returning to refs/heads/integration\n");
+    let mut log = std::fs::read(&log_path).unwrap();
+    log.extend_from_slice(&line);
+    std::fs::write(&log_path, log).unwrap();
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// A commit, cherry-pick or am made while the update was paused carries its
+/// subject: one ending like the update's finish or abort is not its end, and
+/// the later `git rebase --abort` still refuses the continue.
+#[test]
+fn continue_reads_no_end_in_a_subject_entry_written_while_paused() {
+    for entry in [
+        "commit: x (finish): returning to refs/heads/integration",
+        "commit (amend): x (abort): returning to refs/heads/integration",
+        "cherry-pick: x (finish): returning to refs/heads/integration",
+        "am: x (finish): returning to refs/heads/integration",
+    ] {
+        let test_repo = update_paused_before_its_rebase();
+        append_reflog_entries(
+            &test_repo,
+            &[
+                "rebase (start): checkout origin/main",
+                entry,
+                "rebase (abort): returning to refs/heads/integration",
+            ],
+        );
+
+        let err = crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path())
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            err.starts_with("The update has not landed"),
+            "{entry}: {err}"
+        );
+        assert!(update_state_kept(&test_repo), "{entry}");
+    }
+}
+
+/// A checkout and a later rebase start at one tip in the same second share
+/// their new id and time. After the oldest entry expired, the boundary of
+/// the saved count lands on the start: that is not the entry saved, so the
+/// reflog cannot tell, and `loom continue` finishes the update.
+#[test]
+fn continue_finishes_when_a_same_second_entry_fills_the_expired_boundary() {
+    let test_repo = update_paused_before_its_rebase();
+    append_rebase_entries(&test_repo, "rebase");
+    let oldest = test_repo.repo.reflog("HEAD").unwrap().len() - 1;
+    crate::git::run_git(
+        &test_repo.workdir(),
+        &["reflog", "delete", &format!("HEAD@{{{oldest}}}")],
+    )
+    .unwrap();
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// A copy of the saved entry, written later in the same second, lands on
+/// the saved count once as many of the oldest entries expired: the boundary
+/// moved, so the reflog cannot tell, and `loom continue` finishes the update.
+#[test]
+fn continue_finishes_when_a_copy_of_the_saved_entry_fills_the_expired_boundary() {
+    let test_repo = update_paused_before_its_rebase();
+    let saved = test_repo.repo.reflog("HEAD").unwrap().len();
+    let log = test_repo.repo.path().join("logs").join("HEAD");
+    let newest = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap()
+        .to_string();
+    append_rebase_entries(&test_repo, "rebase");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    text.push_str(&newest);
+    text.push('\n');
+    std::fs::write(&log, text).unwrap();
+    while test_repo.repo.reflog("HEAD").unwrap().len() > saved {
+        let oldest = test_repo.repo.reflog("HEAD").unwrap().len() - 1;
+        crate::git::run_git(
+            &test_repo.workdir(),
+            &["reflog", "delete", &format!("HEAD@{{{oldest}}}")],
+        )
+        .unwrap();
+    }
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// Entries expired from the old end of HEAD's reflog while the update was
+/// paused move its start out of the saved count's reach: the reflog cannot
+/// tell, and `loom continue` finishes the update as an older loom's state
+/// would.
+#[test]
+fn continue_finishes_an_update_whose_older_reflog_entries_expired() {
+    let test_repo = update_paused_before_its_rebase();
+    rebase_back_to_the_same_tip(&test_repo, "origin/main");
+    let oldest = test_repo.repo.reflog("HEAD").unwrap().len() - 1;
+    crate::git::run_git(
+        &test_repo.workdir(),
+        &["reflog", "delete", &format!("HEAD@{{{oldest}}}")],
+    )
+    .unwrap();
+
+    crate::resume::continue_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!update_state_kept(&test_repo));
+}
+
+/// The user gave up with `git rebase --abort`, then started a merge that
+/// conflicted: `loom abort` ends that merge too, as it did before an
+/// update's abort could be refused.
+#[test]
+fn abort_ends_a_merge_started_after_an_update_aborted_by_hand() {
+    let t = conflicting_update(&[]);
+    let workdir = t.workdir();
+    crate::git::run_git(&workdir, &["rebase", "--abort"]).unwrap();
+    let base = t
+        .repo
+        .head()
+        .unwrap()
+        .peel_to_commit()
+        .unwrap()
+        .parent_id(0)
+        .unwrap();
+    t.create_branch_at_commit("side", base);
+    t.switch_branch("side");
+    t.write_file("shared.txt", "side\n");
+    t.stage_files(&["shared.txt"]);
+    t.commit_staged("Side");
+    t.switch_branch("integration");
+    assert!(crate::git::run_git(&workdir, &["merge", "side"]).is_err());
+    assert!(crate::git::merge_is_in_progress(t.repo.path()));
+
+    crate::resume::abort_cmd(&workdir, t.repo.path()).unwrap();
+
+    assert!(!crate::git::merge_is_in_progress(t.repo.path()));
+    assert!(!update_state_kept(&t));
+}

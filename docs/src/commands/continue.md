@@ -57,6 +57,13 @@ A command that rolls back leaves the repository as it was before you ran it.
 
 Other loom commands are refused until you continue or abort. These still work: `show`, `diff`, `trace`, `tui`, `worktree list`, `worktree path` and `agent install`. Stage resolutions with plain `git add`.
 
+## Recovering an Update
+
+A paused [`update`](update.md) can end outside loom: you finish its rebase with `git rebase --continue`, give it up with `git rebase --abort`, or loom is killed. loom keeps its state and tells the two apart:
+
+- The rebase landed: `loom continue` puts your staged changes back, reports the upstream and offers the merged and gone branches for removal. `loom abort` is refused with `The update has already landed`, since there is nothing left to restore.
+- The rebase never finished (it never started, or you ended it with `git rebase --abort`, even if you committed since): `loom continue` is refused with `The update has not landed`. Run `loom abort`, then `loom update` again.
+
 ## Without a Paused Loom Operation
 
 If git has a rebase or merge in progress that loom didn't start, `loom continue` continues it:

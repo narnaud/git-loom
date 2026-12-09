@@ -26,6 +26,20 @@ struct UpdateContext {
     /// The branch the rebase replaces with its remote version (Spec 010).
     #[serde(default)]
     updated_branch: Option<UpdatedBranch>,
+    /// HEAD's reflog length when the state was saved, where this update's
+    /// rebase starts its entries; `None` in a state saved by an older loom.
+    #[serde(default)]
+    head_log_len: Option<usize>,
+    /// HEAD's newest reflog entry when the state was saved, as
+    /// [`reflog_mark`] names it. Entries expired from the old end since then
+    /// move it off `head_log_len`, which then no longer marks where this
+    /// update's entries start. `None` with an empty reflog.
+    #[serde(default)]
+    head_log_mark: Option<String>,
+    /// The `GIT_REFLOG_ACTION` this update's rebase writes its entries
+    /// under; `None` in a state saved by an older loom.
+    #[serde(default)]
+    reflog_action: Option<String>,
 }
 
 /// A woven branch taking its remote version, as the report names it.
@@ -232,12 +246,18 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
     };
 
     // Save rollback state before the rebase
+    let head_log = repo.reflog("HEAD")?;
     let ctx = UpdateContext {
         branch_name: branch_name.clone(),
         upstream_name: upstream_name.clone(),
         skip_confirm,
         merged_branches,
         updated_branch,
+        head_log_len: Some(head_log.len()),
+        head_log_mark: head_log.get(0).map(|entry| reflog_mark(&entry)),
+        reflog_action: Some(
+            std::env::var("GIT_REFLOG_ACTION").unwrap_or_else(|_| "rebase".to_string()),
+        ),
     };
     let state = LoomState {
         command: Resumable::Update,
@@ -381,9 +401,167 @@ pub fn after_continue(
     context: &serde_json::Value,
 ) -> Result<()> {
     let ctx: UpdateContext = transaction::resume_context(context, Resumable::Update)?;
+    // Finishing an update that never rebased would report an upstream the
+    // integration branch is not on, and offer branches for removal on the
+    // strength of it (Spec 014).
+    if landed(workdir, &ctx)? == Some(false) {
+        bail!("The update has not landed\nRun `loom abort`, then `loom update` again");
+    }
     git::restore_staged_after_rebase(workdir, &rollback.saved_staged_patch);
     let repo = git2::Repository::discover(workdir)?;
     post_update(workdir, &repo, &ctx)
+}
+
+/// Refuse `loom abort` of an update whose rebase landed: there is nothing to
+/// restore it from, and a rebase in progress is a later one (Spec 014).
+pub fn refuse_landed_abort(
+    workdir: &Path,
+    git_dir: &Path,
+    context: &serde_json::Value,
+) -> Result<()> {
+    let ctx: UpdateContext = transaction::resume_context(context, Resumable::Update)?;
+    if landed(workdir, &ctx)? == Some(true) {
+        if git::rebase_is_in_progress(git_dir) {
+            bail!(
+                "The update has already landed, and another rebase is in progress\n\
+                 Finish or abort that rebase with git, then run `loom continue`"
+            );
+        }
+        bail!("The update has already landed\nRun `loom continue` to finish it");
+    }
+    Ok(())
+}
+
+/// Whether this update's rebase finished: the first rebase HEAD's reflog
+/// records after the state was saved ended returning to the integration
+/// branch, not aborted or left for another rebase. The integration tip is no
+/// evidence either way: a rebase may finish where it started, and a commit
+/// after an abort moves it. `None` when the reflog cannot tell: a state
+/// saved by an older loom, or a reflog not kept, cut back or expired since.
+fn landed(workdir: &Path, ctx: &UpdateContext) -> Result<Option<bool>> {
+    let Some(saved) = ctx.head_log_len else {
+        return Ok(None);
+    };
+    let repo = git2::Repository::discover(workdir)?;
+    let reflog = repo.reflog("HEAD")?;
+    let Some(added) = reflog
+        .len()
+        .checked_sub(saved)
+        .filter(|_| !reflog.is_empty())
+    else {
+        return Ok(None);
+    };
+    let mark_at = |index: usize| reflog.get(index).map(|entry| reflog_mark(&entry));
+    // A copy of the saved entry older than the count means a later
+    // same-second twin may have moved onto it as old entries expired.
+    if mark_at(added) != ctx.head_log_mark
+        || (added + 1..reflog.len()).any(|index| mark_at(index) == ctx.head_log_mark)
+    {
+        return Ok(None);
+    }
+    let finished = format!("returning to refs/heads/{}", ctx.branch_name);
+    let ends = [
+        format!(" (finish): {finished}"),
+        format!(" (abort): {finished}"),
+    ];
+    let mut started = false;
+    // Index 0 is the newest entry: oldest first, from the save on.
+    for i in (0..added).rev() {
+        let Some(entry) = reflog.get(i) else {
+            continue;
+        };
+        let Some(raw) = entry.message_bytes() else {
+            continue;
+        };
+        // An end written under another action holding `: `, or one that is
+        // not UTF-8: no parse tells that action from a subject. The text of
+        // git's own subject entries is never read.
+        let unread_end = started
+            && !SUBJECT_ENTRIES
+                .iter()
+                .any(|head| raw.starts_with(head.as_bytes()))
+            && ends.iter().any(|end| raw.ends_with(end.as_bytes()));
+        let event = std::str::from_utf8(raw)
+            .ok()
+            .and_then(|message| rebase_event(message, ctx.reflog_action.as_deref()));
+        let Some((event, rest)) = event else {
+            if unread_end {
+                return Ok(None);
+            }
+            continue;
+        };
+        if event == "start" {
+            if started {
+                return Ok(Some(false));
+            }
+            started = true;
+        } else if started && event == "abort" {
+            return Ok(Some(false));
+        } else if started && event == "finish" && rest == finished {
+            return Ok(Some(true));
+        }
+    }
+    Ok(Some(false))
+}
+
+/// Entries git writes with a commit's subject as their text: `commit:
+/// <subject>`, `commit (amend): <subject>`, `cherry-pick: <subject>`, `am:
+/// <subject>`.
+const SUBJECT_ENTRIES: [&str; 4] = ["commit: ", "commit (", "cherry-pick: ", "am: "];
+
+/// Rebase events git writes between its action and the text it follows
+/// with: `rebase (start): checkout <onto>`, `rebase (pick): <subject>`.
+const REBASE_EVENTS: [&str; 15] = [
+    "start",
+    "pick",
+    "continue",
+    "finish",
+    "abort",
+    "reword",
+    "edit",
+    "squash",
+    "fixup",
+    "drop",
+    "exec",
+    "merge",
+    "reset",
+    "label",
+    "fast-forward",
+];
+
+/// The event a rebase's reflog entry records, and what follows it: `start`
+/// and `checkout <onto>` in `rebase (start): checkout <onto>`. An entry
+/// under the update's own `action` reads as `<action> (<event>): <text>`,
+/// whatever `: ` the action holds. Any other reads as `<action> (<event>):
+/// <text>` split at its first `: `, as `rebase -i (finish)` of a `git
+/// rebase --continue` the user ran with another action. Either way the
+/// event must be one git writes, and a replayed commit's subject, which
+/// follows it, is never read: nor is a `commit: <subject>` entry
+/// (`SUBJECT_ENTRIES`).
+fn rebase_event<'a>(message: &'a str, action: Option<&str>) -> Option<(&'a str, &'a str)> {
+    let own = action
+        .and_then(|action| message.strip_prefix(action))
+        .and_then(|after| after.strip_prefix(" ("))
+        .and_then(|after| after.split_once("): "));
+    let (event, rest) = own.or_else(|| {
+        let (head, rest) = message.split_once(": ")?;
+        let (_, event) = head.strip_suffix(')')?.rsplit_once(" (")?;
+        Some((event, rest))
+    })?;
+    REBASE_EVENTS.contains(&event).then_some((event, rest))
+}
+
+/// A reflog entry as the update state records it: where it moved HEAD,
+/// when, and why. A same-second checkout and rebase start at one tip differ
+/// in their message.
+fn reflog_mark(entry: &git2::ReflogEntry) -> String {
+    format!(
+        "{} {} {} {}",
+        entry.id_old(),
+        entry.id_new(),
+        entry.committer().when().seconds(),
+        entry.message().ok().flatten().unwrap_or_default()
+    )
 }
 
 /// Post-rebase work: submodule update, upstream reporting, Gerrit state
