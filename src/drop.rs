@@ -454,10 +454,11 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
     confirm_or_bail(skip_confirm, &drop_prompt(branch_name, &scope))?;
 
     if is_woven {
-        let removed = if let Some(keep) = colocated_branch {
-            graph.reassign_branch(branch_name, &keep.name)
-        } else {
-            graph.drop_branch(branch_name)
+        let removed = match colocated_branch {
+            Some(keep) => graph.reassign_branch(branch_name, &keep.name, |oid| {
+                weave::merged_branch(repo, oid)
+            }),
+            None => graph.drop_branch(branch_name),
         };
         if !removed {
             bail!(
