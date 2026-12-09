@@ -157,7 +157,7 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
     // Rebase onto upstream using the weave model. Plain
     // `git rebase --rebase-merges` preserves merge topology literally, which can
     // place new upstream commits inside a feature branch instead of on the base
-    // line; the weave's todo `reset onto` for every branch section, so branches
+    // line; the weave's todo resets every branch section to the base, so branches
     // land on the new upstream tip.
     let (todo, merged_branches, updated_branch) = match Weave::from_repo(&repo) {
         Ok(mut graph) => {
