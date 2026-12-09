@@ -390,6 +390,20 @@ impl TestRepo {
             .unwrap();
     }
 
+    /// Create branch `name` at `base` with one commit per message, each
+    /// writing `<message>.txt`, and switch back; returns the new tip.
+    pub fn branch_with_commits(&self, name: &str, base: git2::Oid, messages: &[&str]) -> git2::Oid {
+        let current = self.current_branch_name();
+        self.create_branch_at(name, &base.to_string());
+        self.switch_branch(name);
+        for message in messages {
+            self.commit(message, &format!("{message}.txt"));
+        }
+        let tip = self.head_oid();
+        self.switch_branch(&current);
+        tip
+    }
+
     /// Hard-reset the current branch to a specific commit.
     pub fn reset_hard(&self, oid: git2::Oid) {
         let commit = self.find_commit(oid);

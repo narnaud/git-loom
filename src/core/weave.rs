@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -35,10 +35,18 @@ pub struct CommitEntry {
     pub update_refs: Vec<String>,
 }
 
+/// What a section's `reset` builds on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResetTarget {
+    /// The rebase base, the todo's `onto` label.
+    Onto,
+    /// The section carrying this label (Spec 004).
+    Section(String),
+}
+
 #[derive(Debug, Clone)]
 pub struct BranchSection {
-    /// "onto", or the label of the section this one is stacked on.
-    pub reset_target: String,
+    pub reset_target: ResetTarget,
     /// Oldest first.
     pub commits: Vec<CommitEntry>,
     /// Canonical label, used in `label` and `merge` directives.
@@ -111,16 +119,20 @@ impl Weave {
     /// Commits are named in full: a fixed-length prefix can be ambiguous in a
     /// large repository, and git rejects an ambiguous todo line.
     pub fn to_todo(&self) -> String {
+        let labels = self.todo_labels();
         let mut out = String::new();
 
         out.push_str("label onto\n");
 
         for section in &self.branch_sections {
             out.push('\n');
-            out.push_str(&format!("reset {}\n", section.reset_target));
+            out.push_str(&format!(
+                "reset {}\n",
+                self.reset_source(&section.reset_target, &labels)
+            ));
             let remaining = emit_commits_with_refs(&mut out, &section.commits);
             flush_refs(&mut out, &remaining);
-            out.push_str(&format!("label {}\n", section.label));
+            out.push_str(&format!("label {}\n", labels[section.label.as_str()]));
             for branch_name in &section.branch_names {
                 out.push_str(&format!("update-ref refs/heads/{}\n", branch_name));
             }
@@ -151,13 +163,14 @@ impl Weave {
                 } => {
                     flush_refs(&mut out, &pending_refs);
                     pending_refs.clear();
+                    let source = self.reset_source(&ResetTarget::Section(label.clone()), &labels);
                     if let Some(oid) = original_oid {
                         out.push_str(&format!(
                             "merge -C {} {} # Merge branch '{}'\n",
-                            oid, label, label
+                            oid, source, label
                         ));
                     } else {
-                        out.push_str(&format!("merge {} # Merge branch '{}'\n", label, label));
+                        out.push_str(&format!("merge {} # Merge branch '{}'\n", source, label));
                     }
                 }
             }
@@ -242,7 +255,7 @@ impl Weave {
                             .collect();
 
                         let section = BranchSection {
-                            reset_target: "onto".to_string(),
+                            reset_target: ResetTarget::Onto,
                             commits: todo_commits,
                             label: label.clone(),
                             branch_names: branch_names_at_tip.clone(),
@@ -382,7 +395,7 @@ impl Weave {
     fn remove_empty_section(&mut self, idx: usize, emptied: EmptiedRefs) -> Vec<String> {
         let section = self.branch_sections.remove(idx);
         for s in &mut self.branch_sections {
-            if s.reset_target == section.label {
+            if s.reset_target == ResetTarget::Section(section.label.clone()) {
                 s.reset_target = section.reset_target.clone();
             }
         }
@@ -455,19 +468,23 @@ impl Weave {
         Some((removed, refs, None))
     }
 
-    /// Park branch refs at what `reset_target` resolves to: the base for
-    /// `onto`, otherwise the tip of the section carrying that label (an empty
-    /// section defers to its own reset target).
-    fn park_refs(&mut self, reset_target: &str, names: Vec<String>) {
-        let mut target = reset_target.to_string();
+    /// Park branch refs at what `reset_target` resolves to: the base, or the
+    /// tip of the section carrying that label (an empty section defers to
+    /// its own reset target).
+    fn park_refs(&mut self, reset_target: &ResetTarget, names: Vec<String>) {
+        let mut target = reset_target.clone();
         let mut seen = HashSet::new();
         loop {
-            // "onto", an unknown label, or a cycle: park at the base.
-            if target == "onto" || !seen.insert(target.clone()) {
+            // The base, an unknown label, or a cycle: park at the base.
+            let ResetTarget::Section(label) = target else {
+                self.base_refs.extend(names);
+                return;
+            };
+            if !seen.insert(label.clone()) {
                 self.base_refs.extend(names);
                 return;
             }
-            let Some(section) = self.branch_sections.iter_mut().find(|s| s.label == target) else {
+            let Some(section) = self.branch_sections.iter_mut().find(|s| s.label == label) else {
                 self.base_refs.extend(names);
                 return;
             };
@@ -736,7 +753,7 @@ impl Weave {
             let base_label = self.branch_sections[section_idx].label.clone();
 
             let new_section = BranchSection {
-                reset_target: base_label,
+                reset_target: ResetTarget::Section(base_label),
                 commits: vec![commit],
                 label: to_branch.to_string(),
                 branch_names: vec![to_branch.to_string()],
@@ -1027,7 +1044,7 @@ impl Weave {
         label: String,
         branch_names: Vec<String>,
         commits: Vec<CommitEntry>,
-        reset_target: String,
+        reset_target: ResetTarget,
     ) {
         self.branch_sections.push(BranchSection {
             reset_target,
@@ -1044,7 +1061,7 @@ impl Weave {
             branch.to_string(),
             vec![branch.to_string()],
             vec![],
-            "onto".to_string(),
+            ResetTarget::Onto,
         );
         self.add_merge(branch.to_string(), None, None);
     }
@@ -1101,7 +1118,7 @@ impl Weave {
         }
 
         self.branch_sections.push(BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: section_commits,
             label: branch_name.to_string(),
             branch_names: vec![branch_name.to_string()],
@@ -1205,6 +1222,36 @@ impl Weave {
                 }
             }
         }
+    }
+
+    /// Each section's todo label: its label, suffixed `-2`, `-3`… where
+    /// that is `onto`, the base, or already taken (Spec 004).
+    fn todo_labels(&self) -> HashMap<&str, String> {
+        let mut used: HashSet<String> = HashSet::from(["onto".to_string()]);
+        let mut labels = HashMap::new();
+        for section in &self.branch_sections {
+            let mut label = section.label.clone();
+            let mut n = 2;
+            while used.contains(&label) {
+                label = format!("{}-{n}", section.label);
+                n += 1;
+            }
+            used.insert(label.clone());
+            labels.insert(section.label.as_str(), label);
+        }
+        labels
+    }
+
+    /// What a `reset` or `merge` line names for `target`: `onto`, or a
+    /// section's todo label.
+    fn reset_source(&self, target: &ResetTarget, labels: &HashMap<&str, String>) -> String {
+        let ResetTarget::Section(label) = target else {
+            return "onto".to_string();
+        };
+        labels
+            .get(label.as_str())
+            .cloned()
+            .unwrap_or_else(|| label.clone())
     }
 
     // ── Private helpers ──────────────────────────────────────────────────
