@@ -65,7 +65,7 @@ Resolve `-b` with `resolve_arg(..., [Branch])` (Spec 002):
 - no existing match: treat as a new name, validate by Spec 005, create it at the weave base, then weave it;
 - commit/file target: reject with `Commit target must be a branch.`.
 
-Every `-b` refusal comes before staging, so it leaves the index untouched; a new branch is created only once the commit exists, so a failed `git commit` (a hook, an empty editor message) leaves none behind; if creating it fails (`feature/x` next to `feature`), the commit is undone with its changes left staged.
+Every `-b` refusal comes before staging, so it leaves the index untouched; a new branch is created only once the commit exists, so a failed `git commit` (a hook, an empty editor message) leaves none behind; if creating it fails (`feature/x` next to `feature`), or the weave then cannot take the commit to its branch, the commit is undone with its changes left staged, and a branch created for it is deleted.
 
 In branch-targeted mode, a weave that cannot be built (Spec 004) is refused before the branch prompt and staging.
 
