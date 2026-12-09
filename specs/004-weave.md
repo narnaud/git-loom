@@ -64,7 +64,7 @@ Remove the commit from its current location and append it to the target branch t
 
 ## Serialization
 
-Emit branch sections first in dependency order. Each resets to its fork and ends with a label. Then emit the integration line and merges referencing those labels. Preserve existing merge messages, use Git defaults for new merges, and retain non-woven refs through `update-ref` directives.
+Emit branch sections first in dependency order. Each resets to its fork and ends with a label. The base is labelled `__loom_onto__`, a name no branch takes. Then emit the integration line and merges referencing those labels. Preserve existing merge messages, use Git defaults for new merges, and retain non-woven refs through `update-ref` directives.
 
 ## Execution and recovery
 

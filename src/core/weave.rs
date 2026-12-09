@@ -35,9 +35,13 @@ pub struct CommitEntry {
     pub update_refs: Vec<String>,
 }
 
+/// The todo's label for the rebase base. Section labels are branch names,
+/// so this one is a name no branch takes, in any case.
+const ONTO_LABEL: &str = "__loom_onto__";
+
 #[derive(Debug, Clone)]
 pub struct BranchSection {
-    /// "onto", or the label of the section this one is stacked on.
+    /// `ONTO_LABEL`, or the label of the section this one is stacked on.
     pub reset_target: String,
     /// Oldest first.
     pub commits: Vec<CommitEntry>,
@@ -63,13 +67,13 @@ pub enum IntegrationEntry {
 /// The weave: a structured representation of the integration branch topology.
 #[derive(Debug, Clone)]
 pub struct Weave {
-    /// The merge-base: the todo's "onto" target.
+    /// The merge-base: the todo's `ONTO_LABEL` target.
     pub base_oid: Oid,
     /// Woven branch sections in dependency order.
     pub branch_sections: Vec<BranchSection>,
     pub integration_line: Vec<IntegrationEntry>,
     /// Branches parked at the base: `update-ref` lines right after
-    /// `reset onto`, for branches left without a commit (see `EmptiedRefs`).
+    /// the reset to the base, for branches left without a commit (see `EmptiedRefs`).
     pub base_refs: Vec<String>,
 }
 
@@ -113,7 +117,7 @@ impl Weave {
     pub fn to_todo(&self) -> String {
         let mut out = String::new();
 
-        out.push_str("label onto\n");
+        out.push_str(&format!("label {ONTO_LABEL}\n"));
 
         for section in &self.branch_sections {
             out.push('\n');
@@ -127,7 +131,7 @@ impl Weave {
         }
 
         out.push('\n');
-        out.push_str("reset onto\n");
+        out.push_str(&format!("reset {ONTO_LABEL}\n"));
         flush_refs(&mut out, &self.base_refs);
         let mut pending_refs: Vec<String> = Vec::new();
         for entry in &self.integration_line {
@@ -242,7 +246,7 @@ impl Weave {
                             .collect();
 
                         let section = BranchSection {
-                            reset_target: "onto".to_string(),
+                            reset_target: ONTO_LABEL.to_string(),
                             commits: todo_commits,
                             label: label.clone(),
                             branch_names: branch_names_at_tip.clone(),
@@ -456,14 +460,14 @@ impl Weave {
     }
 
     /// Park branch refs at what `reset_target` resolves to: the base for
-    /// `onto`, otherwise the tip of the section carrying that label (an empty
+    /// `ONTO_LABEL`, otherwise the tip of the section carrying that label (an empty
     /// section defers to its own reset target).
     fn park_refs(&mut self, reset_target: &str, names: Vec<String>) {
         let mut target = reset_target.to_string();
         let mut seen = HashSet::new();
         loop {
-            // "onto", an unknown label, or a cycle: park at the base.
-            if target == "onto" || !seen.insert(target.clone()) {
+            // The base, an unknown label, or a cycle: park at the base.
+            if target == ONTO_LABEL || !seen.insert(target.clone()) {
                 self.base_refs.extend(names);
                 return;
             }
@@ -1044,7 +1048,7 @@ impl Weave {
             branch.to_string(),
             vec![branch.to_string()],
             vec![],
-            "onto".to_string(),
+            ONTO_LABEL.to_string(),
         );
         self.add_merge(branch.to_string(), None, None);
     }
@@ -1101,7 +1105,7 @@ impl Weave {
         }
 
         self.branch_sections.push(BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ONTO_LABEL.to_string(),
             commits: section_commits,
             label: branch_name.to_string(),
             branch_names: vec![branch_name.to_string()],
@@ -1572,7 +1576,7 @@ fn build_and_run_linear_edit(repo: &Repository, workdir: &Path, commit_oid: Oid)
 
     entries.reverse(); // oldest first
 
-    let mut todo = String::from("label onto\n\nreset onto\n");
+    let mut todo = format!("label {ONTO_LABEL}\n\nreset {ONTO_LABEL}\n");
     for line in &entries {
         todo.push_str(line);
         todo.push('\n');

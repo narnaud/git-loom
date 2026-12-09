@@ -387,7 +387,7 @@ git-loom update
 Plain `git rebase --rebase-merges` preserves merge topology literally, which
 can place new upstream commits on the wrong side of merge commits — inside a
 feature branch section instead of on the base line. The weave model generates
-a clean todo where every branch section uses `reset onto`, ensuring branches
+a clean todo where every branch section resets to the base, ensuring branches
 are correctly rebased onto the new upstream tip. This is the primary
 motivation for the weave-based rebase in update.
 
