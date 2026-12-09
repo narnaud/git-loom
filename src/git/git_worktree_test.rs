@@ -267,3 +267,53 @@ fn separate_git_dir_named_dot_git_is_exempt() {
 
     ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
 }
+
+/// Prepend a `break` to the todo, so the rebase stops before its first step.
+const BREAK_FIRST: &str =
+    "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f";
+
+/// `branch` is listed once, at `wt`, and a rewrite moving it is refused.
+fn assert_checked_out_at(t: &TestRepo, newbase: &str, branch: &str, wt: &Path) {
+    let checkouts = super::worktree_checkouts(&t.workdir()).unwrap();
+    let listed: Vec<_> = checkouts.iter().filter(|c| c.branch == branch).collect();
+    assert_eq!(listed.len(), 1, "{checkouts:?}");
+    assert_eq!(
+        listed[0].path.canonicalize().unwrap(),
+        wt.canonicalize().unwrap()
+    );
+
+    let old_tip = t.get_branch_target(branch);
+    let err = weave_rebase(t, newbase).unwrap_err().to_string();
+    assert!(
+        err.contains(&format!("Cannot rewrite branch `{branch}`")),
+        "{err}"
+    );
+    assert!(mentions_path(&err, wt), "{err}");
+    assert_eq!(t.get_branch_target(branch), old_tip);
+}
+
+/// A rebase detaches HEAD in its worktree, yet git counts the branch it
+/// started from as checked out there, and finishing it writes that branch.
+#[test]
+fn a_branch_rebasing_elsewhere_counts_as_checked_out() {
+    let (t, newbase) = setup_weave_repo();
+    let wt = add_worktree(&t, "wt", &[], "feature");
+    git::run_git(&wt, &["-c", BREAK_FIRST, "rebase", "-i", "HEAD~1"]).unwrap();
+    git::run_git(&wt, &["symbolic-ref", "-q", "HEAD"]).unwrap_err();
+
+    assert_checked_out_at(&t, &newbase, "feature", &wt);
+}
+
+/// A bisect keeps HEAD on its branch until it checks out a commit, and then
+/// still counts that branch as checked out: either way it is listed once.
+#[test]
+fn a_branch_bisecting_elsewhere_counts_as_checked_out() {
+    let (t, newbase) = setup_weave_repo();
+    let wt = add_worktree(&t, "wt", &[], "feature");
+    git::run_git(&wt, &["bisect", "start"]).unwrap();
+    assert_checked_out_at(&t, &newbase, "feature", &wt);
+
+    git::run_git(&wt, &["switch", "-q", "--detach", "HEAD~1"]).unwrap();
+    git::run_git(&wt, &["symbolic-ref", "-q", "HEAD"]).unwrap_err();
+    assert_checked_out_at(&t, &newbase, "feature", &wt);
+}
