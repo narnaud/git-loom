@@ -26,6 +26,10 @@ struct UpdateContext {
     /// The branch the rebase replaces with its remote version (Spec 010).
     #[serde(default)]
     updated_branch: Option<UpdatedBranch>,
+    /// HEAD's reflog length when the state was saved, where this update's
+    /// rebase starts its entries; `None` in a state saved by an older loom.
+    #[serde(default)]
+    head_log_len: Option<usize>,
 }
 
 /// A woven branch taking its remote version, as the report names it.
@@ -238,6 +242,7 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
         skip_confirm,
         merged_branches,
         updated_branch,
+        head_log_len: Some(repo.reflog("HEAD")?.len()),
     };
     let state = LoomState {
         command: Resumable::Update,
@@ -381,9 +386,69 @@ pub fn after_continue(
     context: &serde_json::Value,
 ) -> Result<()> {
     let ctx: UpdateContext = transaction::resume_context(context, Resumable::Update)?;
+    // Finishing an update that never rebased would report an upstream the
+    // integration branch is not on, and offer branches for removal on the
+    // strength of it (Spec 014).
+    if landed(workdir, &ctx)? == Some(false) {
+        bail!("The update has not landed\nRun `loom abort`, then `loom update` again");
+    }
     git::restore_staged_after_rebase(workdir, &rollback.saved_staged_patch);
     let repo = git2::Repository::discover(workdir)?;
     post_update(workdir, &repo, &ctx)
+}
+
+/// Refuse `loom abort` of an update whose rebase landed with no rebase left
+/// in progress: there is nothing to restore it from (Spec 014).
+pub fn refuse_landed_abort(workdir: &Path, context: &serde_json::Value) -> Result<()> {
+    let ctx: UpdateContext = transaction::resume_context(context, Resumable::Update)?;
+    if landed(workdir, &ctx)? == Some(true) {
+        bail!("The update has already landed\nRun `loom continue` to finish it");
+    }
+    Ok(())
+}
+
+/// Whether this update's rebase finished: the first rebase HEAD's reflog
+/// records after the state was saved ended returning to the integration
+/// branch, not aborted or left for another rebase. The integration tip is no
+/// evidence either way: a rebase may finish where it started, and a commit
+/// after an abort moves it. `None` when the reflog cannot tell: a state
+/// saved by an older loom, or a reflog not kept or cut back since.
+fn landed(workdir: &Path, ctx: &UpdateContext) -> Result<Option<bool>> {
+    let Some(saved) = ctx.head_log_len else {
+        return Ok(None);
+    };
+    let repo = git2::Repository::discover(workdir)?;
+    let reflog = repo.reflog("HEAD")?;
+    let Some(added) = reflog
+        .len()
+        .checked_sub(saved)
+        .filter(|_| !reflog.is_empty())
+    else {
+        return Ok(None);
+    };
+    // Matched past the `rebase` prefix, which `GIT_REFLOG_ACTION` replaces.
+    let finished = format!("(finish): returning to refs/heads/{}", ctx.branch_name);
+    let mut started = false;
+    // Index 0 is the newest entry: oldest first, from the save on.
+    for i in (0..added).rev() {
+        let Some(entry) = reflog.get(i) else {
+            continue;
+        };
+        let Ok(Some(message)) = entry.message() else {
+            continue;
+        };
+        if message.contains("(start): ") {
+            if started {
+                return Ok(Some(false));
+            }
+            started = true;
+        } else if started && message.contains("(abort): ") {
+            return Ok(Some(false));
+        } else if started && message.ends_with(&finished) {
+            return Ok(Some(true));
+        }
+    }
+    Ok(Some(false))
 }
 
 /// Post-rebase work: submodule update, upstream reporting, Gerrit state
