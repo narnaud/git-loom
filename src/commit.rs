@@ -86,10 +86,13 @@ pub fn run(
     let loose = loose || (branch.is_none() && info.branch_name == info.upstream.branch);
 
     // The graph that drives the rebase is built only once the commit is on
-    // HEAD: one that cannot be built is refused before the branch prompt or staging.
-    if !loose {
-        Weave::from_repo_with_info(&repo, &info)?;
-    }
+    // HEAD: one that cannot be built, or has no place for a branch, is refused
+    // before the branch prompt or staging.
+    let unfit = if loose {
+        Vec::new()
+    } else {
+        unfit_branches(&Weave::from_repo_with_info(&repo, &info)?, &info)
+    };
 
     // Ask for the branch before `-p` stages anything: the branch prompt fires
     // after staging, and answering it re-runs the command, which without `-p`
@@ -104,14 +107,14 @@ pub fn run(
             ),
             hunk_select::git_args_suffix(&git_opts)
         );
-        ask_branch_name(&info, &hint)?;
+        ask_branch_name(&info, &unfit, &hint)?;
         bail!("agent mode must answer the branch prompt");
     }
 
     // Resolved once, before staging: a bad `-b` would leave the index changed,
     // and staging can shift the short ID it was typed as.
     let explicit_branch = match &branch {
-        Some(b) => Some(check_explicit_branch(&repo, &info, &workdir, b)?),
+        Some(b) => Some(check_explicit_branch(&repo, &info, &workdir, &unfit, b)?),
         None => None,
     };
 
@@ -187,62 +190,64 @@ pub fn run(
 
     let (branch_name, branch_is_new) = match explicit_branch {
         Some(target) => target,
-        None => pick_branch(&repo, &info, &workdir)?,
+        None => pick_branch(&repo, &info, &workdir, &unfit)?,
     };
 
     do_commit()?;
+
+    let mut rollback = Rollback {
+        reset_mixed_to: saved_head,
+        saved_staged_patch: index_before,
+        ..Default::default()
+    };
 
     // Spec 006: created only once the commit exists (#430).
     if branch_is_new
         && let Err(e) =
             create_branch_at_merge_base(&workdir, &branch_name, info.upstream.merge_base_oid)
     {
-        // `-b feature/x` next to a `feature` branch fails only here: take the
-        // commit back so a retry still finds its changes staged.
-        if let Err(reset) = git::reset_soft(&workdir, &saved_head) {
-            msg::warn(&format!(
-                "could not take the commit back off HEAD: {reset}\n\
-                 `git reset --soft {saved_head}` does"
-            ));
-        }
+        // `-b feature/x` next to a `feature` branch fails only here.
+        take_back(&workdir, &rollback, staged_aside);
         return Err(e);
     }
-
-    // Empty branches (pointing at merge-base) need a branch section and
-    // merge entry created in the Weave before moving the commit there.
-    let branch_is_empty =
-        is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
-
-    let head_oid = repo::head_oid(&repo)?;
-
-    let mut graph = Weave::from_repo_with_info(&repo, &info)?;
-
-    if branch_is_empty {
-        graph.add_empty_branch_section(&branch_name);
+    // Only a branch this run created, not a pre-existing empty one.
+    if branch_is_new {
+        rollback.delete_branches.push(branch_name.clone());
     }
 
-    graph.move_commit(head_oid, &branch_name)?;
+    // The graph is built again with the commit and the branch in it: should
+    // that fail after all, both go.
+    let planned = (|| -> Result<_> {
+        // Empty branches (pointing at merge-base) need a branch section and
+        // merge entry created in the Weave before moving the commit there.
+        let branch_is_empty =
+            is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
+        let head_oid = repo::head_oid(&repo)?;
+        let mut graph = Weave::from_repo_with_info(&repo, &info)?;
+        if branch_is_empty {
+            graph.add_empty_branch_section(&branch_name);
+        }
+        graph.move_commit(head_oid, &branch_name)?;
+        Ok((head_oid, graph))
+    })();
+    let (head_oid, graph) = match planned {
+        Ok(planned) => planned,
+        Err(e) => {
+            take_back(&workdir, &rollback, staged_aside);
+            return Err(e);
+        }
+    };
 
     let todo = graph.to_todo();
 
     // Save LoomState before the rebase so we can resume on conflict.
-    let mut delete_branches = vec![];
-    // Only a branch this run created, not a pre-existing empty one.
-    if branch_is_new {
-        delete_branches.push(branch_name.clone());
-    }
     let ctx = CommitContext {
         branch_name: branch_name.clone(),
         saved_staged: Some(staged_aside.patch().to_string()),
     };
     let state = LoomState {
         command: Resumable::Commit,
-        rollback: Rollback {
-            reset_mixed_to: saved_head.clone(),
-            delete_branches,
-            saved_staged_patch: index_before,
-            ..Default::default()
-        },
+        rollback,
         context: serde_json::to_value(&ctx)?,
         // `post_commit` names the new commit by reading `branch_name` back, so
         // a replay that came out empty would report the tip it was appended to.
@@ -276,6 +281,20 @@ pub fn run(
     }
 
     Ok(())
+}
+
+/// Undo a commit that cannot go on to its branch, as `loom abort` would: the
+/// index returns to how it was, the set-aside work with it; a failure warns.
+fn take_back(workdir: &Path, rollback: &Rollback, staged_aside: StagedAside) {
+    match rollback.apply_abort(workdir) {
+        // The rollback's patch is the whole index, so the guard's is in it.
+        Ok(()) => staged_aside.handed_over(),
+        Err(reset) => msg::warn(&format!(
+            "could not take the commit back off HEAD: {reset}\n\
+             `git reset --soft {}` does",
+            rollback.reset_mixed_to
+        )),
+    }
 }
 
 /// Resume a `commit` operation after a conflict has been resolved.
@@ -372,18 +391,40 @@ fn resolve_file_args(repo: &Repository, files: &[String]) -> Result<Vec<String>>
         .collect()
 }
 
+/// Branches `graph` has no place to move a commit to: all but those with a
+/// section, those stacked inside one, and empty ones at the merge-base.
+fn unfit_branches(graph: &Weave, info: &repo::RepoInfo) -> Vec<String> {
+    info.branches
+        .iter()
+        .filter(|b| {
+            b.tip_oid != info.upstream.merge_base_oid
+                && !graph.has_branch_section(&b.name)
+                && !graph.is_inner_branch(&b.name)
+        })
+        .map(|b| b.name.clone())
+        .collect()
+}
+
 /// Every refusal `-b` can get, without creating anything: the branch name and
 /// whether it is new.
 fn check_explicit_branch(
     repo: &Repository,
     info: &repo::RepoInfo,
     workdir: &std::path::Path,
+    unfit: &[String],
     branch: &str,
 ) -> Result<(String, bool)> {
     match repo::resolve_arg(repo, branch, &[repo::TargetKind::Branch]) {
         Ok(target) => {
             let name = target.expect_branch()?;
-            if info.is_woven(&name) {
+            if unfit.contains(&name) {
+                bail!(
+                    "Branch '{}' cannot take a commit: the weave has no section for it, \
+                     as when its tip is on the integration line\n\
+                     Commit to another branch or a new one, or with `-l` on the integration branch",
+                    name
+                )
+            } else if info.is_woven(&name) {
                 Ok((name, false))
             } else {
                 bail!("Branch '{}' is not woven into the integration branch", name)
@@ -413,24 +454,34 @@ fn message_arg(message: &Option<String>) -> String {
     git::shell_quote(message.as_deref().unwrap_or("<message>"))
 }
 
-/// Ask for the target branch: pick a woven one, or type a new name.
+/// Ask for the target branch: pick a woven one, or type a new name. `unfit`
+/// ones are neither offered nor accepted when typed.
 ///
 /// In agent mode this always errors, answering with the prompt (`msg::input`).
-fn ask_branch_name(info: &repo::RepoInfo, hint: &str) -> Result<String> {
-    let branch_names: Vec<String> = info.branches.iter().map(|b| b.name.clone()).collect();
+fn ask_branch_name(info: &repo::RepoInfo, unfit: &[String], hint: &str) -> Result<String> {
+    let branch_names: Vec<String> = info
+        .branches
+        .iter()
+        .map(|b| b.name.clone())
+        .filter(|name| !unfit.contains(name))
+        .collect();
 
-    let not_empty = |s: &str| {
-        if s.trim().is_empty() {
+    let unfit = unfit.to_vec();
+    let usable = move |s: &str| {
+        let name = s.trim();
+        if name.is_empty() {
             Err("Branch name cannot be empty")
+        } else if unfit.iter().any(|u| u == name) {
+            Err("The weave has no section for this branch, so it cannot take a commit")
         } else {
             Ok(())
         }
     };
 
     if branch_names.is_empty() {
-        msg::input("Branch name", hint, not_empty)
+        msg::input("Branch name", hint, usable)
     } else {
-        msg::select_or_input("Select target branch", branch_names, hint, not_empty)
+        msg::select_or_input("Select target branch", branch_names, hint, usable)
     }
 }
 
@@ -439,10 +490,11 @@ fn pick_branch(
     repo: &Repository,
     info: &repo::RepoInfo,
     workdir: &std::path::Path,
+    unfit: &[String],
 ) -> Result<(String, bool)> {
     let hint = "re-run with: loom commit -b <branch> -m <message> [files...] \
                 (a new name creates the branch), or -l for a loose commit on the integration branch";
-    let name = ask_branch_name(info, hint)?;
+    let name = ask_branch_name(info, unfit, hint)?;
 
     let name = name.trim().to_string();
 

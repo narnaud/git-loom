@@ -65,7 +65,9 @@ Resolve `-b` with `resolve_arg(..., [Branch])` (Spec 002):
 - no existing match: treat as a new name, validate by Spec 005, create it at the weave base, then weave it;
 - commit/file target: reject with `Commit target must be a branch.`.
 
-Every `-b` refusal comes before staging, so it leaves the index untouched; a new branch is created only once the commit exists, so a failed `git commit` (a hook, an empty editor message) leaves none behind; if creating it fails (`feature/x` next to `feature`), the commit is undone with its changes left staged.
+A woven branch the weave cannot move a commit to — one with no section, not stacked inside one and not empty at the merge-base, such as one whose tip is on the integration line or that was merged inside another branch — is refused with `Branch '<name>' cannot take a commit: the weave has no section for it, as when its tip is on the integration line`. The picker does not offer it, and answers it typed with `The weave has no section for this branch, so it cannot take a commit`.
+
+Every `-b` refusal comes before staging, so it leaves the index untouched; a new branch is created only once the commit exists, so a failed `git commit` (a hook, an empty editor message) leaves none behind; if creating it fails (`feature/x` next to `feature`), or the move cannot be planned after all, the commit is undone as `loom abort` would: HEAD and the index return to what they were, the working tree keeps its content, and a branch created for it is deleted.
 
 In branch-targeted mode, a weave that cannot be built (Spec 004) is refused before the branch prompt and staging.
 
