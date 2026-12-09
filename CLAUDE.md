@@ -118,7 +118,9 @@ the success path lives in `CommitContext` (Spec 014).
 Every new resumable `weave::run_rebase` caller must populate `Rollback` before
 saving `LoomState`, under its own `transaction::Resumable`, which
 `resume::dispatch_after_continue` must then dispatch.
-There is no abort dispatcher; `Rollback::apply_abort()` owns cleanup.
+There is no abort dispatcher; `Rollback::apply_abort()` owns cleanup. The one
+command check is a refusal: an `update` whose rebase landed is not aborted
+(`update::refuse_landed_abort`, Spec 014).
 
 `roll_back_failed_rebase` skips that cleanup when the rebase never started,
 because nothing was autostashed — unless `reset_mixed_to` or `reset_hard_to` is
