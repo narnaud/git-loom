@@ -144,6 +144,64 @@ gl_capture commit -b g-not-woven -m "should fail"
 assert_exit_fail "$CODE" "non_woven_fail"
 assert_contains "$OUT" "is not woven" "non_woven_msg"
 
+# HEAD, the refs, the index bytes and every changed file.
+repo_snapshot() {
+    git -C "$WORK" show-ref --head
+    cksum < "$WORK/.git/index"
+    (cd "$WORK" && cksum part.txt new.txt 2>&1 || true; ls gone.txt 2>/dev/null || true)
+}
+
+# A partly staged file, a deleted one and an untracked one.
+leave_mixed_work() {
+    write_file "part.txt" "staged"
+    git -C "$WORK" add part.txt
+    write_file "part.txt" "changed again"
+    rm "$WORK/gone.txt"
+    write_file "new.txt" "untracked"
+}
+
+describe "commit to a branch on the integration line is refused before anything changes"
+setup_repo_with_remote
+commit_file "Part" "part.txt"
+commit_file "Gone" "gone.txt"
+git -C "$WORK" branch g-on-line
+leave_mixed_work
+sid=$(branch_sid_from_status "g-on-line")
+before=$(repo_snapshot)
+for target in g-on-line "$sid"; do
+    gl_capture commit -b "$target" -m "should fail"
+    assert_exit_fail "$CODE" "on_line_staged_fail"
+    assert_contains "$OUT" "'g-on-line' cannot take a commit" "on_line_staged_msg"
+    assert_eq "$before" "$(repo_snapshot)" "on_line_staged_untouched"
+    gl_capture commit -b "$target" -m "should fail" new.txt
+    assert_exit_fail "$CODE" "on_line_file_fail"
+    assert_eq "$before" "$(repo_snapshot)" "on_line_file_untouched"
+    gl_capture commit -b "$target" -m "should fail" -p
+    assert_exit_fail "$CODE" "on_line_patch_fail"
+    assert_contains "$OUT" "cannot take a commit" "on_line_patch_msg"
+    assert_eq "$before" "$(repo_snapshot)" "on_line_patch_untouched"
+done
+
+describe "a commit that cannot go on is undone with the index as it was"
+setup_repo_with_remote
+commit_file "Part" "part.txt"
+commit_file "Gone" "gone.txt"
+# A `gg` branch blocks `gg/x`: that shows only once the commit exists.
+git -C "$WORK" branch gg
+leave_mixed_work
+head_before=$(head_hash)
+status_before=$(git -C "$WORK" status --porcelain)
+staged_before=$(diff_patch --cached)
+for files in "" "new.txt"; do
+    gl_capture commit -b gg/x -m "should fail" $files
+    assert_exit_fail "$CODE" "undo_fail"
+    assert_eq "$head_before" "$(head_hash)" "undo_head"
+    assert_eq "$status_before" "$(git -C "$WORK" status --porcelain)" "undo_status"
+    assert_eq "$staged_before" "$(diff_patch --cached)" "undo_staged"
+    assert_file_content "part.txt" "changed again" "undo_worktree"
+    assert_branch_not_exists "gg/x" "undo_no_branch"
+done
+
 # ── COMMIT TO NEW BRANCH ──────────────────────────────────────────────────────
 
 describe "new branch name: branch is created, commit lands there, topology woven"

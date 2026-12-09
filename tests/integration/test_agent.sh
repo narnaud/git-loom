@@ -1329,4 +1329,24 @@ gl_capture fold -p HEAD feature-a --agent
 assert_eq "1" "$CODE" "fold_branch_target_exit"
 assert_contains "$OUT" "does not support commit or branch sources" "fold_branch_target_msg"
 
+describe "agent mode: a branch on the integration line is not offered and is refused"
+setup_repo_with_remote
+commit_file "Loose" "loose.txt"
+git -C "$WORK" branch g-on-line
+create_feature_branch "h-empty"
+write_file "c.txt" "content c"
+head_before=$(head_hash)
+gl_capture_json commit --agent -m "C1" c.txt
+assert_eq "10" "$CODE" "on_line_needs_input_exit"
+assert_contains "$JSON" "h-empty" "on_line_needs_input_usable"
+assert_not_contains "$JSON" "g-on-line" "on_line_needs_input_unfit"
+git -C "$WORK" reset -q
+for patch in "" "-p"; do
+    gl_capture commit --agent -b g-on-line -m "C1" $patch c.txt
+    assert_eq "1" "$CODE" "on_line_refused_exit"
+    assert_contains "$OUT" "'g-on-line' cannot take a commit" "on_line_refused_msg"
+    assert_eq "$head_before" "$(head_hash)" "on_line_refused_head"
+    assert_eq "?? c.txt" "$(git -C "$WORK" status --porcelain)" "on_line_refused_status"
+done
+
 pass

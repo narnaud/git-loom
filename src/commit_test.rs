@@ -1,5 +1,7 @@
 use crate::core::graph;
+use crate::core::staging::StagedAside;
 use crate::core::test_helpers::TestRepo;
+use crate::core::transaction::Rollback;
 
 /// Wrapper so existing tests don't need to pass integration/patch/theme.
 fn run(branch: Option<String>, message: Option<String>, files: Vec<String>) -> anyhow::Result<()> {
@@ -212,6 +214,81 @@ fn a_commit_failing_after_it_is_created_puts_back_the_staging() {
     assert!(status.contains("A  kept.txt"), "{status}");
 }
 
+/// HEAD, the refs, the index, its staged diff and the changed files, to prove
+/// a command touched none of them.
+fn snapshot(test_repo: &TestRepo) -> (String, Vec<u8>, String, Vec<Option<Vec<u8>>>) {
+    let workdir = test_repo.workdir();
+    let refs = crate::git::run_git_stdout(&workdir, &["show-ref", "--head"]).unwrap();
+    let index = std::fs::read(test_repo.repo.path().join("index")).unwrap();
+    let staged = crate::git::diff_cached(&workdir).unwrap();
+    let files = ["A1.txt", "part.txt", "new.txt", "gone.txt"]
+        .iter()
+        .map(|f| std::fs::read(workdir.join(f)).ok())
+        .collect();
+    (refs, index, staged, files)
+}
+
+/// A partly staged file, a deleted one and an untracked one, over `A1.txt`,
+/// `part.txt` and `gone.txt` already committed.
+fn leave_mixed_work(test_repo: &TestRepo) {
+    test_repo.write_file("part.txt", "staged\n");
+    test_repo.stage_files(&["part.txt"]);
+    test_repo.write_file("part.txt", "changed again\n");
+    std::fs::remove_file(test_repo.workdir().join("gone.txt")).unwrap();
+    test_repo.write_file("new.txt", "untracked\n");
+}
+
+/// A branch on the integration line has no section in the weave, so it is
+/// refused while nothing is touched yet.
+#[test]
+fn commit_refuses_a_branch_on_the_integration_line_before_touching_anything() {
+    let test_repo = TestRepo::new_with_remote();
+    test_repo.commit("A1", "A1.txt");
+    test_repo.commit("A2", "part.txt");
+    test_repo.commit("A3", "gone.txt");
+    test_repo.create_branch("on-line");
+    leave_mixed_work(&test_repo);
+    let before = snapshot(&test_repo);
+
+    for files in [vec![], vec!["new.txt".to_string()], vec!["zz".to_string()]] {
+        let err = test_repo
+            .in_dir(|| run(Some("on-line".to_string()), Some("M".to_string()), files))
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("'on-line' cannot take a commit"), "{err}");
+        assert_eq!(snapshot(&test_repo), before);
+    }
+}
+
+#[test]
+fn take_back_restores_the_index_and_deletes_the_created_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let before = test_repo.commit("A1", "part.txt");
+    test_repo.write_file("part.txt", "staged\n");
+    test_repo.stage_files(&["part.txt"]);
+    test_repo.write_file("part.txt", "changed again\n");
+    let workdir = test_repo.workdir();
+    let rollback = Rollback {
+        reset_mixed_to: before.to_string(),
+        saved_staged_patch: crate::git::diff_cached(&workdir).unwrap(),
+        delete_branches: vec!["made".to_string()],
+        ..Default::default()
+    };
+    test_repo.commit_staged("Message");
+    test_repo.create_branch_at("made", &before.to_string());
+
+    super::take_back(&workdir, &rollback, StagedAside::none(&workdir));
+
+    assert_eq!(test_repo.head_oid(), before);
+    assert_eq!(test_repo.status_porcelain(), "MM part.txt\n");
+    assert_eq!(
+        crate::git::diff_cached(&workdir).unwrap(),
+        rollback.saved_staged_patch
+    );
+    assert!(!test_repo.branch_exists("made"));
+}
+
 /// A failure between staging and the commit puts the set-aside work back too:
 /// which files were staged is state git keeps no second copy of.
 #[test]
@@ -297,11 +374,14 @@ fn commit_to_new_branch_leaves_no_branch_when_git_commit_fails() {
 #[test]
 fn commit_to_new_branch_undoes_the_commit_when_the_branch_cannot_be_created() {
     let test_repo = TestRepo::new_with_remote();
+    test_repo.commit("A1", "A1.txt");
+    test_repo.commit("A2", "part.txt");
+    test_repo.commit("A3", "gone.txt");
     test_repo.create_branch("feature");
-    test_repo.write_file("kept.txt", "staged before the commit");
-    test_repo.stage_files(&["kept.txt"]);
-    test_repo.write_file("new.txt", "content");
+    leave_mixed_work(&test_repo);
     let before = test_repo.head_oid();
+    let staged = crate::git::diff_cached(&test_repo.workdir()).unwrap();
+    let status_before = test_repo.status_porcelain();
 
     let result = test_repo.in_dir(|| {
         run(
@@ -314,9 +394,12 @@ fn commit_to_new_branch_undoes_the_commit_when_the_branch_cannot_be_created() {
     assert!(result.is_err());
     assert_eq!(test_repo.head_oid(), before);
     assert!(!test_repo.branch_exists("feature/x"));
-    let status = test_repo.status_porcelain();
-    assert!(status.contains("A  new.txt"), "{status}");
-    assert!(status.contains("A  kept.txt"), "{status}");
+    assert_eq!(
+        crate::git::diff_cached(&test_repo.workdir()).unwrap(),
+        staged
+    );
+    assert_eq!(test_repo.status_porcelain(), status_before);
+    assert_eq!(test_repo.read_file("part.txt"), "changed again\n");
 }
 
 #[test]
@@ -1088,7 +1171,7 @@ fn after_continue_reads_a_state_file_without_the_saved_staged_field() {
     let aside = crate::git::diff_cached(&test_repo.workdir()).unwrap();
     crate::git::run_git(&test_repo.workdir(), &["restore", "--staged", "."]).unwrap();
 
-    let rollback = crate::core::transaction::Rollback {
+    let rollback = Rollback {
         saved_staged_patch: aside.clone(),
         ..Default::default()
     };
