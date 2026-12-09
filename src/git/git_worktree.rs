@@ -24,9 +24,10 @@ pub struct Worktree {
     pub prunable: bool,
 }
 
-/// A local branch checked out in a worktree.
+/// A local branch checked out in a worktree, as git counts it: its HEAD, or
+/// the branch a rebase or bisect there started from (HEAD detached).
 ///
-/// Detached, bare, and prunable (directory gone) worktrees are excluded.
+/// Bare and prunable (directory gone) worktrees are excluded.
 #[derive(Debug, PartialEq, Eq)]
 pub struct WorktreeCheckout {
     pub path: PathBuf,
@@ -56,9 +57,51 @@ pub fn dir_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// List all worktrees that have a local branch checked out.
+/// Every local branch checked out in a worktree, one entry per branch and
+/// worktree. Every guard against moving a checked-out branch reads this list.
 pub fn worktree_checkouts(workdir: &Path) -> Result<Vec<WorktreeCheckout>> {
-    Ok(checkouts(list_worktrees(workdir)?))
+    let worktrees = list_worktrees(workdir)?;
+    let busy: Vec<WorktreeCheckout> = worktrees
+        .iter()
+        .filter(|w| !w.bare && !w.prunable)
+        .flat_map(|w| {
+            busy_branches(&w.path)
+                .into_iter()
+                .map(|branch| WorktreeCheckout {
+                    path: w.path.clone(),
+                    branch,
+                })
+        })
+        .collect();
+    let mut result = checkouts(worktrees);
+    for checkout in busy {
+        // A bisect leaves HEAD on its branch until it checks out a commit.
+        if !result.contains(&checkout) {
+            result.push(checkout);
+        }
+    }
+    Ok(result)
+}
+
+/// The branches a rebase (`rebase-merge/head-name`, `rebase-apply/head-name`)
+/// or a bisect (`BISECT_START`) in the worktree at `path` started from: git
+/// refuses to check them out or delete them elsewhere, and finishing the
+/// rebase or bisect writes them back.
+fn busy_branches(path: &Path) -> Vec<String> {
+    let Ok(repo) = git2::Repository::open(path) else {
+        return Vec::new();
+    };
+    let read = |file: &str| {
+        std::fs::read_to_string(repo.path().join(file))
+            .ok()
+            .map(|text| text.trim_end().to_string())
+    };
+    let rebasing = ["rebase-merge/head-name", "rebase-apply/head-name"]
+        .into_iter()
+        .filter_map(|file| read(file)?.strip_prefix("refs/heads/").map(str::to_string));
+    // A bisect started on a branch records its short name.
+    let bisecting = read("BISECT_START").filter(|name| !name.is_empty());
+    rebasing.chain(bisecting).collect()
 }
 
 fn checkouts(worktrees: Vec<Worktree>) -> Vec<WorktreeCheckout> {
