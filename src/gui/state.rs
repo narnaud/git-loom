@@ -154,10 +154,16 @@ pub(crate) struct State {
 
 impl State {
     /// The repository the process runs in, as it stands.
+    #[cfg(test)]
     pub(crate) fn load() -> Result<State> {
+        State::load_with(None)
+    }
+
+    /// [`State::load`] with the `--layout` flag, which wins over `loom.guiLayout`.
+    pub(crate) fn load_with(flag: Option<PaneLayout>) -> Result<State> {
         let opened = session::open()?;
         let tab_width = diff_text::tab_width(&opened.repo);
-        let layout = repo::gui_layout(&opened.repo);
+        let layout = flag.unwrap_or_else(|| repo::gui_layout(&opened.repo));
         let mut state = State::new(
             opened.snapshot,
             opened.paused,

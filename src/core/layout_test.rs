@@ -23,3 +23,35 @@ fn clap_names_match_the_config_names() {
         assert_eq!(value.get_name(), layout.as_str());
     }
 }
+
+#[test]
+fn gui_arguments_give_the_layout_flag_and_ignore_the_rest() {
+    let layout = |args: &[&str]| parse_gui_args(args);
+    assert_eq!(layout(&[]), Ok(None));
+    assert_eq!(layout(&["other", "--x=1"]), Ok(None));
+    assert_eq!(
+        layout(&["--layout", "stacked"]),
+        Ok(Some(PaneLayout::Stacked))
+    );
+    assert_eq!(
+        layout(&["a", "--layout=side-by-side", "b"]),
+        Ok(Some(PaneLayout::SideBySide))
+    );
+}
+
+#[test]
+fn gui_arguments_refuse_a_missing_invalid_or_repeated_layout() {
+    let layout = |args: &[&str]| parse_gui_args(args);
+    for bad in [
+        &["--layout"][..],
+        &["--layout", "bad"],
+        &["--layout=bad"],
+        &["--layout="],
+        &["--layout", "--other"],
+        &["--layout", "Stacked"],
+        &["--layout", "stacked", "--layout", "stacked"],
+        &["--layout=stacked", "--layout", "side-by-side"],
+    ] {
+        assert!(layout(bad).is_err(), "{bad:?}");
+    }
+}

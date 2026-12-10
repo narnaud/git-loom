@@ -10,7 +10,7 @@ fn the_window_is_looked_for_beside_the_cli() {
 
     assert_eq!(gui_beside(&cli), None, "not installed");
     assert_eq!(
-        start(&cli).unwrap_err().to_string(),
+        start(&cli, None).unwrap_err().to_string(),
         format!(
             "`git-loom-gui` is not installed beside `git-loom`, in `{}`\n\
              `cargo install git-loom --features gui` installs both, in cargo's directory",
@@ -34,7 +34,9 @@ fn a_window_that_does_not_start_says_why() {
         .join(format!("git-loom-gui{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&gui, "").unwrap();
 
-    let error = start(&bin.path().join("git-loom")).unwrap_err().to_string();
+    let error = start(&bin.path().join("git-loom"), None)
+        .unwrap_err()
+        .to_string();
 
     let start = format!("Failed to start `{}`: ", gui.display());
     assert!(error.starts_with(&start), "{error}");
@@ -56,4 +58,17 @@ fn the_window_is_found_beside_the_file_a_linked_cli_leads_to() {
     std::os::unix::fs::symlink(&cli, &link).unwrap();
 
     assert_eq!(gui_beside(&link), Some(gui.canonicalize().unwrap()));
+}
+
+#[test]
+fn the_layout_flag_goes_to_the_window_and_nothing_else() {
+    assert!(window_args(None).is_empty());
+    assert_eq!(
+        window_args(Some(PaneLayout::Stacked)),
+        ["--layout", "stacked"]
+    );
+    assert_eq!(
+        window_args(Some(PaneLayout::SideBySide)),
+        ["--layout", "side-by-side"]
+    );
 }

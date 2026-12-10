@@ -6,11 +6,12 @@ use std::process::Stdio;
 
 use anyhow::{Result, bail};
 
+use crate::core::layout::PaneLayout;
 use crate::core::{agent_mode, process};
 
 /// Start the window, `git-loom-gui`, on the current directory, without
-/// waiting for it to close.
-pub fn run() -> Result<()> {
+/// waiting for it to close; `layout` is the `--layout` flag.
+pub fn run(layout: Option<PaneLayout>) -> Result<()> {
     if agent_mode::enabled() {
         bail!(
             "the GUI is interactive and unavailable in agent mode\n\
@@ -18,7 +19,7 @@ pub fn run() -> Result<()> {
         );
     }
     keep_streams_from_children();
-    start(&std::env::current_exe()?)
+    start(&std::env::current_exe()?, layout)
 }
 
 /// Make this process's own streams uninheritable: a child on Windows inherits
@@ -48,7 +49,7 @@ fn keep_streams_from_children() {
 fn keep_streams_from_children() {}
 
 /// Start the window's executable installed beside `cli`, this one.
-fn start(cli: &Path) -> Result<()> {
+fn start(cli: &Path, layout: Option<PaneLayout>) -> Result<()> {
     let Some(gui) = gui_beside(cli) else {
         // Named, because the advice installs both in cargo's own directory,
         // which is not where a `git-loom` from elsewhere looks.
@@ -61,6 +62,7 @@ fn start(cli: &Path) -> Result<()> {
     // Off this command's streams: the window writes nothing to a terminal
     // that has its prompt back, and holds no pipe open.
     process::command(&gui)
+        .args(window_args(layout))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -68,6 +70,13 @@ fn start(cli: &Path) -> Result<()> {
         // Whole: the caller prints only the outermost context, with no trace.
         .map_err(|e| anyhow::anyhow!("Failed to start `{}`: {e}", gui.display()))?;
     Ok(())
+}
+
+/// The arguments `git-loom-gui` takes: the `--layout` flag, when given.
+fn window_args(layout: Option<PaneLayout>) -> Vec<String> {
+    layout
+        .map(|layout| vec!["--layout".to_string(), layout.as_str().to_string()])
+        .unwrap_or_default()
 }
 
 /// The window's executable, when it is installed in the directory of `cli`,

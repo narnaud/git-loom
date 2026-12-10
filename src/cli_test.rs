@@ -13,12 +13,20 @@ fn assert_no_markers(rendered: &str) {
 }
 
 #[test]
-fn gui_is_a_hidden_subcommand_taking_nothing() {
+fn gui_is_a_hidden_subcommand_taking_only_a_layout() {
     let args = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
 
     let cli = parse_cli(&args(&["git-loom", "gui"]));
 
-    assert!(matches!(cli.command, Some(Command::Gui)));
+    assert!(matches!(
+        cli.command,
+        Some(Command::Gui { layout }) if layout.layout.is_none()
+    ));
+    let cli = parse_cli(&args(&["git-loom", "gui", "--layout", "stacked"]));
+    assert!(matches!(
+        cli.command,
+        Some(Command::Gui { layout }) if layout.layout == Some(PaneLayout::Stacked)
+    ));
     let command = Cli::command();
     let gui = command.find_subcommand("gui").unwrap();
     assert!(gui.is_hide_set());
