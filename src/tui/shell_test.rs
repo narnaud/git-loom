@@ -616,6 +616,7 @@ fn dragging_the_pane_border_resizes_the_split_without_reaching_the_app() {
     shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 39, 3));
     assert_eq!(shell.split(), Some(90));
     shell.handle_event(mouse(MouseEventKind::Up(MouseButton::Left), 39, 3));
+    assert!(!shell.grip_lit());
     shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 20, 3));
     assert_eq!(shell.split(), Some(90));
 
@@ -692,4 +693,87 @@ fn dragging_the_border_rows_resizes_a_stacked_split() {
     assert_eq!(shell.split(), Some(75));
     shell.handle_event(mouse(MouseEventKind::Up(MouseButton::Left), 5, 14));
     assert!(shell.app.mouse.is_empty());
+}
+
+/// The grip's rows, each with whether it is lit; lit, both border columns
+/// are active, and unlit, each keeps its pane's border style.
+fn grip(shell: &mut Shell<StubApp>) -> Vec<(u16, bool)> {
+    let buffer = render(shell, 40, 10);
+    let border = shell.areas()[1].x;
+    let active = shell.app.theme.border_active.fg.unwrap();
+    (0..buffer.area.height)
+        .filter(|&y| buffer[(border - 1, y)].symbol() == "┃")
+        .map(|y| {
+            assert_eq!(buffer[(border, y)].symbol(), "┃");
+            let lit = [border - 1, border].map(|x| buffer[(x, y)].fg == active);
+            if lit != [true, true] {
+                for x in [border - 1, border] {
+                    assert_eq!(buffer[(x, y)].fg, buffer[(x, 1)].fg);
+                }
+            }
+            (y, lit == [true, true])
+        })
+        .collect()
+}
+
+#[test]
+fn hovering_the_pane_border_lights_the_grip() {
+    let mut shell = Shell::new(StubApp::new());
+    assert_eq!(grip(&mut shell), vec![(3, false), (4, false)]);
+    let border = shell.areas()[1].x;
+
+    shell.handle_event(mouse(MouseEventKind::Moved, border - 1, 7));
+    assert_eq!(grip(&mut shell), vec![(3, true), (4, true)]);
+    let buffer = render(&mut shell, 40, 10);
+    assert_eq!(
+        buffer[(border, 7)].fg,
+        shell.app.theme.border_active.fg.unwrap()
+    );
+    assert!(shell.grip_lit());
+
+    shell.handle_event(mouse(MouseEventKind::Moved, border + 3, 7));
+    assert_eq!(grip(&mut shell), vec![(3, false), (4, false)]);
+    assert!(!shell.grip_lit());
+    assert_eq!(
+        shell.app.mouse,
+        vec![
+            (PaneId::Left, MouseEventKind::Moved),
+            (PaneId::Right, MouseEventKind::Moved),
+        ]
+    );
+}
+
+#[test]
+fn no_grip_while_the_diff_pane_is_hidden() {
+    let mut shell = diff_pane_shell(true);
+    render(&mut shell, 40, 10);
+    shell.handle_event(mouse(MouseEventKind::Moved, shell.areas()[1].x, 3));
+    shell.handle_event(ctrl(KeyCode::Char('d')));
+    assert!(!shell.grip_lit());
+    let rows = buffer_text(&render(&mut shell, 40, 10));
+    assert!(rows.iter().all(|row| !row.contains('┃')), "{rows:?}");
+}
+
+#[test]
+fn hovering_a_stacked_border_lights_its_grip_columns() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    let border = shell.areas()[1].y;
+    let active = shell.app.theme.border_active.fg.unwrap();
+    let grip_columns = |buffer: &ratatui::buffer::Buffer| {
+        (0..buffer.area.width)
+            .filter(|&x| buffer[(x, border - 1)].symbol() == "━")
+            .inspect(|&x| assert_eq!(buffer[(x, border)].symbol(), "━"))
+            .collect::<Vec<_>>()
+    };
+
+    let buffer = render(&mut shell, 40, 21);
+    assert_eq!(grip_columns(&buffer), [19, 20]);
+    assert_ne!(buffer[(35, border)].fg, active);
+
+    shell.handle_event(mouse(MouseEventKind::Moved, 5, border));
+    let buffer = render(&mut shell, 40, 21);
+    assert_eq!(grip_columns(&buffer), [19, 20]);
+    assert_eq!(buffer[(35, border)].fg, active);
+    assert_eq!(buffer[(35, border - 1)].fg, active);
 }

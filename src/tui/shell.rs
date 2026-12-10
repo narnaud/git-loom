@@ -8,9 +8,10 @@
 //! consumes `q`/Ctrl-C (via [`ShellApp::quit_exit`]), Tab/BackTab (focus),
 //! Ctrl-Left/Ctrl-Right (split width, side by side) and Ctrl-Up/Ctrl-Down
 //! (split height, stacked), a left-button drag of the border between the
-//! panes (split, either layout), Ctrl-L (flips the layout when
-//! [`ShellConfig::layout`] offers it), Ctrl-D (hides or shows the right pane
-//! when [`ShellConfig::diff_pane`] offers it), and moves focus to a pane on
+//! panes (split, either layout; a grip marks it, lit while hovered or
+//! dragged), Ctrl-L (flips the layout when [`ShellConfig::layout`] offers
+//! it), Ctrl-D (hides or shows the right pane when
+//! [`ShellConfig::diff_pane`] offers it), and moves focus to a pane on
 //! mouse-down inside it — unless the app reports a modal, which then gets
 //! every key.
 //!
@@ -243,6 +244,8 @@ pub(crate) struct Shell<A: ShellApp> {
     /// Cells from the grabbed border line to the second pane, so the border
     /// stays under the pointer.
     grab: u16,
+    /// Whether the pointer last moved onto the pane border.
+    hovered: bool,
 }
 
 impl<A: ShellApp> Shell<A> {
@@ -256,6 +259,7 @@ impl<A: ShellApp> Shell<A> {
             areas: [Rect::default(); 2],
             dragging: false,
             grab: 0,
+            hovered: false,
         }
     }
 
@@ -298,6 +302,7 @@ impl<A: ShellApp> Shell<A> {
                 Tick::Suspend(ack) => {
                     // The subprocess takes every mouse event until it returns.
                     self.dragging = false;
+                    self.hovered = false;
                     leave_terminal();
                     let _ = ack.send(());
                     self.app.wait_for_resume();
@@ -307,6 +312,7 @@ impl<A: ShellApp> Shell<A> {
                 Tick::TakeOver => {
                     // The nested shell takes every mouse event until it returns.
                     self.dragging = false;
+                    self.hovered = false;
                     self.app.take_over(terminal);
                     self.adopt_app_layout();
                     dirty = true;
@@ -363,7 +369,50 @@ impl<A: ShellApp> Shell<A> {
                 .render_pane(frame, PaneId::Right, panes[1], self.focus == PaneId::Right);
         }
         self.render_status_bar(frame, outer[1]);
+        if !hidden {
+            self.render_grip(frame);
+        }
         self.app.render_overlay(frame, frame.area());
+    }
+
+    /// The resize grip on the pane border (Spec 020).
+    fn render_grip(&mut self, frame: &mut Frame) {
+        let Some((lines, along)) = self.border() else {
+            return;
+        };
+        if along.len() < 4 {
+            return;
+        }
+        let stacked = self.current_layout() == PaneLayout::Stacked;
+        let at = |line: u16, a: u16| if stacked { (a, line) } else { (line, a) };
+        let (line, grip) = if stacked {
+            ("─", "━")
+        } else {
+            ("│", "┃")
+        };
+        let active = self.grip_lit();
+        let style = self.app.theme().border_active;
+        let buf = frame.buffer_mut();
+        // Only border cells: a pane's scrollbar thumb sits on its right border.
+        let is_border = |symbol: &str| [line, "┌", "┐", "└", "┘"].contains(&symbol);
+        if active {
+            for a in along.clone() {
+                for l in lines {
+                    if is_border(buf[at(l, a)].symbol()) {
+                        buf[at(l, a)].set_style(style);
+                    }
+                }
+            }
+        }
+        // Unlit, the grip keeps each pane's own border style, focused or not.
+        let start = along.start + (along.len() as u16 - 2) / 2;
+        for a in start..start + 2 {
+            for l in lines {
+                if buf[at(l, a)].symbol() == line {
+                    buf[at(l, a)].set_symbol(grip);
+                }
+            }
+        }
     }
 
     /// Status bar priority: notice, then mode hint, then the hint segments.
@@ -405,6 +454,7 @@ impl<A: ShellApp> Shell<A> {
                 if ctrl && key.code == KeyCode::Char('l') {
                     if self.app.config().layout.is_some() {
                         self.dragging = false;
+                        self.hovered = false;
                         let layout = self.current_layout().flipped();
                         self.layout = Some(layout);
                         self.app.layout_toggled(layout);
@@ -438,6 +488,7 @@ impl<A: ShellApp> Shell<A> {
                     self.dragging = false;
                     let hidden = !self.pane_hidden();
                     self.hidden = Some(hidden);
+                    self.hovered = false;
                     if hidden {
                         self.focus = PaneId::Left;
                     }
@@ -461,6 +512,7 @@ impl<A: ShellApp> Shell<A> {
             }
             Event::Mouse(_) if self.app.modal_active() => {
                 self.dragging = false;
+                self.hovered = false;
                 None
             }
             Event::Mouse(mouse) => {
@@ -468,6 +520,9 @@ impl<A: ShellApp> Shell<A> {
                     x: mouse.column,
                     y: mouse.row,
                 };
+                if mouse.kind == MouseEventKind::Moved {
+                    self.hovered = self.on_border(pos);
+                }
                 if self.drag_split(mouse.kind, pos) {
                     return None;
                 }
@@ -486,6 +541,7 @@ impl<A: ShellApp> Shell<A> {
             }
             Event::Resize(..) => {
                 self.dragging = false;
+                self.hovered = false;
                 None
             }
             _ => None,
@@ -560,6 +616,7 @@ impl<A: ShellApp> Shell<A> {
             }
             MouseEventKind::Up(MouseButton::Left) if self.dragging => {
                 self.dragging = false;
+                self.hovered = self.on_border(pos);
                 true
             }
             _ => {
@@ -600,6 +657,11 @@ impl<A: ShellApp> Shell<A> {
     #[cfg(test)]
     pub fn layout(&mut self) -> PaneLayout {
         self.current_layout()
+    }
+
+    /// Whether the border is hovered or dragged, which lights the grip.
+    fn grip_lit(&mut self) -> bool {
+        (self.hovered || self.dragging) && !self.pane_hidden() && !self.app.modal_active()
     }
 
     #[cfg(test)]
