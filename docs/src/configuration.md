@@ -13,6 +13,7 @@ Set them with `git config <setting> <value>`.
 | `loom.pruneGoneBranches` | `true`, `false` | `false` | Let `git loom update` remove merged and gone branches without asking |
 | `loom.tuiTabWidth` | An integer ≥ 1 | `4` | Spaces each tab shows as in `git loom tui` diffs |
 | `loom.tuiShowDiffPane` | `true`, `false` | `true` | Whether `git loom tui` shows its diff pane; the last state saved by `Ctrl-D` |
+| `loom.tuiLayout` | `side-by-side`, `stacked` | `side-by-side` | How `git loom tui` arranges its panes; the last layout saved by `Ctrl-L` |
 | `loom.changeId` | `true`, `false` | `true` | Add a `Change-Id` trailer to the commits loom creates |
 
 ### `loom.remoteType`
@@ -64,6 +65,14 @@ git config loom.tuiTabWidth 8
 
 ```bash
 git config loom.tuiShowDiffPane false
+```
+
+### `loom.tuiLayout`
+
+`git loom tui` puts its panes `side-by-side` or `stacked`, one below the other, as this says. It is the last layout the TUI saved: `Ctrl-L` switches the layout and writes the new value to the repository's config. `git loom tui --layout` overrides it for one run and writes nothing. An unset or unreadable value means `side-by-side`.
+
+```bash
+git config loom.tuiLayout stacked
 ```
 
 ### `loom.changeId`

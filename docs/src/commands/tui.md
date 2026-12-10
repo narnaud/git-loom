@@ -5,10 +5,14 @@ An interactive, full-screen status: the branch tree on the left, the diff of the
 ## Usage
 
 ```
-git loom tui
+git loom tui [--layout stacked|side-by-side]
 ```
 
-No arguments. The global `--theme` and `--no-color` options apply.
+| Option | Effect |
+|--------|--------|
+| `--layout <LAYOUT>` | `stacked` or `side-by-side`, for this run only. It overrides [`loom.tuiLayout`](../configuration.md#loomtuilayout) and never writes it. |
+
+The global `--theme` and `--no-color` options apply.
 
 ## Layout
 
@@ -28,6 +32,27 @@ The tree is the one `git loom status -f` shows, with the same short IDs. Commits
 
 The TUI reloads by itself when the repository changes from another terminal, or a file of the working tree is saved.
 
+### Stacked layout
+
+`Ctrl-L` puts the diff below the tree instead of beside it, each pane at full width. Press it again to go back.
+
+```
+┌ Status ──────────────────────────────────────────────────────┐
+│ ╭─ zz [local changes]                                        │
+│ │   ma M  src/main.rs                                        │
+│ │●  pop  Add parser (2 files)                                │
+└──────────────────────────────────────────────────────────────┘
+┌ Diff ────────────────────────────────────────────────────────┐
+│ diff --git a/src/main.rs ...                                 │
+│ @@ -1,3 +1,4 @@                                               │
+└──────────────────────────────────────────────────────────────┘
+ Commit: c/C | Fold: f/F | Branch: b | Drop: d | Help: ? | Quit: q
+```
+
+The layout is `--layout` if given, else [`loom.tuiLayout`](../configuration.md#loomtuilayout), else side by side. Each `Ctrl-L` saves the layout it switches to in the repository's config; if the save fails, the switch holds for the session and the status bar says `could not save loom.tuiLayout`.
+
+The paused view, and the hunk picker that `C`, `F` and `S` open, follow the layout. The picker's file list is then the top pane. A switch made in the picker stays when it closes.
+
 ## Navigation
 
 | Key | Effect |
@@ -38,7 +63,9 @@ The TUI reloads by itself when the repository changes from another terminal, or 
 | `Enter` | Toggle the current row open or closed |
 | `Tab` | Switch focus between tree and diff |
 | `PgUp`/`PgDn` | Scroll the diff by a page |
-| `Ctrl-←` / `Ctrl-→` | Narrow / widen the tree pane |
+| `Ctrl-←` / `Ctrl-→` | Narrow / widen the tree pane (side by side only) |
+| `Ctrl-↑` / `Ctrl-↓` | Shorten / grow the tree pane (stacked only) |
+| `Ctrl-L` | Stack the panes / put them side by side (remembered, see [`loom.tuiLayout`](../configuration.md#loomtuilayout)) |
 | `Ctrl-D` | Show / hide the diff pane (remembered, see [`loom.tuiShowDiffPane`](../configuration.md#loomtuishowdiffpane)) |
 | Mouse | Click to focus and move, wheel to scroll |
 | `Space` | Select the row (`✓`) and move down |
