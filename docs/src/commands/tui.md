@@ -69,7 +69,7 @@ The paused view, and the hunk picker that `C`, `F` and `S` open, follow the layo
 | `Ctrl-↑` / `Ctrl-↓` | Shorten / grow the tree pane (stacked only) |
 | `Ctrl-L` | Stack the panes / put them side by side (remembered, see [`loom.tuiLayout`](../configuration.md#loomtuilayout)) |
 | `Ctrl-D` | Show / hide the diff pane (remembered, see [`loom.tuiShowDiffPane`](../configuration.md#loomtuishowdiffpane)) |
-| Mouse | Click to focus and move, wheel to scroll |
+| Mouse | Click to focus and move, wheel to scroll, drag the border between the panes to resize them |
 | `Space` | Select the row (`✓`) and move down |
 | `+` (or `=`) / `-` | One more / one fewer context commit before the base |
 | `R` / `F5` | Reload |

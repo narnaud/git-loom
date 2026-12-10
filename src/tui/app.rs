@@ -266,6 +266,7 @@ const HELP: &[popup::HelpSection] = &[
             ),
             ("Ctrl-↑/↓", "shorten / grow the top pane (stacked only)"),
             ("Ctrl-L", "stack the panes / put them side by side"),
+            ("Drag border", "resize the panes with the mouse"),
             ("Ctrl-D", "show / hide the diff pane"),
             ("+/-", "one more / one fewer context commit before the base"),
             ("Space", "select / unselect a row"),

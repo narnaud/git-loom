@@ -7,7 +7,8 @@
 //! shell owns everything the TUIs would otherwise duplicate. The shell
 //! consumes `q`/Ctrl-C (via [`ShellApp::quit_exit`]), Tab/BackTab (focus),
 //! Ctrl-Left/Ctrl-Right (split width, side by side) and Ctrl-Up/Ctrl-Down
-//! (split height, stacked), Ctrl-L (flips the layout when
+//! (split height, stacked), a left-button drag of the border between the
+//! panes (split, either layout), Ctrl-L (flips the layout when
 //! [`ShellConfig::layout`] offers it), Ctrl-D (hides or shows the right pane
 //! when [`ShellConfig::diff_pane`] offers it), and moves focus to a pane on
 //! mouse-down inside it — unless the app reports a modal, which then gets
@@ -19,6 +20,7 @@
 
 use std::borrow::Cow;
 use std::io::stdout;
+use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 use std::thread::ThreadId;
@@ -236,6 +238,11 @@ pub(crate) struct Shell<A: ShellApp> {
     hidden: Option<bool>,
     /// Pane rects of the last render, for mouse routing.
     areas: [Rect; 2],
+    /// Whether a left-button press on the pane border is resizing the split.
+    dragging: bool,
+    /// Cells from the grabbed border line to the second pane, so the border
+    /// stays under the pointer.
+    grab: u16,
 }
 
 impl<A: ShellApp> Shell<A> {
@@ -247,6 +254,8 @@ impl<A: ShellApp> Shell<A> {
             layout: None,
             hidden: None,
             areas: [Rect::default(); 2],
+            dragging: false,
+            grab: 0,
         }
     }
 
@@ -287,6 +296,8 @@ impl<A: ShellApp> Shell<A> {
                 Tick::Idle => {}
                 Tick::Redraw => dirty = true,
                 Tick::Suspend(ack) => {
+                    // The subprocess takes every mouse event until it returns.
+                    self.dragging = false;
                     leave_terminal();
                     let _ = ack.send(());
                     self.app.wait_for_resume();
@@ -294,6 +305,8 @@ impl<A: ShellApp> Shell<A> {
                     dirty = true;
                 }
                 Tick::TakeOver => {
+                    // The nested shell takes every mouse event until it returns.
+                    self.dragging = false;
                     self.app.take_over(terminal);
                     self.adopt_app_layout();
                     dirty = true;
@@ -391,6 +404,7 @@ impl<A: ShellApp> Shell<A> {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 if ctrl && key.code == KeyCode::Char('l') {
                     if self.app.config().layout.is_some() {
+                        self.dragging = false;
                         let layout = self.current_layout().flipped();
                         self.layout = Some(layout);
                         self.app.layout_toggled(layout);
@@ -421,6 +435,7 @@ impl<A: ShellApp> Shell<A> {
                     && key.code == KeyCode::Char('d')
                     && self.app.config().diff_pane.is_some()
                 {
+                    self.dragging = false;
                     let hidden = !self.pane_hidden();
                     self.hidden = Some(hidden);
                     if hidden {
@@ -444,12 +459,18 @@ impl<A: ShellApp> Shell<A> {
                     },
                 }
             }
-            Event::Mouse(_) if self.app.modal_active() => None,
+            Event::Mouse(_) if self.app.modal_active() => {
+                self.dragging = false;
+                None
+            }
             Event::Mouse(mouse) => {
                 let pos = Position {
                     x: mouse.column,
                     y: mouse.row,
                 };
+                if self.drag_split(mouse.kind, pos) {
+                    return None;
+                }
                 let (pane, area) = if self.areas[0].contains(pos) {
                     (PaneId::Left, self.areas[0])
                 } else if self.areas[1].contains(pos) {
@@ -461,6 +482,10 @@ impl<A: ShellApp> Shell<A> {
                     self.focus = pane;
                 }
                 self.app.handle_mouse(pane, mouse.kind, pos, area);
+                None
+            }
+            Event::Resize(..) => {
+                self.dragging = false;
                 None
             }
             _ => None,
@@ -497,6 +522,79 @@ impl<A: ShellApp> Shell<A> {
     /// Clamped so both panes stay visible.
     fn set_split(&mut self, percent: i32) {
         self.split = Some(percent.clamp(SPLIT_MIN as i32, SPLIT_MAX as i32) as u16);
+    }
+
+    /// Whether the event belongs to a split drag: a left press on either
+    /// border line between the panes starts one, which then takes the
+    /// left-button drags up to the release, moving the border to the
+    /// pointer. Any other event ends it, so a release lost outside the window
+    /// does not swallow the mouse.
+    fn drag_split(&mut self, kind: MouseEventKind, pos: Position) -> bool {
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dragging = self.on_border(pos);
+                let second = self.areas[1];
+                self.grab = match self.current_layout() {
+                    PaneLayout::SideBySide => second.x.saturating_sub(pos.x),
+                    PaneLayout::Stacked => second.y.saturating_sub(pos.y),
+                };
+                self.dragging
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
+                let [first, second] = self.areas;
+                let (offset, total) = match self.current_layout() {
+                    PaneLayout::SideBySide => {
+                        (pos.x.saturating_sub(first.x), first.width + second.width)
+                    }
+                    PaneLayout::Stacked => {
+                        (pos.y.saturating_sub(first.y), first.height + second.height)
+                    }
+                };
+                let (offset, total) = (u32::from(offset) + u32::from(self.grab), u32::from(total));
+                // A redraw can shrink the panes to nothing before the queued
+                // resize ends the drag.
+                if let Some(percent) = (offset * 100 + total / 2).checked_div(total) {
+                    self.set_split(percent as i32);
+                }
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.dragging => {
+                self.dragging = false;
+                true
+            }
+            _ => {
+                self.dragging = false;
+                false
+            }
+        }
+    }
+
+    /// The two border lines between the shown panes and the span they run
+    /// along: columns side by side, rows stacked.
+    fn border(&mut self) -> Option<([u16; 2], Range<u16>)> {
+        let [first, second] = self.areas;
+        if self.pane_hidden() || second.is_empty() {
+            return None;
+        }
+        Some(match self.current_layout() {
+            PaneLayout::SideBySide => (
+                [second.x.checked_sub(1)?, second.x],
+                first.y..first.bottom(),
+            ),
+            PaneLayout::Stacked => ([second.y.checked_sub(1)?, second.y], first.x..first.right()),
+        })
+    }
+
+    /// Whether `pos` is on either border line between the shown panes.
+    fn on_border(&mut self, pos: Position) -> bool {
+        let Some((lines, span)) = self.border() else {
+            return false;
+        };
+        let (coord, other) = match self.current_layout() {
+            PaneLayout::SideBySide => (pos.x, pos.y),
+            PaneLayout::Stacked => (pos.y, pos.x),
+        };
+        lines.contains(&coord) && span.contains(&other)
     }
 
     #[cfg(test)]

@@ -592,3 +592,104 @@ fn after_a_take_over_the_shell_lays_out_in_the_layout_the_app_now_holds() {
     shell.adopt_app_layout();
     assert_eq!(shell.layout(), PaneLayout::Stacked, "a fixed app keeps it");
 }
+
+fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+#[test]
+fn dragging_the_pane_border_resizes_the_split_without_reaching_the_app() {
+    let mut shell = Shell::new(StubApp::new());
+    render(&mut shell, 40, 10);
+    let border = shell.areas()[1].x;
+
+    shell.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), border, 3));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 30, 3));
+    assert_eq!(shell.split(), Some(75));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 0, 3));
+    assert_eq!(shell.split(), Some(10));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 39, 3));
+    assert_eq!(shell.split(), Some(90));
+    shell.handle_event(mouse(MouseEventKind::Up(MouseButton::Left), 39, 3));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 20, 3));
+    assert_eq!(shell.split(), Some(90));
+
+    render(&mut shell, 40, 10);
+    let border = shell.areas()[1].x;
+    shell.handle_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        border - 1,
+        3,
+    ));
+    shell.handle_event(mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        border - 1,
+        3,
+    ));
+    assert_eq!(shell.split(), Some(90), "the grabbed line stays put");
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 19, 3));
+    assert_eq!(shell.split(), Some(50));
+
+    assert_eq!(shell.focus(), PaneId::Left);
+    assert_eq!(
+        shell.app.mouse,
+        vec![(PaneId::Right, MouseEventKind::Drag(MouseButton::Left))]
+    );
+}
+
+#[test]
+fn the_pane_border_does_not_drag_while_the_diff_pane_is_hidden() {
+    let mut shell = diff_pane_shell(true);
+    render(&mut shell, 40, 10);
+    let border = shell.areas()[1].x;
+
+    shell.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), border, 3));
+    shell.handle_event(ctrl(KeyCode::Char('d')));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 30, 3));
+    assert_eq!(shell.split(), Some(50));
+
+    shell.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), border, 3));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 30, 3));
+    assert_eq!(shell.split(), Some(50));
+}
+
+#[test]
+fn a_lost_release_does_not_keep_the_drag_swallowing_the_mouse() {
+    let mut shell = Shell::new(StubApp::new());
+    render(&mut shell, 40, 10);
+    let border = shell.areas()[1].x;
+
+    shell.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), border, 3));
+    shell.handle_event(mouse(MouseEventKind::ScrollDown, 30, 3));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 30, 3));
+    assert_eq!(shell.split(), Some(50));
+    assert_eq!(
+        shell.app.mouse,
+        vec![
+            (PaneId::Right, MouseEventKind::ScrollDown),
+            (PaneId::Right, MouseEventKind::Drag(MouseButton::Left)),
+        ]
+    );
+}
+
+#[test]
+fn dragging_the_border_rows_resizes_a_stacked_split() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    let border = shell.areas()[1].y;
+
+    shell.handle_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        5,
+        border - 1,
+    ));
+    shell.handle_event(mouse(MouseEventKind::Drag(MouseButton::Left), 5, 14));
+    assert_eq!(shell.split(), Some(75));
+    shell.handle_event(mouse(MouseEventKind::Up(MouseButton::Left), 5, 14));
+    assert!(shell.app.mouse.is_empty());
+}
