@@ -570,3 +570,25 @@ fn a_click_in_the_bottom_pane_focuses_it_when_stacked() {
     shell.handle_event(click(2));
     assert_eq!(shell.focus(), PaneId::Left);
 }
+
+#[test]
+fn after_a_take_over_the_shell_lays_out_in_the_layout_the_app_now_holds() {
+    let mut app = StubApp::new();
+    app.layout = Some(PaneLayout::SideBySide);
+    let mut shell = Shell::new(app);
+    let backend = ratatui::backend::TestBackend::new(100, 40);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|f| shell.render(f)).unwrap();
+    assert_eq!(shell.areas()[0].width, 50);
+
+    shell.app.layout = Some(PaneLayout::Stacked);
+    shell.adopt_app_layout();
+    terminal.draw(|f| shell.render(f)).unwrap();
+    let [first, second] = shell.areas();
+    assert_eq!((first.width, second.width), (100, 100));
+    assert!(second.y > first.y);
+
+    shell.app.layout = None;
+    shell.adopt_app_layout();
+    assert_eq!(shell.layout(), PaneLayout::Stacked, "a fixed app keeps it");
+}

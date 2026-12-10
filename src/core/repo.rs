@@ -200,6 +200,11 @@ pub fn set_tui_layout(repo: &Repository, layout: PaneLayout) -> Result<()> {
     Ok(())
 }
 
+/// `set_tui_layout` on the repository at `workdir`.
+pub fn save_tui_layout(workdir: &Path, layout: PaneLayout) -> Result<()> {
+    set_tui_layout(&Repository::open(workdir)?, layout)
+}
+
 /// Extract the local branch name from a remote tracking ref.
 ///
 /// e.g. `"origin/main"` → `"main"`, `"origin/feat/foo"` → `"feat/foo"`.

@@ -1620,11 +1620,38 @@ impl<'a> App<'a> {
         entries: Vec<FileEntry>,
         terminal: &mut ratatui::DefaultTerminal,
     ) -> Result<bool> {
-        let picked = run_hunk_selector_nested(entries, self.theme.clone(), "COMMIT", terminal)?;
+        let picked = self.pick_hunks(entries, "COMMIT", terminal)?;
         let Some(picked) = picked else {
             return Ok(false);
         };
         self.apply_pick(picked)
+    }
+
+    /// Run the nested selector; the layout it leaves becomes the tree's,
+    /// whatever the pick came to.
+    fn pick_hunks(
+        &mut self,
+        entries: Vec<FileEntry>,
+        action: &'static str,
+        terminal: &mut ratatui::DefaultTerminal,
+    ) -> Result<Option<Vec<FileEntry>>> {
+        let picked = run_hunk_selector_nested(
+            entries,
+            self.theme.clone(),
+            action,
+            (self.layout, &self.snapshot.workdir),
+            terminal,
+        );
+        self.keep_layout(picked)
+    }
+
+    fn keep_layout(
+        &mut self,
+        picked: Result<(Option<Vec<FileEntry>>, PaneLayout)>,
+    ) -> Result<Option<Vec<FileEntry>>> {
+        let (picked, layout) = picked?;
+        self.layout = layout;
+        Ok(picked)
     }
 
     /// Stage what the selector kept, the half of `C` that writes the index —
@@ -2424,10 +2451,7 @@ impl ShellApp for App<'_> {
 
     fn layout_toggled(&mut self, layout: PaneLayout) {
         self.layout = layout;
-        let saved = git2::Repository::open(&self.snapshot.workdir)
-            .map_err(anyhow::Error::from)
-            .and_then(|repo| crate::core::repo::set_tui_layout(&repo, layout));
-        if saved.is_err() {
+        if crate::core::repo::save_tui_layout(&self.snapshot.workdir, layout).is_err() {
             self.notice = Some("could not save loom.tuiLayout".to_string());
         }
     }
@@ -2697,8 +2721,7 @@ impl ShellApp for App<'_> {
             // The window's: the TUI's `C` stages its pick.
             PickFor::CommitHunks => {}
             PickFor::Split { commit } => {
-                let picked =
-                    run_hunk_selector_nested(entries, self.theme.clone(), "SPLIT", terminal);
+                let picked = self.pick_hunks(entries, "SPLIT", terminal);
                 if let Some(action) = self.finish_split_pick(picked, commit) {
                     self.start_action(action);
                 }
@@ -2708,8 +2731,7 @@ impl ShellApp for App<'_> {
                 targets,
                 commit,
             } => {
-                let picked =
-                    run_hunk_selector_nested(entries, self.theme.clone(), "FOLD", terminal);
+                let picked = self.pick_hunks(entries, "FOLD", terminal);
                 self.finish_fold_pick(picked, stamp, sources, targets, commit, origin);
             }
         }
