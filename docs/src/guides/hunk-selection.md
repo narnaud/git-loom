@@ -15,7 +15,7 @@ To stage, commit, fold or split part of a file rather than all of it, add `-p` (
  Toggle: space | Confirm: Enter | Help: ? | Cancel: Esc
 ```
 
-Files are on the left, their hunks on the right. Check the hunks you want, then confirm. A binary, deleted or empty file, or a submodule, has no hunks to choose from: it shows as one `Whole file` entry.
+Files are on the left, their hunks on the right. The picker is always side by side and takes no layout option; only the one inside [`git loom tui`](../commands/tui.md#stacked-layout) can be stacked. Check the hunks you want, then confirm. A binary, deleted or empty file, or a submodule, has no hunks to choose from: it shows as one `Whole file` entry.
 
 | Key | Action |
 |-----|--------|
