@@ -7,6 +7,7 @@ use std::time::Instant;
 use anyhow::Result;
 
 use crate::core::graph;
+use crate::core::layout::PaneLayout;
 use crate::core::repo::{self, RemoteStatus};
 use crate::core::trace_log;
 use crate::core::ui::{Hint, Level};
@@ -147,6 +148,8 @@ pub(crate) struct State {
     /// out of a pause: a double click stages a file only if both its clicks
     /// did, as a read between them may have put another under the second.
     pub(super) paused_presses: [Option<String>; 2],
+    /// How the panes are arranged (Spec 024).
+    layout: PaneLayout,
 }
 
 impl State {
@@ -154,12 +157,14 @@ impl State {
     pub(crate) fn load() -> Result<State> {
         let opened = session::open()?;
         let tab_width = diff_text::tab_width(&opened.repo);
+        let layout = repo::gui_layout(&opened.repo);
         let mut state = State::new(
             opened.snapshot,
             opened.paused,
             opened.context,
             tab_width,
             opened.stamp,
+            layout,
         );
         if !state.auto.watch_tree(&state.snapshot.workdir) {
             state.say(
@@ -176,6 +181,7 @@ impl State {
         context: usize,
         tab_width: usize,
         stamp: RepoStamp,
+        layout: PaneLayout,
     ) -> State {
         let auto = AutoReload::new(stamp, &snapshot.git_dir, Instant::now());
         let mut state = State {
@@ -213,12 +219,35 @@ impl State {
             drag: None,
             paused_path: None,
             paused_presses: Default::default(),
+            layout,
         };
         state.select_first_paused();
         state.unpushed = unpushed(&state.snapshot);
         state.changed.follow(&state.snapshot);
         state.rebuild_rows();
         state
+    }
+
+    pub(crate) fn layout(&self) -> PaneLayout {
+        self.layout
+    }
+
+    /// `Ctrl-L`: stack the panes or put them side by side, and save the
+    /// choice; whether the layout changed. A failed save keeps the change and
+    /// says so. Nothing happens under a dialog, a reader or a drag; a running
+    /// command and the hunk picker do not hold it.
+    pub(crate) fn toggle_layout(&mut self) -> bool {
+        if self.form.is_some() || self.reader.is_some() || self.drag.is_some() {
+            return false;
+        }
+        self.layout = self.layout.flipped();
+        let saved = git2::Repository::open(&self.snapshot.workdir)
+            .map_err(anyhow::Error::from)
+            .and_then(|repo| repo::set_gui_layout(&repo, self.layout));
+        if saved.is_err() {
+            self.say(Level::Warn, "could not save loom.guiLayout");
+        }
+        true
     }
 
     /// The repository as the window's title names it: the directory of its

@@ -901,6 +901,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             ("F5", "Read the repository again"),
             ("F1, ?", "This help"),
+            ("Ctrl-L", "Stack the panes, or put them side by side"),
             ("Log", "What each command run here said"),
             ("Trace", "What the last command ran of git"),
             ("About", "Which git-loom this is, and what it is made with"),

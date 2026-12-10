@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use slint::platform::Key;
-use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
+use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, SharedString, Timer, TimerMode};
 
+use crate::core::layout::PaneLayout;
 use crate::gui::commands::Cmd;
 use crate::gui::diff::{self, Diff};
 use crate::gui::hunks::HunkPick;
@@ -36,6 +37,7 @@ pub(super) fn run(state: State) -> Result<()> {
     window
         .global::<Theme>()
         .set_mono_family(mono_family().into());
+    window.set_start_stacked(state.layout() == PaneLayout::Stacked);
     let gui = Gui::new(&window, state);
     gui.connect(&window);
     gui.sync();
@@ -210,7 +212,7 @@ impl Gui {
         let gui = self.clone();
         window.on_target_clicked(move || gui.update(State::target_clicked));
         let gui = self.clone();
-        window.on_key_pressed(move |text| gui.key(&text));
+        window.on_key_pressed(move |text, control| gui.key(&text, control));
         let gui = self.clone();
         window.on_command(move |id| {
             if let Some(cmd) = Cmd::from_id(id) {
@@ -337,15 +339,19 @@ impl Gui {
 
     /// A key pressed over the panes; false when it is not one of theirs, or
     /// something is over them.
-    fn key(&self, text: &str) -> bool {
+    fn key(&self, text: &str, control: bool) -> bool {
         let dragging = self.state.borrow().drag().is_some();
+        let layout = self.state.borrow().layout();
         let over = {
             let state = self.state.borrow();
             state.form().is_some() || state.reader().is_some() || state.hunk_pick().is_some()
         };
-        let handled = !over && key_pressed(&mut self.state.borrow_mut(), text);
+        let handled = !over && key_pressed(&mut self.state.borrow_mut(), text, control);
         if handled && let Some(window) = self.window.upgrade() {
             self.sync();
+            if self.state.borrow().layout() != layout {
+                grow(&window);
+            }
             // A drag takes every key, none moving the selection.
             if dragging {
                 return true;
@@ -396,6 +402,7 @@ impl Gui {
             window.set_pane_buttons(buttons)
         });
         window.set_paused(state.paused().is_some());
+        window.set_stacked(state.layout() == PaneLayout::Stacked);
         sync_drag(&window, &state);
 
         window.set_busy(state.busy());
@@ -605,14 +612,41 @@ fn sync_drag(window: &AppWindow, state: &State) {
     window.set_carried(model::carried(state).into());
 }
 
-/// Do what the key `text` asks of the selection; false when it is not one of
-/// its keys. A drag takes every key, `Esc` ending it.
-fn key_pressed(state: &mut State, text: &str) -> bool {
+/// The size of a window `current` that holds `least`: no side is smaller
+/// than it was.
+fn grown(current: (f32, f32), least: (f32, f32)) -> (f32, f32) {
+    (current.0.max(least.0), current.1.max(least.1))
+}
+
+/// Grow the window to what its panes now need; the OS keeps it on the screen.
+fn grow(window: &AppWindow) {
+    let size = window.window().size();
+    let scale = window.window().scale_factor();
+    let current = (size.width as f32 / scale, size.height as f32 / scale);
+    let least = (window.get_least_width(), window.get_least_height());
+    let to = grown(current, least);
+    if to != current {
+        window.window().set_size(LogicalSize::new(to.0, to.1));
+    }
+}
+
+/// Whether `text` with `control` held is `Ctrl-L`: platforms send the letter,
+/// its capital or the form feed.
+fn is_ctrl_l(text: &str, control: bool) -> bool {
+    control && matches!(text, "l" | "L" | "\u{c}")
+}
+
+/// Do what the key `text` asks of the selection, or of the layout with
+/// `control`; false when it is not one of the window's keys. A drag takes
+/// every key, `Esc` ending it.
+fn key_pressed(state: &mut State, text: &str, control: bool) -> bool {
     let is = |key: Key| text == SharedString::from(key).as_str();
     if state.drag().is_some() {
         if is(Key::Escape) {
             state.drag_cancelled();
         }
+    } else if is_ctrl_l(text, control) {
+        state.toggle_layout();
     } else if is(Key::DownArrow) {
         state.move_cursor(true);
     } else if is(Key::UpArrow) {
