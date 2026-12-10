@@ -260,6 +260,7 @@ const HELP: &[popup::HelpSection] = &[
             ("PgUp/PgDn", "scroll the diff by a page"),
             ("Tab", "switch pane"),
             ("Ctrl-←/→", "narrow / widen the left pane"),
+            ("Drag border", "resize the panes with the mouse"),
             ("Ctrl-D", "show / hide the diff pane"),
             ("+/-", "one more / one fewer context commit before the base"),
             ("Space", "select / unselect a row"),

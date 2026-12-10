@@ -62,7 +62,10 @@ const HELP: &[HelpSection] = &[
             ),
             ("Tab", "switch pane"),
             ("Ctrl-←/→", "narrow / widen the left pane"),
-            ("Mouse", "click a file or a hunk, wheel to scroll"),
+            (
+                "Mouse",
+                "click a file or a hunk, wheel to scroll, drag the pane border",
+            ),
         ],
     ),
     (
