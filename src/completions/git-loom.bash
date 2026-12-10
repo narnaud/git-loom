@@ -28,6 +28,13 @@ __git_loom_candidates() {
         return
     fi
 
+    # Likewise `--layout=stacked`.
+    if (( n > 0 )) && [[ ${args[n-1]} == --layout ||
+        ( ${args[n-1]} == = && n > 1 && ${args[n-2]} == --layout ) ]]; then
+        echo "side-by-side stacked"
+        return
+    fi
+
     for (( i = 0; i < n; i++ )); do
         case ${args[i]} in
             --theme) (( i++ )); [[ ${args[i]-} == = ]] && (( i++ )) ;;
@@ -80,6 +87,7 @@ __git_loom_candidates() {
         reword) flags="-m --message" ;;
         drop) flags="-y --yes" ;;
         status) flags="-f --files -n --context -a --all" ;;
+        tui) flags="--layout" ;;
         # Git's own options go after a `--`, so only loom's are listed.
         diff) flags="--staged --cached -a --all" ;;
         agent)

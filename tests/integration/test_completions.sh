@@ -34,6 +34,11 @@ assert_eq "$(complete_bash loom --theme = d)" "dark" "bash_theme_eq_prefix"
 assert_eq "$(complete_bash loom --theme = dark tr)" "trace" "bash_theme_eq_value"
 assert_eq "$(complete_bash loom absorb -)" "-n --dry-run -h --help" "bash_flags"
 assert_eq "$(complete_bash loom commit x)" "" "bash_paths_left_to_bash"
+assert_eq "$(complete_bash loom tui -)" "--layout -h --help" "bash_tui_flags"
+assert_eq "$(complete_bash loom tui --layout '')" "side-by-side stacked" "bash_layout"
+assert_eq "$(complete_bash loom tui --layout =)" "side-by-side stacked" "bash_layout_eq"
+assert_eq "$(complete_bash loom tui --layout = st)" "stacked" "bash_layout_eq_prefix"
+assert_eq "$(complete_bash loom tui --layout stacked -)" "--layout -h --help" "bash_layout_value_done"
 
 describe "bash completes the names in LOOM_COMMANDS, loom by default"
 completed_names() {
@@ -54,6 +59,8 @@ if command -v zsh >/dev/null; then
     }
     assert_eq "$(complete_zsh loom branch '')" "_files" "zsh_branch_no_subs"
     assert_eq "$(complete_zsh loom absorb -)" "-n --dry-run -h --help" "zsh_flags"
+    assert_eq "$(complete_zsh loom tui -)" "--layout -h --help" "zsh_tui_flags"
+    assert_eq "$(complete_zsh loom tui --layout '')" "side-by-side stacked" "zsh_layout"
     # Git's zsh wrapper passes the whole line, 0-based indexes, ksh options.
     complete_git_zsh() {
         zsh -fc 'source "$1"; shift
@@ -75,6 +82,8 @@ if command -v fish >/dev/null; then
     }
     assert_eq "$(complete_fish 'git-loom tr')" "trace" "fish_command"
     assert_eq "$(complete_fish 'git-loom merge --')" "--all --help" "fish_merge_flags"
+    assert_eq "$(complete_fish 'git-loom tui --')" "--layout --help" "fish_tui_flags"
+    assert_eq "$(complete_fish 'git-loom tui --layout ')" "stacked side-by-side" "fish_layout"
     EMPTY="$TMPROOT/empty"
     mkdir -p "$EMPTY"
     for b in branch br; do

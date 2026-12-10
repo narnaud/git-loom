@@ -69,6 +69,7 @@ $_gitLoomCompleter = {
     ) + $helpFlags
 
     $themeValues = @('auto', 'dark', 'light')
+    $layoutValues = @('stacked', 'side-by-side')
 
     # Tokens already typed, minus the one under the cursor (it is a prefix).
     $tokens = @($commandAst.ToString() -split '\s+' | Where-Object { $_ -ne '' })
@@ -80,6 +81,13 @@ $_gitLoomCompleter = {
     if ($tokens.Count -gt 0 -and $tokens[-1] -eq '--theme') {
         return $themeValues | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
             [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', 'Color theme')
+        }
+    }
+
+    # `--layout <Tab>` completes its values.
+    if ($tokens.Count -gt 0 -and $tokens[-1] -eq '--layout') {
+        return $layoutValues | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
+            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', 'Pane layout')
         }
     }
 
@@ -194,6 +202,11 @@ $_gitLoomCompleter = {
                 @{ Name = '--context'; Description = 'Number of commits to show at and before the base' },
                 @{ Name = '-a'; Description = 'Show all branches including hidden ones' },
                 @{ Name = '--all'; Description = 'Show all branches including hidden ones' }
+            )
+        }
+        'tui' {
+            $subFlags = @(
+                @{ Name = '--layout'; Description = 'Arrange the panes stacked or side by side' }
             )
         }
         'diff' {

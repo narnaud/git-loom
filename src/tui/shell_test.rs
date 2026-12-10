@@ -22,6 +22,8 @@ struct StubApp {
     modal: bool,
     diff_pane: Option<bool>,
     toggled: Vec<bool>,
+    layout: Option<PaneLayout>,
+    layouts: Vec<PaneLayout>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -42,6 +44,8 @@ impl StubApp {
             modal: false,
             diff_pane: None,
             toggled: Vec::new(),
+            layout: None,
+            layouts: Vec::new(),
         }
     }
 }
@@ -53,6 +57,7 @@ impl ShellApp for StubApp {
         ShellConfig {
             split: (50, 50),
             diff_pane: self.diff_pane,
+            layout: self.layout,
         }
     }
 
@@ -109,6 +114,10 @@ impl ShellApp for StubApp {
 
     fn diff_pane_toggled(&mut self, shown: bool) {
         self.toggled.push(shown);
+    }
+
+    fn layout_toggled(&mut self, layout: PaneLayout) {
+        self.layouts.push(layout);
     }
 }
 
@@ -396,4 +405,168 @@ fn ctrl_d_does_nothing_while_a_modal_is_active() {
     render(&mut shell, 40, 10);
     assert_eq!(shell.areas()[1].width, 20);
     assert!(shell.app.toggled.is_empty());
+}
+
+fn stacked_shell() -> Shell<StubApp> {
+    let mut app = StubApp::new();
+    app.layout = Some(PaneLayout::Stacked);
+    Shell::new(app)
+}
+
+fn ctrl_l() -> Event {
+    ctrl(KeyCode::Char('l'))
+}
+
+#[test]
+fn stacked_puts_the_first_pane_on_top_full_width_and_the_status_bar_last() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    let [top, bottom] = shell.areas();
+    assert_eq!(top, Rect::new(0, 0, 40, 10));
+    assert_eq!(bottom, Rect::new(0, 10, 40, 10));
+    let text = buffer_text(&render(&mut shell, 40, 21));
+    assert!(text[20].contains("a hint"), "{:?}", text[20]);
+}
+
+#[test]
+fn side_by_side_is_the_layout_without_a_config() {
+    let mut shell = Shell::new(StubApp::new());
+    render(&mut shell, 40, 21);
+    let [left, right] = shell.areas();
+    assert_eq!(left, Rect::new(0, 0, 20, 20));
+    assert_eq!(right, Rect::new(20, 0, 20, 20));
+}
+
+#[test]
+fn ctrl_l_flips_the_layout_calls_the_hook_and_keeps_the_ratio() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    shell.handle_event(ctrl(KeyCode::Down));
+    assert_eq!(shell.split(), Some(52));
+
+    assert!(shell.handle_event(ctrl_l()).is_none());
+    assert_eq!(shell.app.layouts, [PaneLayout::SideBySide]);
+    assert_eq!(shell.layout(), PaneLayout::SideBySide);
+    render(&mut shell, 40, 21);
+    assert_eq!(shell.split(), Some(52));
+    assert_eq!(shell.areas()[0].width, 21);
+    assert_eq!(shell.areas()[1].x, 21);
+
+    shell.handle_event(ctrl_l());
+    assert_eq!(
+        shell.app.layouts,
+        [PaneLayout::SideBySide, PaneLayout::Stacked]
+    );
+    render(&mut shell, 40, 21);
+    assert_eq!(shell.areas()[0].width, 40);
+    assert!(shell.app.keys.is_empty());
+}
+
+#[test]
+fn ctrl_l_does_nothing_without_a_layout_in_the_config() {
+    let mut shell = Shell::new(StubApp::new());
+    assert!(shell.handle_event(ctrl_l()).is_none());
+    assert!(shell.app.layouts.is_empty());
+    assert!(shell.app.keys.is_empty());
+    assert_eq!(shell.layout(), PaneLayout::SideBySide);
+}
+
+#[test]
+fn ctrl_l_is_a_plain_key_while_a_modal_owns_the_keyboard() {
+    let mut shell = stacked_shell();
+    shell.app.modal = true;
+    shell.handle_event(ctrl_l());
+    assert!(shell.app.layouts.is_empty());
+    assert_eq!(shell.app.keys, [(PaneId::Left, KeyCode::Char('l'))]);
+    assert_eq!(shell.layout(), PaneLayout::Stacked);
+}
+
+#[test]
+fn ctrl_up_and_down_resize_a_stacked_split_and_clamp() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    assert_eq!(shell.split(), Some(50));
+    shell.handle_event(ctrl(KeyCode::Up));
+    assert_eq!(shell.split(), Some(48));
+    shell.handle_event(ctrl(KeyCode::Down));
+    shell.handle_event(ctrl(KeyCode::Down));
+    assert_eq!(shell.split(), Some(52));
+    for _ in 0..100 {
+        shell.handle_event(ctrl(KeyCode::Up));
+    }
+    assert_eq!(shell.split(), Some(10));
+    for _ in 0..100 {
+        shell.handle_event(ctrl(KeyCode::Down));
+    }
+    assert_eq!(shell.split(), Some(90));
+    assert!(shell.app.keys.is_empty());
+}
+
+#[test]
+fn ctrl_left_and_right_do_nothing_when_stacked() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    for code in [KeyCode::Left, KeyCode::Right] {
+        shell.handle_event(ctrl(code));
+        assert_eq!(shell.split(), Some(50), "{code:?}");
+    }
+    assert!(shell.app.keys.is_empty());
+}
+
+#[test]
+fn ctrl_up_and_down_do_nothing_side_by_side() {
+    for config in [None, Some(PaneLayout::SideBySide)] {
+        let mut shell = Shell::new(StubApp::new());
+        shell.app.layout = config;
+        render(&mut shell, 40, 21);
+        for code in [KeyCode::Up, KeyCode::Down] {
+            shell.handle_event(ctrl(code));
+            assert_eq!(shell.split(), Some(50), "{code:?}");
+        }
+        assert!(shell.app.keys.is_empty());
+    }
+}
+
+#[test]
+fn a_hidden_diff_pane_leaves_the_first_pane_the_whole_area_in_both_layouts() {
+    for layout in [PaneLayout::SideBySide, PaneLayout::Stacked] {
+        let mut app = StubApp::new();
+        app.layout = Some(layout);
+        app.diff_pane = Some(true);
+        let mut shell = Shell::new(app);
+        render(&mut shell, 40, 21);
+        shell.handle_event(ctrl(KeyCode::Char('d')));
+        render(&mut shell, 40, 21);
+        assert_eq!(shell.areas()[0], Rect::new(0, 0, 40, 20), "{layout:?}");
+        assert_eq!(shell.areas()[1], Rect::default());
+
+        for code in [KeyCode::Up, KeyCode::Down] {
+            shell.handle_event(ctrl(code));
+            assert_eq!(shell.split(), Some(50), "{layout:?} {code:?}");
+        }
+
+        shell.handle_event(ctrl(KeyCode::Char('d')));
+        render(&mut shell, 40, 21);
+        assert_ne!(shell.areas()[1], Rect::default(), "{layout:?}");
+        assert_eq!(shell.split(), Some(50));
+    }
+}
+
+#[test]
+fn a_click_in_the_bottom_pane_focuses_it_when_stacked() {
+    let mut shell = stacked_shell();
+    render(&mut shell, 40, 21);
+    let click = |row| {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    shell.handle_event(click(15));
+    assert_eq!(shell.focus(), PaneId::Right);
+    assert_eq!(shell.app.mouse[0].0, PaneId::Right);
+    shell.handle_event(click(2));
+    assert_eq!(shell.focus(), PaneId::Left);
 }

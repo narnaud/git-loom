@@ -60,6 +60,12 @@ _git-loom() {
         return
     fi
 
+    if [[ ${words[CURRENT-1]} == --layout ]]; then
+        local -a layouts=(side-by-side stacked)
+        _describe -t layouts 'pane layout' layouts
+        return
+    fi
+
     for (( i = 2; i < CURRENT; i++ )); do
         case ${words[i]} in
             --theme) (( i++ )) ;;
@@ -185,6 +191,10 @@ _git-loom() {
                 '--context:Number of commits to show at and before the base'
                 '-a:Show all branches including hidden ones'
                 '--all:Show all branches including hidden ones'
+            ) ;;
+        tui)
+            flags=(
+                '--layout:Arrange the panes stacked or side by side'
             ) ;;
         diff)
             # Git's own options go after a `--`, so only loom's are listed.

@@ -6,6 +6,7 @@ use chrono::DateTime;
 use git2::{BranchType, Repository, StatusOptions};
 
 use crate::core::gerrit;
+use crate::core::layout::PaneLayout;
 use crate::core::msg;
 use crate::git;
 
@@ -178,6 +179,24 @@ pub fn set_tui_show_diff_pane(repo: &Repository, shown: bool) -> Result<()> {
     repo.config()?
         .open_level(git2::ConfigLevel::Local)?
         .set_bool("loom.tuiShowDiffPane", shown)?;
+    Ok(())
+}
+
+/// Read git config `loom.tuiLayout`: how the status TUI arranges its panes,
+/// as the last toggle left it (spec 020). Side by side if unset or unparsable.
+pub fn tui_layout(repo: &Repository) -> PaneLayout {
+    repo.config()
+        .ok()
+        .and_then(|config| config.get_string("loom.tuiLayout").ok())
+        .and_then(|text| PaneLayout::parse(&text))
+        .unwrap_or_default()
+}
+
+/// Save `loom.tuiLayout` to the repo's local config.
+pub fn set_tui_layout(repo: &Repository, layout: PaneLayout) -> Result<()> {
+    repo.config()?
+        .open_level(git2::ConfigLevel::Local)?
+        .set_str("loom.tuiLayout", layout.as_str())?;
     Ok(())
 }
 

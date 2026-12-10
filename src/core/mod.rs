@@ -6,6 +6,7 @@ pub mod graph;
 pub mod hidden;
 pub mod hunk_select;
 pub mod hunks;
+pub mod layout;
 pub mod msg;
 pub mod process;
 pub mod push_json;

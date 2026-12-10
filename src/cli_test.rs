@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::layout::PaneLayout;
 
 /// Every marker must be substituted: a leftover `{h}`/`{l}`/`{p}`/`{r}` would
 /// be printed verbatim in the help output.
@@ -284,4 +285,57 @@ fn cli_help_renders() {
     assert!(help.contains("Workflow:"));
     assert!(help.contains("Options:"));
     assert!(!help.contains('\u{1b}'));
+}
+
+// ── --layout ─────────────────────────────────────────────────────────────
+
+fn tui_layout(words: &[&str]) -> Result<Option<PaneLayout>, clap::Error> {
+    let cli = Cli::try_parse_from(words)?;
+    match cli.command {
+        Some(Command::Tui { layout }) => Ok(layout.layout),
+        _ => panic!("not a tui command"),
+    }
+}
+
+#[test]
+fn tui_takes_layout_in_both_spellings_and_both_values() {
+    for (text, layout) in [
+        ("stacked", PaneLayout::Stacked),
+        ("side-by-side", PaneLayout::SideBySide),
+    ] {
+        let joined = format!("--layout={text}");
+        assert_eq!(
+            tui_layout(&["git-loom", "tui", "--layout", text]).unwrap(),
+            Some(layout)
+        );
+        assert_eq!(
+            tui_layout(&["git-loom", "tui", &joined]).unwrap(),
+            Some(layout)
+        );
+    }
+    assert_eq!(tui_layout(&["git-loom", "tui"]).unwrap(), None);
+}
+
+#[test]
+fn tui_layout_refuses_a_missing_invalid_or_repeated_value() {
+    use clap::error::ErrorKind;
+    let kind = |words: &[&str]| tui_layout(words).unwrap_err().kind();
+    assert_eq!(
+        kind(&["git-loom", "tui", "--layout"]),
+        ErrorKind::InvalidValue
+    );
+    assert_eq!(
+        kind(&["git-loom", "tui", "--layout", "bad"]),
+        ErrorKind::InvalidValue
+    );
+    assert_eq!(
+        kind(&["git-loom", "tui", "--layout", "Stacked"]),
+        ErrorKind::InvalidValue
+    );
+    assert_eq!(
+        kind(&[
+            "git-loom", "tui", "--layout", "stacked", "--layout", "stacked"
+        ]),
+        ErrorKind::ArgumentConflict
+    );
 }

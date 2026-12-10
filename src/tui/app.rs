@@ -25,6 +25,7 @@ use ratatui::{
 
 use crate::core::graph;
 use crate::core::hunks::FileEntry;
+use crate::core::layout::PaneLayout;
 use crate::core::repo::{BranchInfo, FileChange, RemoteStatus};
 use crate::core::staging;
 use crate::core::trace_log;
@@ -259,7 +260,12 @@ const HELP: &[popup::HelpSection] = &[
             ("Enter", "toggle a row open or closed"),
             ("PgUp/PgDn", "scroll the diff by a page"),
             ("Tab", "switch pane"),
-            ("Ctrl-←/→", "narrow / widen the left pane"),
+            (
+                "Ctrl-←/→",
+                "narrow / widen the left pane (side by side only)",
+            ),
+            ("Ctrl-↑/↓", "shorten / grow the top pane (stacked only)"),
+            ("Ctrl-L", "stack the panes / put them side by side"),
             ("Ctrl-D", "show / hide the diff pane"),
             ("+/-", "one more / one fewer context commit before the base"),
             ("Space", "select / unselect a row"),
@@ -320,7 +326,10 @@ const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦
 // ── Entry point ──────────────────────────────────────────────────────────
 
 /// Run the interactive status TUI.
-pub fn run(theme: graph::Theme) -> Result<()> {
+///
+/// `layout` is the `--layout` flag; it overrides `loom.tuiLayout` for this run
+/// and is never saved.
+pub fn run(theme: graph::Theme, layout: Option<PaneLayout>) -> Result<()> {
     // Backstop for agent mode — the primary guard rejects `tui` at dispatch
     // time, but any future call path must not open a full-screen TUI either.
     if crate::core::agent_mode::enabled() {
@@ -354,6 +363,7 @@ pub fn run(theme: graph::Theme) -> Result<()> {
         context,
         show_diff_pane,
     );
+    app.layout = start_layout(layout, &repo);
     if !app.auto.watch_tree(&app.snapshot.workdir) {
         app.notice = Some("the working tree is not watched: R reloads it".to_string());
     }
@@ -372,6 +382,11 @@ pub fn run(theme: graph::Theme) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The flag if given, else `loom.tuiLayout`, else side by side.
+fn start_layout(flag: Option<PaneLayout>, repo: &git2::Repository) -> PaneLayout {
+    flag.unwrap_or_else(|| crate::core::repo::tui_layout(repo))
 }
 
 // ── App state ────────────────────────────────────────────────────────────
@@ -421,6 +436,8 @@ struct App<'a> {
     auto: AutoReload,
     /// Whether the diff pane is shown; the shell seeds from it and reports toggles back.
     show_diff_pane: bool,
+    /// How the panes are arranged; the shell seeds from it and reports toggles back.
+    layout: PaneLayout,
 }
 
 impl<'a> App<'a> {
@@ -460,6 +477,7 @@ impl<'a> App<'a> {
             paused: None,
             auto,
             show_diff_pane,
+            layout: PaneLayout::default(),
         };
         app.rows = app.build_rows();
         let cursor = app.rows.iter().position(|r| r.focusable).unwrap_or(0);
@@ -2400,6 +2418,17 @@ impl ShellApp for App<'_> {
         ShellConfig {
             split: (45, 55),
             diff_pane: Some(self.show_diff_pane),
+            layout: Some(self.layout),
+        }
+    }
+
+    fn layout_toggled(&mut self, layout: PaneLayout) {
+        self.layout = layout;
+        let saved = git2::Repository::open(&self.snapshot.workdir)
+            .map_err(anyhow::Error::from)
+            .and_then(|repo| crate::core::repo::set_tui_layout(&repo, layout));
+        if saved.is_err() {
+            self.notice = Some("could not save loom.tuiLayout".to_string());
         }
     }
 

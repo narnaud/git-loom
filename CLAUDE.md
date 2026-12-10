@@ -11,7 +11,8 @@ integration branch and rewrites/manages them without leaving that branch.
 - `src/lib.rs`: the crate, a library listing the modules and exporting the
   entry points `cli::run` and, with the `gui` feature, `gui::run`; `src/bin/`
   holds the executables calling them, `git-loom` and `git-loom-gui`.
-- `src/core/`: graph, short IDs, repository, remotes, transaction, agent mode, TUI
+- `src/core/`: graph, short IDs, repository, remotes, transaction, agent mode,
+  pane layout (`layout.rs`: `PaneLayout` and the `--layout` option), TUI
   mode (`ui.rs`: `msg` prompts/messages redirected to `loom tui`), weave, child
   processes (`process.rs`: clippy refuses any other `Command::new`).
 - `src/git/`: low-level Git operations.
