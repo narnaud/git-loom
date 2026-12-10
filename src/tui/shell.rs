@@ -5,10 +5,11 @@
 //! handling for what the shell doesn't consume, and status-bar hints; the
 //! shell owns everything the TUIs would otherwise duplicate. The shell
 //! consumes `q`/Ctrl-C (via [`ShellApp::quit_exit`]), Tab/BackTab (focus) and
-//! Ctrl-Left/Ctrl-Right (split width), Ctrl-D (hides or shows the right pane
-//! when [`ShellConfig::diff_pane`] offers it), and moves focus to a pane on
-//! mouse-down inside it — unless the app reports a modal, which then gets
-//! every key.
+//! Ctrl-Left/Ctrl-Right and a left-button drag of the border between the
+//! panes (split width; a grip marks it, lit while hovered or dragged), Ctrl-D
+//! (hides or shows the right pane when [`ShellConfig::diff_pane`] offers it),
+//! and moves focus to a pane on mouse-down inside it — unless the app reports
+//! a modal, which then gets every key.
 //!
 //! The shell sets up the terminal itself rather than through `ratatui::init`,
 //! whose panic hook restores the terminal from any thread: an app's worker
@@ -223,6 +224,10 @@ pub(crate) struct Shell<A: ShellApp> {
     hidden: Option<bool>,
     /// Pane rects of the last render, for mouse routing.
     areas: [Rect; 2],
+    /// Whether a left-button press on the pane border is resizing the split.
+    dragging: bool,
+    /// Whether the pointer last moved onto the pane border.
+    hovered: bool,
 }
 
 impl<A: ShellApp> Shell<A> {
@@ -233,6 +238,8 @@ impl<A: ShellApp> Shell<A> {
             split: None,
             hidden: None,
             areas: [Rect::default(); 2],
+            dragging: false,
+            hovered: false,
         }
     }
 
@@ -278,6 +285,8 @@ impl<A: ShellApp> Shell<A> {
                     dirty = true;
                 }
                 Tick::TakeOver => {
+                    // The nested shell takes every mouse event until it returns.
+                    self.hovered = false;
                     self.app.take_over(terminal);
                     dirty = true;
                 }
@@ -329,7 +338,43 @@ impl<A: ShellApp> Shell<A> {
                 .render_pane(frame, PaneId::Right, panes[1], self.focus == PaneId::Right);
         }
         self.render_status_bar(frame, outer[1]);
+        if !hidden {
+            self.render_grip(frame);
+        }
         self.app.render_overlay(frame, frame.area());
+    }
+
+    /// The resize grip on the pane border (Spec 020).
+    fn render_grip(&mut self, frame: &mut Frame) {
+        let [left, right] = self.areas;
+        if right.width == 0 || right.x == 0 || left.height < 4 {
+            return;
+        }
+        let active = self.grip_lit();
+        let theme = self.app.theme();
+        let style = theme.border_active;
+        let columns = [right.x - 1, right.x];
+        let buf = frame.buffer_mut();
+        // Only border cells: a pane's scrollbar thumb sits on its right border.
+        let is_border = |symbol: &str| ["│", "┌", "┐", "└", "┘"].contains(&symbol);
+        if active {
+            for y in left.y..left.bottom() {
+                for x in columns {
+                    if is_border(buf[(x, y)].symbol()) {
+                        buf[(x, y)].set_style(style);
+                    }
+                }
+            }
+        }
+        // Unlit, the grip keeps each pane's own border style, focused or not.
+        let top = left.y + (left.height - 2) / 2;
+        for y in top..top + 2 {
+            for x in columns {
+                if buf[(x, y)].symbol() == "│" {
+                    buf[(x, y)].set_symbol("┃");
+                }
+            }
+        }
     }
 
     /// Status bar priority: notice, then mode hint, then the hint segments.
@@ -383,8 +428,10 @@ impl<A: ShellApp> Shell<A> {
                     && key.code == KeyCode::Char('d')
                     && self.app.config().diff_pane.is_some()
                 {
+                    self.dragging = false;
                     let hidden = !self.pane_hidden();
                     self.hidden = Some(hidden);
+                    self.hovered = false;
                     if hidden {
                         self.focus = PaneId::Left;
                     }
@@ -406,12 +453,22 @@ impl<A: ShellApp> Shell<A> {
                     },
                 }
             }
-            Event::Mouse(_) if self.app.modal_active() => None,
+            Event::Mouse(_) if self.app.modal_active() => {
+                self.dragging = false;
+                self.hovered = false;
+                None
+            }
             Event::Mouse(mouse) => {
                 let pos = Position {
                     x: mouse.column,
                     y: mouse.row,
                 };
+                if mouse.kind == MouseEventKind::Moved {
+                    self.hovered = self.on_border(pos);
+                }
+                if self.drag_split(mouse.kind, pos) {
+                    return None;
+                }
                 let (pane, area) = if self.areas[0].contains(pos) {
                     (PaneId::Left, self.areas[0])
                 } else if self.areas[1].contains(pos) {
@@ -425,6 +482,11 @@ impl<A: ShellApp> Shell<A> {
                 self.app.handle_mouse(pane, mouse.kind, pos, area);
                 None
             }
+            Event::Resize(..) => {
+                self.dragging = false;
+                self.hovered = false;
+                None
+            }
             _ => None,
         }
     }
@@ -435,14 +497,61 @@ impl<A: ShellApp> Shell<A> {
             .get_or_insert_with(|| self.app.config().diff_pane == Some(false))
     }
 
-    /// Widen (positive) or narrow (negative) the left pane, clamped so both
-    /// panes stay visible.
+    /// Widen (positive) or narrow (negative) the left pane.
     fn resize_split(&mut self, delta: i32) {
         let current = self
             .split
             .unwrap_or_else(|| self.app.config().split.0.clamp(SPLIT_MIN, SPLIT_MAX));
-        let next = (current as i32 + delta).clamp(SPLIT_MIN as i32, SPLIT_MAX as i32);
-        self.split = Some(next as u16);
+        self.set_split(current as i32 + delta);
+    }
+
+    /// Clamped so both panes stay visible.
+    fn set_split(&mut self, percent: i32) {
+        self.split = Some(percent.clamp(SPLIT_MIN as i32, SPLIT_MAX as i32) as u16);
+    }
+
+    /// Whether the event belongs to a split drag: a left press on either
+    /// border column between the panes starts one, which then takes the
+    /// left-button drags up to the release, moving the border to the
+    /// pointer's column. Any other event ends it, so a release lost outside
+    /// the window does not swallow the mouse.
+    fn drag_split(&mut self, kind: MouseEventKind, pos: Position) -> bool {
+        let [left, right] = self.areas;
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dragging = self.on_border(pos);
+                self.dragging
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
+                let total = u32::from(left.width + right.width);
+                let column = u32::from(pos.x.saturating_sub(left.x));
+                self.set_split(((column * 100 + total / 2) / total) as i32);
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.dragging => {
+                self.dragging = false;
+                self.hovered = self.on_border(pos);
+                true
+            }
+            _ => {
+                self.dragging = false;
+                false
+            }
+        }
+    }
+
+    /// Whether `pos` is on either border column between the shown panes.
+    fn on_border(&mut self, pos: Position) -> bool {
+        let [left, right] = self.areas;
+        !self.pane_hidden()
+            && right.width > 0
+            && (pos.x == right.x || pos.x + 1 == right.x)
+            && (left.y..left.bottom()).contains(&pos.y)
+    }
+
+    /// Whether the border is hovered or dragged, which lights the grip.
+    fn grip_lit(&mut self) -> bool {
+        (self.hovered || self.dragging) && !self.pane_hidden() && !self.app.modal_active()
     }
 
     #[cfg(test)]
