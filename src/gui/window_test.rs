@@ -3,7 +3,7 @@ use crate::core::ui::Level;
 use crate::gui::state::tests::{row, select, selected, state};
 
 fn press(state: &mut State, key: Key) -> bool {
-    key_pressed(state, &SharedString::from(key))
+    key_pressed(state, &SharedString::from(key), false)
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_key_that_is_not_the_selections_is_left_to_the_window() {
     let mut state = state();
 
     assert!(!press(&mut state, Key::Return));
-    assert!(!key_pressed(&mut state, "a"));
+    assert!(!key_pressed(&mut state, "a", false));
 
     assert!(selected(&state).is_empty());
 }
@@ -84,7 +84,48 @@ fn f1_and_the_question_mark_open_the_help() {
     assert_eq!(state.reader(), Some(&Reader::Help));
     state.close_reader();
 
-    assert!(key_pressed(&mut state, "?"));
+    assert!(key_pressed(&mut state, "?", false));
 
     assert_eq!(state.reader(), Some(&Reader::Help));
+}
+
+#[test]
+fn ctrl_l_toggles_the_layout_whichever_text_the_platform_sends() {
+    let mut state = state();
+
+    for (at, text) in ["l", "L", "\u{c}"].into_iter().enumerate() {
+        assert!(key_pressed(&mut state, text, true), "{text:?}");
+        let stacked = at % 2 == 0;
+        assert_eq!(state.layout() == PaneLayout::Stacked, stacked, "{text:?}");
+    }
+}
+
+#[test]
+fn l_without_control_is_left_to_the_window() {
+    let mut state = state();
+
+    for text in ["l", "L", "\u{c}"] {
+        assert!(!key_pressed(&mut state, text, false), "{text:?}");
+    }
+
+    assert_eq!(state.layout(), PaneLayout::SideBySide);
+}
+
+#[test]
+fn a_drag_takes_ctrl_l_without_toggling() {
+    let mut state = state();
+    select(&mut state, "b.rs", &[]);
+    assert!(state.drag_started(row(&state, "b.rs")));
+
+    assert!(key_pressed(&mut state, "l", true));
+
+    assert_eq!(state.layout(), PaneLayout::SideBySide);
+    assert!(state.drag().is_some());
+}
+
+#[test]
+fn a_grown_window_is_never_smaller_than_it_was() {
+    assert_eq!(grown((640.0, 760.0), (426.0, 640.0)), (640.0, 760.0));
+    assert_eq!(grown((400.0, 700.0), (1148.0, 640.0)), (1148.0, 700.0));
+    assert_eq!(grown((300.0, 500.0), (426.0, 640.0)), (426.0, 640.0));
 }

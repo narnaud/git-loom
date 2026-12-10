@@ -891,6 +891,26 @@ fn the_help_heads_each_section_and_lines_its_inputs_up() {
 }
 
 #[test]
+fn the_help_lists_ctrl_l_once_under_window() {
+    let rows = help_rows();
+
+    let listed: Vec<usize> = (0..rows.len())
+        .filter(|&at| rows[at].text.contains("Ctrl-L"))
+        .collect();
+    assert_eq!(listed.len(), 1);
+    assert!(
+        rows[listed[0]]
+            .text
+            .ends_with("Stack the panes, or put them side by side")
+    );
+    let section = rows[..listed[0]]
+        .iter()
+        .rfind(|row| row.kind == TextKind::Command)
+        .unwrap();
+    assert_eq!(section.text.as_str(), "Window");
+}
+
+#[test]
 fn the_about_says_which_git_loom_it_is() {
     let rows = about_rows();
 

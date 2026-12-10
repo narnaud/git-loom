@@ -1214,6 +1214,56 @@ fn set_tui_layout_writes_the_local_config_and_reads_back() {
     assert!(local.contains("tuiLayout = side-by-side"), "{local}");
 }
 
+#[test]
+fn gui_layout_reads_its_own_key_and_falls_back_to_side_by_side() {
+    use crate::core::layout::PaneLayout;
+    let test_repo = TestRepo::new_with_remote();
+    assert_eq!(
+        repo::gui_layout(&reopen(&test_repo)),
+        PaneLayout::SideBySide
+    );
+    test_repo.set_config("loom.tuiLayout", "stacked");
+    assert_eq!(
+        repo::gui_layout(&reopen(&test_repo)),
+        PaneLayout::SideBySide,
+        "the TUI's key is not the window's"
+    );
+    test_repo.set_config("loom.guiLayout", "stacked");
+    assert_eq!(repo::gui_layout(&reopen(&test_repo)), PaneLayout::Stacked);
+    for bad in ["vertical", "Stacked", ""] {
+        test_repo.set_config("loom.guiLayout", bad);
+        assert_eq!(
+            repo::gui_layout(&reopen(&test_repo)),
+            PaneLayout::SideBySide,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn gui_layout_reads_side_by_side_from_a_config_it_cannot_read() {
+    use crate::core::layout::PaneLayout;
+    let test_repo = TestRepo::new_with_remote();
+    test_repo.set_config("loom.guiLayout", "stacked");
+    let reopened = reopen(&test_repo);
+    std::fs::write(test_repo.repo.path().join("config"), "[loom\n\x00broken").unwrap();
+    assert_eq!(repo::gui_layout(&reopened), PaneLayout::SideBySide);
+}
+
+#[test]
+fn set_gui_layout_writes_the_local_config_and_reads_back() {
+    use crate::core::layout::PaneLayout;
+    let test_repo = TestRepo::new_with_remote();
+    repo::set_gui_layout(&reopen(&test_repo), PaneLayout::Stacked).unwrap();
+    assert_eq!(repo::gui_layout(&reopen(&test_repo)), PaneLayout::Stacked);
+    let local = std::fs::read_to_string(test_repo.repo.path().join("config")).unwrap();
+    assert!(local.contains("guiLayout = stacked"), "{local}");
+    assert!(!local.contains("tuiLayout"), "{local}");
+    repo::set_gui_layout(&reopen(&test_repo), PaneLayout::SideBySide).unwrap();
+    let local = std::fs::read_to_string(test_repo.repo.path().join("config")).unwrap();
+    assert!(local.contains("guiLayout = side-by-side"), "{local}");
+}
+
 // ── Hash-shaped persistent IDs (Spec 002) ────────────────────────────────
 
 #[test]

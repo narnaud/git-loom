@@ -770,3 +770,13 @@ fn a_fold_of_hunks_ended_before_its_click_ends_as_its_picker_would() {
     let lines = &state.log().last().unwrap().lines;
     assert_eq!(lines, &[(Level::Warn, "Cancelled".to_string())]);
 }
+
+#[test]
+fn a_toggle_of_the_layout_works_under_the_picker() {
+    let (mut state, _) = picking(vec![file("a.rs", &["one"])]);
+
+    assert!(state.toggle_layout());
+
+    assert_eq!(state.layout(), crate::core::layout::PaneLayout::Stacked);
+    assert!(state.hunk_pick().is_some(), "the pick stays open");
+}

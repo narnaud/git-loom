@@ -71,7 +71,7 @@ pub(crate) fn state_in(info: RepoInfo, cwd_prefix: &str) -> State {
     let snapshot = snapshot_in(info, cwd_prefix);
     // What the fixture's repository reads as, so a check finds it unchanged.
     let stamp = repo_stamp(&snapshot.git_dir);
-    State::new(snapshot, None, 1, 4, stamp)
+    State::new(snapshot, None, 1, 4, stamp, PaneLayout::SideBySide)
 }
 
 fn snapshot_in(info: RepoInfo, cwd_prefix: &str) -> Snapshot {
@@ -1424,4 +1424,130 @@ fn the_watch_waits_for_a_dialog_and_a_command_running() {
     repo.in_dir(|| tick_until(&mut state, |state| !state.busy()));
     check(&mut state);
     assert!(shows(&state, "two.txt"), "by a check after it");
+}
+
+fn local_layout(repo: &TestRepo) -> Option<String> {
+    let config = std::fs::read_to_string(repo.repo.path().join("config")).unwrap();
+    let line = config.lines().find(|line| line.contains("guiLayout"))?;
+    Some(line.split('=').nth(1)?.trim().to_string())
+}
+
+#[test]
+fn the_layout_is_the_key_else_side_by_side() {
+    let repo = TestRepo::new_with_remote();
+    assert_eq!(
+        repo.in_dir(State::load).unwrap().layout(),
+        PaneLayout::SideBySide
+    );
+
+    repo.set_config("loom.tuiLayout", "stacked");
+    assert_eq!(
+        repo.in_dir(State::load).unwrap().layout(),
+        PaneLayout::SideBySide,
+        "the TUI's key is not the window's"
+    );
+
+    repo.set_config("loom.guiLayout", "stacked");
+    assert_eq!(
+        repo.in_dir(State::load).unwrap().layout(),
+        PaneLayout::Stacked
+    );
+
+    repo.set_config("loom.guiLayout", "sideways");
+    assert_eq!(
+        repo.in_dir(State::load).unwrap().layout(),
+        PaneLayout::SideBySide
+    );
+}
+
+#[test]
+fn a_toggle_flips_the_layout_and_saves_the_one_it_goes_to() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    assert_eq!(local_layout(&repo), None, "loading writes nothing");
+
+    assert!(state.toggle_layout());
+    assert_eq!(state.layout(), PaneLayout::Stacked);
+    assert_eq!(local_layout(&repo).as_deref(), Some("stacked"));
+
+    assert!(state.toggle_layout());
+    assert_eq!(state.layout(), PaneLayout::SideBySide);
+    assert_eq!(local_layout(&repo).as_deref(), Some("side-by-side"));
+    assert_eq!(state.status().1, "", "nothing to say");
+}
+
+#[test]
+fn a_toggle_that_cannot_be_saved_still_applies_and_says_so() {
+    let mut state = state();
+
+    assert!(state.toggle_layout());
+
+    assert_eq!(state.layout(), PaneLayout::Stacked);
+    assert_eq!(
+        state.status(),
+        (Level::Warn, "could not save loom.guiLayout".to_string())
+    );
+}
+
+#[test]
+fn a_toggle_is_refused_under_a_dialog_a_reader_and_a_drag() {
+    let mut state = state();
+
+    state.open_form(Form::notice("", "over the panes"));
+    assert!(!state.toggle_layout());
+    state.form_cancelled();
+
+    state.open_help();
+    assert!(!state.toggle_layout());
+    state.close_reader();
+
+    select(&mut state, "b.rs", &[]);
+    assert!(state.drag_started(row(&state, "b.rs")));
+    assert!(!state.toggle_layout(), "a held drag");
+    state.drag_cancelled();
+
+    select(&mut state, "Loose", &[]);
+    state.prepare(Cmd::Move);
+    assert!(state.drag().is_some_and(|drag| !drag.held()));
+    assert!(!state.toggle_layout(), "the click pick");
+    state.drag_cancelled();
+
+    assert_eq!(state.layout(), PaneLayout::SideBySide);
+    assert_eq!(state.status().0, Level::Plain, "no write was tried");
+    assert!(state.toggle_layout(), "free again");
+}
+
+#[test]
+fn a_toggle_works_while_a_command_runs() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    let (go, wait) = channel::<()>();
+    state.worker.run("loom update".to_string(), move || {
+        let _ = wait.recv();
+        Err(Cancelled.into())
+    });
+    assert!(state.busy());
+
+    assert!(state.toggle_layout());
+
+    assert_eq!(state.layout(), PaneLayout::Stacked);
+    assert_eq!(local_layout(&repo).as_deref(), Some("stacked"));
+    go.send(()).unwrap();
+    repo.in_dir(|| tick_until(&mut state, |state| !state.busy()));
+}
+
+#[test]
+fn a_toggle_makes_the_watch_read_nothing_again() {
+    let repo = TestRepo::new_with_remote();
+    let mut state = repo.in_dir(State::load).unwrap();
+    let reads = state.reads();
+    let mut later = Instant::now();
+
+    assert!(state.toggle_layout());
+
+    later += Duration::from_secs(3);
+    assert!(!repo.in_dir(|| state.watch_repo(later)));
+    later += Duration::from_secs(3);
+    assert!(!repo.in_dir(|| state.watch_repo(later)));
+    assert_eq!(state.reads(), reads);
 }

@@ -200,6 +200,26 @@ pub fn set_tui_layout(repo: &Repository, layout: PaneLayout) -> Result<()> {
     Ok(())
 }
 
+/// Read git config `loom.guiLayout`: how the window arranges its panes, as
+/// the last toggle left it (spec 024). Side by side if unset or unparsable.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn gui_layout(repo: &Repository) -> PaneLayout {
+    repo.config()
+        .ok()
+        .and_then(|config| config.get_string("loom.guiLayout").ok())
+        .and_then(|text| PaneLayout::parse(&text))
+        .unwrap_or_default()
+}
+
+/// Save `loom.guiLayout` to the repo's local config.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn set_gui_layout(repo: &Repository, layout: PaneLayout) -> Result<()> {
+    repo.config()?
+        .open_level(git2::ConfigLevel::Local)?
+        .set_str("loom.guiLayout", layout.as_str())?;
+    Ok(())
+}
+
 /// `set_tui_layout` on the repository at `workdir`.
 pub fn save_tui_layout(workdir: &Path, layout: PaneLayout) -> Result<()> {
     set_tui_layout(&Repository::open(workdir)?, layout)
