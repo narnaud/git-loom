@@ -139,6 +139,8 @@ export component AppWindow inherits Window {
     callback hunks-kept(keep: bool);
     callback hunks-confirmed();
     callback hunks-cancelled();
+    // `Ctrl-L` under the hunk picker, which has the keyboard.
+    callback layout-toggled();
 
     public function reveal-in-changes(index: int) {
         changes-pane.reveal(index);
@@ -774,6 +776,7 @@ export component AppWindow inherits Window {
         y: title-bar.height + 1px;
         height: root.height - self.y;
         visible: root.picker-open;
+        stacked: root.stacked;
         picking: root.picking;
         files: root.hunk-files;
         current: root.hunk-file;
@@ -807,6 +810,9 @@ export component AppWindow inherits Window {
         }
         cancelled => {
             root.hunks-cancelled();
+        }
+        layout-toggled => {
+            root.layout-toggled();
         }
     }
 

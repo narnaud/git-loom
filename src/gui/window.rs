@@ -310,6 +310,8 @@ impl Gui {
         let gui = self.clone();
         window.on_hunks_cancelled(move || gui.update(State::hunks_cancelled));
         let gui = self.clone();
+        window.on_layout_toggled(move || gui.toggle_layout());
+        let gui = self.clone();
         window.window().on_close_requested(move || {
             let closes = gui.state.borrow_mut().may_close();
             gui.sync();
@@ -366,6 +368,15 @@ impl Gui {
             }
         }
         handled
+    }
+
+    /// `Ctrl-L` from the hunk picker, whose own keys the panes never see.
+    fn toggle_layout(&self) {
+        let changed = self.state.borrow_mut().toggle_layout();
+        self.sync();
+        if changed && let Some(window) = self.window.upgrade() {
+            grow(&window);
+        }
     }
 
     fn update(&self, change: impl FnOnce(&mut State)) {

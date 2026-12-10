@@ -8,6 +8,8 @@ import { DiffView } from "diff.slint";
 // every hunk of every file in one scroll, each kept or left out. The keys
 // move a cursor from hunk to hunk.
 export component HunkPicker inherits Rectangle {
+    // The files are over the hunks, not left of them.
+    in property <bool> stacked;
     in property <Picking> picking;
     in property <[HunkFile]> files;
     // The file the cursor is in.
@@ -32,6 +34,8 @@ export component HunkPicker inherits Rectangle {
     callback all-kept(keep: bool);
     callback confirmed();
     callback cancelled();
+    // `Ctrl-L`.
+    callback layout-toggled();
 
     // Take the keyboard, and show the first files and hunks.
     public function open() {
@@ -63,6 +67,11 @@ export component HunkPicker inherits Rectangle {
 
     keys := FocusScope {
         key-pressed(event) => {
+            // The texts `is_ctrl_l` in window.rs takes as `Ctrl-L`.
+            if event.modifiers.control && (event.text == "l" || event.text == "L" || event.text == "\u{c}") {
+                root.layout-toggled();
+                return accept;
+            }
             if event.text == Key.Escape {
                 root.cancelled();
                 return accept;
@@ -141,11 +150,22 @@ export component HunkPicker inherits Rectangle {
                 background: Theme.border;
             }
 
-            HorizontalLayout {
+            // The files and the hunks side by side, or one over the other
+            // when stacked, parted by one divider.
+            body := Rectangle {
                 vertical-stretch: 1;
 
-                Rectangle {
-                    width: 23rem;
+                // Stacked: the share of the room the files take, which is
+                // the picker's own, apart from the window's dividers.
+                property <float> split: 0.3;
+                // Where the files end: their 23 rem, or their share.
+                property <length> edge: root.stacked ? Math.max(self.height * 0.1, Math.min(self.height * 0.9, self.height * self.split)) : 23rem;
+
+                files-box := Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: root.stacked ? body.width : body.edge;
+                    height: root.stacked ? body.edge : body.height;
                     background: Theme.panel;
 
                     file-list := ListView {
@@ -208,12 +228,18 @@ export component HunkPicker inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 1px;
+                    x: root.stacked ? 0px : body.edge;
+                    y: root.stacked ? body.edge : 0px;
+                    width: root.stacked ? body.width : 1px;
+                    height: root.stacked ? 1px : body.height;
                     background: Theme.border;
                 }
 
                 view := DiffView {
-                    horizontal-stretch: 1;
+                    x: root.stacked ? 0px : body.edge + 1px;
+                    y: root.stacked ? body.edge + 1px : 0px;
+                    width: body.width - self.x;
+                    height: body.height - self.y;
                     picking: true;
                     rows: root.rows;
                     heads: root.heads;
@@ -224,6 +250,27 @@ export component HunkPicker inherits Rectangle {
                     }
                     hunk-clicked(file, hunk) => {
                         root.hunk-clicked(file, hunk);
+                    }
+                }
+
+                // Stacked: 3 px either side of the divider, over both panes.
+                grab := TouchArea {
+                    visible: root.stacked;
+                    x: 0px;
+                    y: body.edge - 3px;
+                    width: body.width;
+                    height: 7px;
+                    mouse-cursor: MouseCursor.row-resize;
+                    moved => {
+                        if self.pressed && root.stacked {
+                            body.split = Math.max(0.1, Math.min(0.9, (self.y + self.mouse-y) / body.height));
+                        }
+                    }
+
+                    if grab.pressed: Rectangle {
+                        y: 2px;
+                        height: 3px;
+                        background: Theme.accent;
                     }
                 }
             }
