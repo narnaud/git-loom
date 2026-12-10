@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
@@ -11,6 +12,7 @@ use ratatui::{
 
 use crate::core::graph;
 use crate::core::hunks::FileEntry;
+use crate::core::layout::PaneLayout;
 use crate::tui::shell::{KeyResult, PaneId, Shell, ShellApp, ShellConfig};
 use crate::tui::theme::TuiTheme;
 use crate::tui::widgets::common::{pane_block, pane_block_titled};
@@ -49,9 +51,16 @@ pub(crate) struct HunkSelectorApp {
     action: Option<&'static str>,
     /// The `?` popup's scroll while it is open; it owns the keyboard then.
     help: Option<DiffPane>,
+    /// The layout, for the nested selector only: `None` keeps the panes side
+    /// by side and leaves Ctrl-L and Ctrl-↑/↓ to do nothing.
+    layout: Option<PaneLayout>,
+    /// Where a layout flip is saved.
+    workdir: PathBuf,
+    notice: Option<String>,
 }
 
-/// The `?` popup: everything the status bar leaves out.
+/// The `?` popup of the CLI's selector, whose panes stay side by side:
+/// everything the status bar leaves out.
 const HELP: &[HelpSection] = &[
     (
         "Navigation",
@@ -65,19 +74,43 @@ const HELP: &[HelpSection] = &[
             ("Mouse", "click a file or a hunk, wheel to scroll"),
         ],
     ),
+    SELECTION_HELP,
+];
+
+/// The `?` popup of the selector in `loom tui`, which follows the layout.
+const NESTED_HELP: &[HelpSection] = &[
     (
-        "Selection",
+        "Navigation",
         &[
             (
-                "Space",
-                "toggle the hunk, or every hunk of the file or directory",
+                "↑/k  ↓/j",
+                "previous / next file, or hunk when the diff has focus",
             ),
-            ("Enter", "confirm the selection"),
-            ("Esc / q / Ctrl-C", "cancel, changing nothing"),
-            ("?", "this help"),
+            ("Tab", "switch pane"),
+            (
+                "Ctrl-←/→",
+                "narrow / widen the left pane (side by side only)",
+            ),
+            ("Ctrl-↑/↓", "shorten / grow the top pane (stacked only)"),
+            ("Ctrl-L", "stack the panes / put them side by side"),
+            ("Mouse", "click a file or a hunk, wheel to scroll"),
         ],
     ),
+    SELECTION_HELP,
 ];
+
+const SELECTION_HELP: HelpSection = (
+    "Selection",
+    &[
+        (
+            "Space",
+            "toggle the hunk, or every hunk of the file or directory",
+        ),
+        ("Enter", "confirm the selection"),
+        ("Esc / q / Ctrl-C", "cancel, changing nothing"),
+        ("?", "this help"),
+    ],
+);
 
 // ── Tree helpers ─────────────────────────────────────────────────────────
 
@@ -127,6 +160,14 @@ fn build_display_rows(files: &[FileEntry]) -> Vec<DisplayRow> {
 // ── App logic ────────────────────────────────────────────────────────────
 
 impl HunkSelectorApp {
+    fn help_sections(&self) -> &'static [HelpSection] {
+        if self.layout.is_some() {
+            NESTED_HELP
+        } else {
+            HELP
+        }
+    }
+
     pub(crate) fn new(files: Vec<FileEntry>, theme: TuiTheme) -> Self {
         let display_rows = build_display_rows(&files);
         Self {
@@ -137,6 +178,9 @@ impl HunkSelectorApp {
             theme,
             action: None,
             help: None,
+            layout: None,
+            workdir: PathBuf::new(),
+            notice: None,
         }
     }
 
@@ -379,8 +423,23 @@ impl ShellApp for HunkSelectorApp {
         ShellConfig {
             split: (30, 70),
             diff_pane: None,
-            layout: None,
+            layout: self.layout,
         }
+    }
+
+    fn layout_toggled(&mut self, layout: PaneLayout) {
+        self.layout = Some(layout);
+        if crate::core::repo::save_tui_layout(&self.workdir, layout).is_err() {
+            self.notice = Some("could not save loom.tuiLayout".to_string());
+        }
+    }
+
+    fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    fn clear_notice(&mut self) {
+        self.notice = None;
     }
 
     fn theme(&self) -> &TuiTheme {
@@ -499,8 +558,9 @@ impl ShellApp for HunkSelectorApp {
     }
 
     fn render_overlay(&mut self, frame: &mut Frame, area: Rect) {
+        let sections = self.help_sections();
         if let Some(scroll) = &mut self.help {
-            popup::render_help(frame, area, HELP, scroll, &self.theme);
+            popup::render_help(frame, area, sections, scroll, &self.theme);
         }
     }
 }
@@ -546,21 +606,50 @@ fn refuse_in_agent_mode() -> Result<()> {
 
 /// The selector inside a host TUI: it draws on the terminal the host already
 /// set up, so the screen never switches between the two. `action` names the
-/// command the pick is for.
+/// command the pick is for. `layout` is the one to start in and the
+/// workdir whose config a flip is saved to; the layout the user left is
+/// returned with the pick, even on cancel or empty input.
 pub(crate) fn run_hunk_selector_nested(
     files: Vec<FileEntry>,
     theme: TuiTheme,
     action: &'static str,
+    (layout, workdir): (PaneLayout, &Path),
     terminal: &mut ratatui::DefaultTerminal,
-) -> Result<Option<Vec<FileEntry>>> {
+) -> Result<(Option<Vec<FileEntry>>, PaneLayout)> {
     refuse_in_agent_mode()?;
+    let Some(app) = nested_app(files, theme, action, layout, workdir) else {
+        return Ok((None, layout));
+    };
+    let (app, verdict) = Shell::new(app).run_nested(terminal)?;
+    Ok(left(app, verdict, layout))
+}
+
+/// `None` when there is nothing to pick.
+fn nested_app(
+    files: Vec<FileEntry>,
+    theme: TuiTheme,
+    action: &'static str,
+    layout: PaneLayout,
+    workdir: &Path,
+) -> Option<HunkSelectorApp> {
     if files.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut app = HunkSelectorApp::new(files, theme);
     app.action = Some(action);
-    let (app, verdict) = Shell::new(app).run_nested(terminal)?;
-    Ok(confirmed(app, verdict))
+    app.layout = Some(layout);
+    app.workdir = workdir.to_path_buf();
+    Some(app)
+}
+
+/// The pick and the layout the selector left, which a cancel keeps too.
+fn left(
+    app: HunkSelectorApp,
+    verdict: Verdict,
+    started: PaneLayout,
+) -> (Option<Vec<FileEntry>>, PaneLayout) {
+    let layout = app.layout.unwrap_or(started);
+    (confirmed(app, verdict), layout)
 }
 
 fn confirmed(app: HunkSelectorApp, verdict: Verdict) -> Option<Vec<FileEntry>> {

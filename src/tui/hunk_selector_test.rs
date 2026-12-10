@@ -624,3 +624,167 @@ fn hunk_lines_expand_tabs_to_the_theme_width() {
     assert!(lines.contains(&"-  old".to_string()), "{lines:?}");
     assert!(lines.contains(&"+    new".to_string()), "{lines:?}");
 }
+
+// ── Pane layout ──────────────────────────────────────────────────────────
+
+fn nested(files: Vec<FileEntry>, layout: PaneLayout, workdir: &Path) -> HunkSelectorApp {
+    nested_app(files, make_theme(), "FOLD", layout, workdir).unwrap()
+}
+
+fn ctrl_key(code: KeyCode) -> Event {
+    Event::Key(KeyEvent::new(code, KeyModifiers::CONTROL))
+}
+
+fn local_config(repo: &crate::core::test_helpers::TestRepo) -> String {
+    std::fs::read_to_string(repo.repo.path().join("config")).unwrap()
+}
+
+#[test]
+fn the_nested_selector_starts_at_30_percent_with_the_file_pane_on_top_when_stacked() {
+    for (layout, width, height) in [
+        (PaneLayout::SideBySide, 100, 20),
+        (PaneLayout::Stacked, 100, 40),
+    ] {
+        let mut shell = Shell::new(nested(make_files(), layout, Path::new("")));
+        render_shell(&mut shell, width, height);
+        let [files, diff] = shell.areas();
+        match layout {
+            PaneLayout::SideBySide => {
+                assert_eq!((files.width, diff.width), (30, 70));
+                assert_eq!(files.y, diff.y);
+            }
+            PaneLayout::Stacked => {
+                assert_eq!((files.height, diff.height), (12, 27));
+                assert_eq!((files.width, diff.width), (100, 100));
+                assert!(diff.y > files.y);
+            }
+        }
+        assert_eq!(shell.split(), Some(30));
+    }
+}
+
+#[test]
+fn ctrl_l_flips_the_nested_selector_and_saves_the_layout() {
+    let repo = crate::core::test_helpers::TestRepo::new();
+    let mut shell = Shell::new(nested(
+        make_files(),
+        PaneLayout::SideBySide,
+        &repo.workdir(),
+    ));
+    shell.handle_event(ctrl_key(KeyCode::Char('l')));
+    assert_eq!(shell.layout(), PaneLayout::Stacked);
+    assert_eq!(shell.app.layout, Some(PaneLayout::Stacked));
+    assert!(local_config(&repo).contains("tuiLayout = stacked"));
+    assert!(shell.app.notice().is_none());
+
+    shell.handle_event(ctrl_key(KeyCode::Char('l')));
+    assert!(local_config(&repo).contains("tuiLayout = side-by-side"));
+}
+
+#[test]
+fn a_flip_that_cannot_be_saved_still_applies_and_says_so() {
+    let mut shell = Shell::new(nested(
+        make_files(),
+        PaneLayout::SideBySide,
+        Path::new("no-such-workdir"),
+    ));
+    shell.handle_event(ctrl_key(KeyCode::Char('l')));
+    assert_eq!(shell.layout(), PaneLayout::Stacked);
+    assert_eq!(shell.app.notice(), Some("could not save loom.tuiLayout"));
+    shell.handle_event(Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+    assert!(shell.app.notice().is_none());
+}
+
+#[test]
+fn ctrl_up_and_down_resize_the_stacked_selector() {
+    let mut shell = Shell::new(nested(make_files(), PaneLayout::Stacked, Path::new("")));
+    render_shell(&mut shell, 100, 40);
+    shell.handle_event(ctrl_key(KeyCode::Down));
+    assert_eq!(shell.split(), Some(32));
+    shell.handle_event(ctrl_key(KeyCode::Up));
+    shell.handle_event(ctrl_key(KeyCode::Up));
+    assert_eq!(shell.split(), Some(28));
+}
+
+#[test]
+fn the_nested_selector_hands_back_the_layout_it_left_saved_or_not() {
+    let repo = crate::core::test_helpers::TestRepo::new();
+    for workdir in [repo.workdir(), PathBuf::from("no-such-workdir")] {
+        for confirm in [true, false] {
+            let mut shell = Shell::new(nested(make_files(), PaneLayout::SideBySide, &workdir));
+            shell.handle_event(ctrl_key(KeyCode::Char('l')));
+            let verdict = if confirm {
+                Verdict::Confirm
+            } else {
+                Verdict::Cancel
+            };
+            let (pick, layout) = left(shell.app, verdict, PaneLayout::SideBySide);
+            assert_eq!(pick.is_some(), confirm);
+            assert_eq!(layout, PaneLayout::Stacked);
+        }
+    }
+}
+
+#[test]
+fn an_unflipped_selector_hands_back_the_layout_it_was_given() {
+    let app = nested(make_files(), PaneLayout::Stacked, Path::new(""));
+    let (_, layout) = left(app, Verdict::Cancel, PaneLayout::Stacked);
+    assert_eq!(layout, PaneLayout::Stacked);
+}
+
+#[test]
+fn nothing_to_pick_opens_no_selector() {
+    assert!(
+        nested_app(
+            vec![],
+            make_theme(),
+            "FOLD",
+            PaneLayout::Stacked,
+            Path::new("")
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn the_cli_selector_ignores_ctrl_l_and_the_vertical_resize() {
+    let mut shell = Shell::new(HunkSelectorApp::new(make_files(), make_theme()));
+    render_shell(&mut shell, 100, 20);
+    let before = shell.areas();
+    assert!(shell.app.config().layout.is_none());
+
+    for code in [KeyCode::Char('l'), KeyCode::Up, KeyCode::Down] {
+        assert!(shell.handle_event(ctrl_key(code)).is_none());
+    }
+    render_shell(&mut shell, 100, 20);
+    assert_eq!(shell.layout(), PaneLayout::SideBySide);
+    assert_eq!(shell.split(), Some(30));
+    assert_eq!(shell.areas(), before);
+    assert_eq!(shell.app.list.cursor(), 0, "Ctrl-Down is not a file move");
+    assert!(shell.app.notice().is_none());
+}
+
+fn help_rows(app: &HunkSelectorApp) -> Vec<(&'static str, &'static str)> {
+    app.help_sections()
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().copied())
+        .collect()
+}
+
+#[test]
+fn the_nested_help_lists_the_layout_keys() {
+    let rows = help_rows(&nested(make_files(), PaneLayout::SideBySide, Path::new("")));
+    assert!(rows.iter().any(|(key, _)| *key == "Ctrl-L"));
+    assert!(rows.iter().any(|(key, _)| *key == "Ctrl-↑/↓"));
+    let sideways = rows.iter().find(|(key, _)| *key == "Ctrl-←/→").unwrap();
+    assert!(sideways.1.contains("side by side only"));
+}
+
+#[test]
+fn the_cli_help_leaves_out_the_keys_it_ignores() {
+    let rows = help_rows(&HunkSelectorApp::new(make_files(), make_theme()));
+    assert!(!rows.iter().any(|(key, _)| *key == "Ctrl-L"));
+    assert!(!rows.iter().any(|(key, _)| *key == "Ctrl-↑/↓"));
+    let sideways = rows.iter().find(|(key, _)| *key == "Ctrl-←/→").unwrap();
+    assert!(!sideways.1.contains("side by side only"));
+}

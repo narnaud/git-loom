@@ -293,6 +293,7 @@ impl<A: ShellApp> Shell<A> {
                 }
                 Tick::TakeOver => {
                     self.app.take_over(terminal);
+                    self.adopt_app_layout();
                     dirty = true;
                 }
                 Tick::Exit(exit) => return Ok(exit),
@@ -468,6 +469,13 @@ impl<A: ShellApp> Shell<A> {
         *self
             .hidden
             .get_or_insert_with(|| self.app.config().diff_pane == Some(false))
+    }
+
+    /// A nested shell may have flipped the layout the app keeps.
+    fn adopt_app_layout(&mut self) {
+        if let Some(layout) = self.app.config().layout {
+            self.layout = Some(layout);
+        }
     }
 
     fn current_layout(&mut self) -> PaneLayout {
