@@ -16,6 +16,7 @@ use std::io::Write;
 use anyhow::Result;
 use slint::ComponentHandle;
 
+use crate::core::layout::PaneLayout;
 use crate::core::weave::SEQUENCE_EDITOR;
 use crate::gui::state::State;
 
@@ -37,7 +38,14 @@ pub fn run() -> ! {
     {
         crate::cli::run()
     }
-    let code = match open() {
+    let layout = match crate::core::layout::parse_gui_args(std::env::args_os().skip(1)) {
+        Ok(layout) => layout,
+        Err(message) => {
+            let _ = writeln!(std::io::stderr(), "error: {message}");
+            std::process::exit(2)
+        }
+    };
+    let code = match open(layout) {
         Ok(()) => 0,
         Err(error) => {
             report(&error);
@@ -49,9 +57,9 @@ pub fn run() -> ! {
 
 /// Show the window on the repository of the process directory, until it is
 /// closed.
-fn open() -> Result<()> {
+fn open(layout: Option<PaneLayout>) -> Result<()> {
     crate::git::check_git_version()?;
-    window::run(State::load()?)
+    window::run(State::load_with(layout)?)
 }
 
 /// Say why no window opened: in a dialog, since a GUI program has no terminal

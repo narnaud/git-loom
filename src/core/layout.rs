@@ -43,6 +43,38 @@ pub struct LayoutArg {
     pub layout: Option<PaneLayout>,
 }
 
+/// The `--layout` of `git-loom-gui`'s arguments (without the program name);
+/// every other argument is ignored.
+// Only `gui::run` calls it.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn parse_gui_args<I>(args: I) -> Result<Option<PaneLayout>, String>
+where
+    I: IntoIterator,
+    I::Item: AsRef<std::ffi::OsStr>,
+{
+    let mut args = args.into_iter();
+    let mut found = None;
+    while let Some(arg) = args.next() {
+        let arg = arg.as_ref().to_string_lossy();
+        let value = if arg == "--layout" {
+            args.next()
+                .map(|v| v.as_ref().to_string_lossy().into_owned())
+        } else if let Some(value) = arg.strip_prefix("--layout=") {
+            Some(value.to_string())
+        } else {
+            continue;
+        };
+        let value = value.ok_or("a value is required for '--layout <LAYOUT>'")?;
+        let layout = PaneLayout::parse(&value).ok_or_else(|| {
+            format!("invalid value '{value}' for '--layout <LAYOUT>' [possible values: side-by-side, stacked]")
+        })?;
+        if found.replace(layout).is_some() {
+            return Err("the argument '--layout <LAYOUT>' cannot be used multiple times".into());
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 #[path = "layout_test.rs"]
 mod tests;

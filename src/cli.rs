@@ -391,7 +391,10 @@ enum Command {
     /// Open the window on the integration branch (`git-loom-gui`)
     // Hidden while the window shows nothing to work with.
     #[command(hide = true)]
-    Gui,
+    Gui {
+        #[command(flatten)]
+        layout: LayoutArg,
+    },
     /// Show the branch-aware status
     Status {
         /// Show files changed in each commit (optionally filtered to specific commits)
@@ -553,8 +556,8 @@ pub fn run() -> ! {
     }
 
     // The window is another executable, which checks git and the repo itself.
-    if let Some(Command::Gui) = cli.command {
-        finish_and_exit(gui_launch::run());
+    if let Some(Command::Gui { layout }) = cli.command {
+        finish_and_exit(gui_launch::run(layout.layout));
     }
 
     if let Err(e) = git::check_git_version() {
@@ -747,7 +750,7 @@ pub fn run() -> ! {
         Some(Command::Abort) => resume::abort_run(),
         Some(Command::Completions { .. })
         | Some(Command::Agent(_))
-        | Some(Command::Gui)
+        | Some(Command::Gui { .. })
         | Some(Command::InternalWriteTodo { .. }) => unreachable!(),
     };
 

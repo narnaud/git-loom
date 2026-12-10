@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration tests for: the --layout flag of loom tui
+# Integration tests for: the --layout flag of loom tui and loom gui
 set -euo pipefail
 source "$(dirname "$0")/helpers.sh"
 
@@ -36,5 +36,12 @@ for value in stacked side-by-side; do
     gl_capture tui --layout="$value" --agent
     assert_eq "$CODE" "1" "agent_${value}_eq_exit"
 done
+
+describe "gui: a missing, invalid or repeated --layout exits 2, before any window"
+assert_usage_error "gui_missing" gui --layout
+assert_usage_error "gui_invalid" gui --layout bad
+assert_usage_error "gui_invalid_eq" gui --layout=bad
+assert_usage_error "gui_repeated" gui --layout stacked --layout stacked
+assert_usage_error "gui_agent_invalid" gui --layout bad --agent
 
 pass
