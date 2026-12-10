@@ -1,11 +1,14 @@
 //! The app shell shared by every loom TUI: terminal lifecycle, event loop,
-//! two-pane layout, focus, global keys, and the status bar.
+//! two-pane layout (side by side or stacked), focus, global keys, and the
+//! status bar.
 //!
 //! An app implements [`ShellApp`] and provides pane content, key/mouse
 //! handling for what the shell doesn't consume, and status-bar hints; the
 //! shell owns everything the TUIs would otherwise duplicate. The shell
-//! consumes `q`/Ctrl-C (via [`ShellApp::quit_exit`]), Tab/BackTab (focus) and
-//! Ctrl-Left/Ctrl-Right (split width), Ctrl-D (hides or shows the right pane
+//! consumes `q`/Ctrl-C (via [`ShellApp::quit_exit`]), Tab/BackTab (focus),
+//! Ctrl-Left/Ctrl-Right (split width, side by side) and Ctrl-Up/Ctrl-Down
+//! (split height, stacked), Ctrl-L (flips the layout when
+//! [`ShellConfig::layout`] offers it), Ctrl-D (hides or shows the right pane
 //! when [`ShellConfig::diff_pane`] offers it), and moves focus to a pane on
 //! mouse-down inside it — unless the app reports a modal, which then gets
 //! every key.
@@ -36,6 +39,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
+use crate::core::layout::PaneLayout;
 use crate::tui::theme::TuiTheme;
 
 /// How long the event loop waits for a terminal event before giving the app a
@@ -74,9 +78,14 @@ impl PaneId {
 
 /// Static layout configuration an app hands to the shell.
 pub(crate) struct ShellConfig {
-    /// Initial horizontal split percentages (left, right). The user can
-    /// resize the split at runtime with Ctrl-Left/Ctrl-Right.
+    /// Initial split percentages (first pane, second pane), across the width
+    /// side by side and down the height stacked. The user can resize the
+    /// split at runtime with Ctrl-Left/Ctrl-Right or Ctrl-Up/Ctrl-Down.
     pub split: (u16, u16),
+    /// `Some(layout)` starts the panes in that layout and lets Ctrl-L flip it
+    /// and Ctrl-Up/Ctrl-Down resize when stacked; `None` keeps them side by
+    /// side, and those keys do nothing.
+    pub layout: Option<PaneLayout>,
     /// `Some(shown)` lets Ctrl-D hide the right pane, which starts shown or
     /// not as given; `None` keeps it always shown and leaves Ctrl-D to the app.
     pub diff_pane: Option<bool>,
@@ -127,6 +136,8 @@ pub(crate) trait ShellApp {
     }
     /// The right pane was shown or hidden with Ctrl-D.
     fn diff_pane_toggled(&mut self, _shown: bool) {}
+    /// The layout was flipped with Ctrl-L; `layout` is the one now in use.
+    fn layout_toggled(&mut self, _layout: PaneLayout) {}
     /// Called by the shell on every key press, before dispatch.
     fn clear_notice(&mut self) {}
     /// Full status-bar override for a modal state (shown after `notice`).
@@ -215,9 +226,11 @@ fn leave_terminal() {
 pub(crate) struct Shell<A: ShellApp> {
     pub app: A,
     focus: PaneId,
-    /// Left pane width in percent; `None` until the first render seeds it
-    /// from [`ShellConfig::split`].
+    /// First pane's share in percent, of the width or the height; `None`
+    /// until the first render seeds it from [`ShellConfig::split`].
     split: Option<u16>,
+    /// `None` until seeded from [`ShellConfig::layout`].
+    layout: Option<PaneLayout>,
     /// Whether the right pane is hidden; `None` until seeded from
     /// [`ShellConfig::diff_pane`].
     hidden: Option<bool>,
@@ -231,6 +244,7 @@ impl<A: ShellApp> Shell<A> {
             app,
             focus: PaneId::Left,
             split: None,
+            layout: None,
             hidden: None,
             areas: [Rect::default(); 2],
         }
@@ -305,12 +319,16 @@ impl<A: ShellApp> Shell<A> {
         };
 
         let hidden = self.pane_hidden();
+        let direction = match self.current_layout() {
+            PaneLayout::SideBySide => Direction::Horizontal,
+            PaneLayout::Stacked => Direction::Vertical,
+        };
         let outer = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Min(1), Constraint::Length(1)])
             .split(frame.area());
         let panes = Layout::default()
-            .direction(Direction::Horizontal)
+            .direction(direction)
             .constraints(if hidden {
                 [Constraint::Percentage(100), Constraint::Length(0)]
             } else {
@@ -367,10 +385,27 @@ impl<A: ShellApp> Shell<A> {
                 if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                     return Some(self.app.quit_exit());
                 }
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(key.code, KeyCode::Left | KeyCode::Right)
-                {
-                    if !self.pane_hidden() {
+                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                if ctrl && key.code == KeyCode::Char('l') {
+                    if self.app.config().layout.is_some() {
+                        let layout = self.current_layout().flipped();
+                        self.layout = Some(layout);
+                        self.app.layout_toggled(layout);
+                    }
+                    return None;
+                }
+                if ctrl && matches!(key.code, KeyCode::Up | KeyCode::Down) {
+                    if self.current_layout() == PaneLayout::Stacked && !self.pane_hidden() {
+                        self.resize_split(if key.code == KeyCode::Up {
+                            -(SPLIT_STEP as i32)
+                        } else {
+                            SPLIT_STEP as i32
+                        });
+                    }
+                    return None;
+                }
+                if ctrl && matches!(key.code, KeyCode::Left | KeyCode::Right) {
+                    if self.current_layout() == PaneLayout::SideBySide && !self.pane_hidden() {
                         self.resize_split(if key.code == KeyCode::Left {
                             -(SPLIT_STEP as i32)
                         } else {
@@ -435,7 +470,13 @@ impl<A: ShellApp> Shell<A> {
             .get_or_insert_with(|| self.app.config().diff_pane == Some(false))
     }
 
-    /// Widen (positive) or narrow (negative) the left pane, clamped so both
+    fn current_layout(&mut self) -> PaneLayout {
+        *self
+            .layout
+            .get_or_insert_with(|| self.app.config().layout.unwrap_or_default())
+    }
+
+    /// Grow (positive) or shrink (negative) the first pane, clamped so both
     /// panes stay visible.
     fn resize_split(&mut self, delta: i32) {
         let current = self
@@ -443,6 +484,11 @@ impl<A: ShellApp> Shell<A> {
             .unwrap_or_else(|| self.app.config().split.0.clamp(SPLIT_MIN, SPLIT_MAX));
         let next = (current as i32 + delta).clamp(SPLIT_MIN as i32, SPLIT_MAX as i32);
         self.split = Some(next as u16);
+    }
+
+    #[cfg(test)]
+    pub fn layout(&mut self) -> PaneLayout {
+        self.current_layout()
     }
 
     #[cfg(test)]

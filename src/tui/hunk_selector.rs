@@ -379,6 +379,7 @@ impl ShellApp for HunkSelectorApp {
         ShellConfig {
             split: (30, 70),
             diff_pane: None,
+            layout: None,
         }
     }
 

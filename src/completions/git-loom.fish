@@ -157,6 +157,8 @@ complete -c git-loom -n '__git_loom_is status' -s f -l files -d 'Show files chan
 complete -c git-loom -n '__git_loom_is status' -s n -l context -x -d 'Number of commits to show at and before the base'
 complete -c git-loom -n '__git_loom_is status' -s a -l all -d 'Show all branches including hidden ones'
 
+complete -c git-loom -n '__git_loom_is tui' -l layout -x -a 'stacked side-by-side' -d 'Arrange the panes stacked or side by side'
+
 # Git's own options go after a `--`, so only loom's are listed.
 complete -c git-loom -n '__git_loom_is diff' -l staged -d 'Show staged changes (index vs HEAD)'
 complete -c git-loom -n '__git_loom_is diff' -l cached -d 'Alias of --staged'

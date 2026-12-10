@@ -1166,6 +1166,54 @@ fn tui_show_diff_pane_is_shown_unless_set_false_and_saves_what_was_set() {
     assert!(repo::tui_show_diff_pane(&reopen(&test_repo)));
 }
 
+#[test]
+fn tui_layout_reads_the_key_and_falls_back_to_side_by_side() {
+    use crate::core::layout::PaneLayout;
+    let test_repo = TestRepo::new_with_remote();
+    assert_eq!(
+        repo::tui_layout(&reopen(&test_repo)),
+        PaneLayout::SideBySide
+    );
+    test_repo.set_config("loom.tuiLayout", "stacked");
+    assert_eq!(repo::tui_layout(&reopen(&test_repo)), PaneLayout::Stacked);
+    test_repo.set_config("loom.tuiLayout", "side-by-side");
+    assert_eq!(
+        repo::tui_layout(&reopen(&test_repo)),
+        PaneLayout::SideBySide
+    );
+    for bad in ["vertical", "Stacked", "true", ""] {
+        test_repo.set_config("loom.tuiLayout", bad);
+        assert_eq!(
+            repo::tui_layout(&reopen(&test_repo)),
+            PaneLayout::SideBySide,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn tui_layout_reads_side_by_side_from_a_config_it_cannot_read() {
+    use crate::core::layout::PaneLayout;
+    let test_repo = TestRepo::new_with_remote();
+    test_repo.set_config("loom.tuiLayout", "stacked");
+    let reopened = reopen(&test_repo);
+    std::fs::write(test_repo.repo.path().join("config"), "[loom\n\x00broken").unwrap();
+    assert_eq!(repo::tui_layout(&reopened), PaneLayout::SideBySide);
+}
+
+#[test]
+fn set_tui_layout_writes_the_local_config_and_reads_back() {
+    use crate::core::layout::PaneLayout;
+    let test_repo = TestRepo::new_with_remote();
+    repo::set_tui_layout(&reopen(&test_repo), PaneLayout::Stacked).unwrap();
+    assert_eq!(repo::tui_layout(&reopen(&test_repo)), PaneLayout::Stacked);
+    let local = std::fs::read_to_string(test_repo.repo.path().join("config")).unwrap();
+    assert!(local.contains("tuiLayout = stacked"), "{local}");
+    repo::set_tui_layout(&reopen(&test_repo), PaneLayout::SideBySide).unwrap();
+    let local = std::fs::read_to_string(test_repo.repo.path().join("config")).unwrap();
+    assert!(local.contains("tuiLayout = side-by-side"), "{local}");
+}
+
 // ── Hash-shaped persistent IDs (Spec 002) ────────────────────────────────
 
 #[test]

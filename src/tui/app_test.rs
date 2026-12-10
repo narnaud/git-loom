@@ -5314,3 +5314,102 @@ fn left_and_right_scroll_the_diff_when_it_has_focus() {
         "another row's diff starts at column 0"
     );
 }
+
+// ── Pane layout ──────────────────────────────────────────────────────────
+
+fn local_config(repo: &crate::core::test_helpers::TestRepo) -> String {
+    std::fs::read_to_string(repo.repo.path().join("config")).unwrap()
+}
+
+#[test]
+fn the_layout_is_the_flag_else_the_key_else_side_by_side() {
+    let repo = crate::core::test_helpers::TestRepo::new();
+    let open = || git2::Repository::open(repo.workdir()).unwrap();
+    let (side, stacked) = (PaneLayout::SideBySide, PaneLayout::Stacked);
+
+    assert_eq!(start_layout(None, &open()), side);
+    assert_eq!(start_layout(Some(stacked), &open()), stacked);
+    repo.set_config("loom.tuiLayout", "stacked");
+    assert_eq!(start_layout(None, &open()), stacked);
+    assert_eq!(start_layout(Some(side), &open()), side);
+    assert_eq!(start_layout(Some(stacked), &open()), stacked);
+    repo.set_config("loom.tuiLayout", "diagonal");
+    assert_eq!(start_layout(None, &open()), side);
+}
+
+#[test]
+fn the_app_hands_its_layout_to_the_shell() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    assert_eq!(app.config().layout, Some(PaneLayout::SideBySide));
+    app.layout = PaneLayout::Stacked;
+    let mut shell = Shell::new(app);
+    rendered_lines(&mut shell);
+    let [tree, diff] = shell.areas();
+    assert_eq!(tree.width, 100);
+    assert_eq!(diff.width, 100);
+    assert!(diff.y > tree.y);
+}
+
+#[test]
+fn a_layout_toggle_saves_the_layout_it_goes_to_and_a_flag_alone_saves_nothing() {
+    let repo = crate::core::test_helpers::TestRepo::new();
+    let theme = make_theme();
+    let mut app = app_over_repo(&repo, &theme);
+    app.layout = PaneLayout::Stacked;
+    assert!(!local_config(&repo).contains("tuiLayout"));
+
+    let mut shell = Shell::new(app);
+    let ctrl_l = || Event::Key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    shell.handle_event(ctrl_l());
+    assert!(local_config(&repo).contains("tuiLayout = side-by-side"));
+    assert_eq!(shell.app.layout, PaneLayout::SideBySide);
+    shell.handle_event(ctrl_l());
+    assert!(local_config(&repo).contains("tuiLayout = stacked"));
+    assert!(shell.app.notice.is_none());
+}
+
+#[test]
+fn a_layout_toggle_that_cannot_be_saved_still_applies_and_says_so() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    app.layout_toggled(PaneLayout::Stacked);
+    assert_eq!(app.layout, PaneLayout::Stacked);
+    assert_eq!(app.config().layout, Some(PaneLayout::Stacked));
+    assert_eq!(app.notice.as_deref(), Some("could not save loom.tuiLayout"));
+}
+
+#[test]
+fn the_paused_view_follows_the_layout() {
+    let (repo, _) = repo_with_a_paused_drop();
+    let theme = make_theme();
+    let mut app = paused_app(&repo, &theme);
+    app.layout = PaneLayout::Stacked;
+    let mut shell = Shell::new(app);
+    let lines = rendered_lines(&mut shell);
+    let [files, diff] = shell.areas();
+    assert_eq!((files.width, diff.width), (100, 100));
+    assert!(diff.y >= files.y + files.height);
+    assert!(lines[0].contains("Paused: loom drop"), "{}", lines[0]);
+    assert!(
+        lines.last().unwrap().contains("Continue: c | Abort: a"),
+        "{}",
+        lines.last().unwrap()
+    );
+}
+
+#[test]
+fn the_help_lists_the_layout_keys() {
+    let keys: Vec<&str> = HELP
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|(key, _)| *key))
+        .collect();
+    assert!(keys.contains(&"Ctrl-L"), "{keys:?}");
+    assert!(keys.contains(&"Ctrl-↑/↓"), "{keys:?}");
+    let sideways = HELP
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .find(|(key, _)| *key == "Ctrl-←/→")
+        .unwrap();
+    assert!(sideways.1.contains("side by side only"), "{}", sideways.1);
+}

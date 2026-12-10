@@ -2,6 +2,7 @@
 
 use crate::agent::AgentKind;
 use crate::core::hunk_select::HunkArgs;
+use crate::core::layout::LayoutArg;
 use crate::core::{agent_mode, graph, msg, repo, trace_log, transaction, weave};
 use crate::{
     absorb, add, agent, branch, commit, completions, diff, drop, fold, git, gui_launch, init,
@@ -383,7 +384,10 @@ enum Command {
 
     // -- Inspection --
     /// Interactive status TUI: browse the tree, view diffs, and run actions
-    Tui,
+    Tui {
+        #[command(flatten)]
+        layout: LayoutArg,
+    },
     /// Open the window on the integration branch (`git-loom-gui`)
     // Hidden while the window shows nothing to work with.
     #[command(hide = true)]
@@ -565,7 +569,7 @@ pub fn run() -> ! {
         Some(Command::Trace)
             | Some(Command::Show { .. })
             | Some(Command::Diff { .. })
-            | Some(Command::Tui)
+            | Some(Command::Tui { .. })
     );
     if should_log && let Ok(repo) = repo::open_repo() {
         let git_dir = repo.path().to_path_buf();
@@ -580,7 +584,7 @@ pub fn run() -> ! {
     let is_exempt = matches!(
         cli.command,
         Some(Command::Show { .. })
-            | Some(Command::Tui)
+            | Some(Command::Tui { .. })
             | Some(Command::Diff { .. })
             | Some(Command::Trace)
             | Some(Command::Continue)
@@ -598,7 +602,7 @@ pub fn run() -> ! {
 
     // The status TUI is a full-screen terminal UI — same rule as the hunk
     // pickers (a guard in tui::app::run backstops future call paths).
-    if agent_mode::enabled() && matches!(cli.command, Some(Command::Tui)) {
+    if agent_mode::enabled() && matches!(cli.command, Some(Command::Tui { .. })) {
         finish_and_exit(Err(anyhow::anyhow!(
             "the TUI is interactive and unavailable in agent mode\n\
              Use `loom status` instead"
@@ -614,7 +618,7 @@ pub fn run() -> ! {
             context,
             all,
         }) => status::run(files, context, all, theme),
-        Some(Command::Tui) => tui::app::run(theme),
+        Some(Command::Tui { layout }) => tui::app::run(theme, layout.layout),
         Some(Command::Init { name }) => init::run(name),
         Some(Command::Add {
             files,
