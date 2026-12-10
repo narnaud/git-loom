@@ -486,14 +486,17 @@ impl<A: ShellApp> Shell<A> {
             .get_or_insert_with(|| self.app.config().layout.unwrap_or_default())
     }
 
-    /// Grow (positive) or shrink (negative) the first pane, clamped so both
-    /// panes stay visible.
+    /// Grow (positive) or shrink (negative) the first pane.
     fn resize_split(&mut self, delta: i32) {
         let current = self
             .split
             .unwrap_or_else(|| self.app.config().split.0.clamp(SPLIT_MIN, SPLIT_MAX));
-        let next = (current as i32 + delta).clamp(SPLIT_MIN as i32, SPLIT_MAX as i32);
-        self.split = Some(next as u16);
+        self.set_split(current as i32 + delta);
+    }
+
+    /// Clamped so both panes stay visible.
+    fn set_split(&mut self, percent: i32) {
+        self.split = Some(percent.clamp(SPLIT_MIN as i32, SPLIT_MAX as i32) as u16);
     }
 
     #[cfg(test)]
