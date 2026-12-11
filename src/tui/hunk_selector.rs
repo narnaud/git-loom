@@ -608,20 +608,22 @@ fn refuse_in_agent_mode() -> Result<()> {
 /// set up, so the screen never switches between the two. `action` names the
 /// command the pick is for. `layout` is the one to start in and the
 /// workdir whose config a flip is saved to; the layout the user left is
-/// returned with the pick, even on cancel or empty input.
+/// returned with the pick, even on cancel, empty input or an error.
 pub(crate) fn run_hunk_selector_nested(
     files: Vec<FileEntry>,
     theme: TuiTheme,
     action: &'static str,
     (layout, workdir): (PaneLayout, &Path),
     terminal: &mut ratatui::DefaultTerminal,
-) -> Result<(Option<Vec<FileEntry>>, PaneLayout)> {
-    refuse_in_agent_mode()?;
+) -> (Result<Option<Vec<FileEntry>>>, PaneLayout) {
+    if let Err(refused) = refuse_in_agent_mode() {
+        return (Err(refused), layout);
+    }
     let Some(app) = nested_app(files, theme, action, layout, workdir) else {
-        return Ok((None, layout));
+        return (Ok(None), layout);
     };
-    let (app, verdict) = Shell::new(app).run_nested(terminal)?;
-    Ok(left(app, verdict, layout))
+    let (app, verdict) = Shell::new(app).run_nested(terminal);
+    left(app, verdict, layout)
 }
 
 /// `None` when there is nothing to pick.
@@ -642,14 +644,15 @@ fn nested_app(
     Some(app)
 }
 
-/// The pick and the layout the selector left, which a cancel keeps too.
+/// The pick and the layout the selector left, which a cancel or a failed
+/// event loop keeps too.
 fn left(
     app: HunkSelectorApp,
-    verdict: Verdict,
+    verdict: Result<Verdict>,
     started: PaneLayout,
-) -> (Option<Vec<FileEntry>>, PaneLayout) {
+) -> (Result<Option<Vec<FileEntry>>>, PaneLayout) {
     let layout = app.layout.unwrap_or(started);
-    (confirmed(app, verdict), layout)
+    (verdict.map(|verdict| confirmed(app, verdict)), layout)
 }
 
 fn confirmed(app: HunkSelectorApp, verdict: Verdict) -> Option<Vec<FileEntry>> {

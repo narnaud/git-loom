@@ -270,8 +270,10 @@ impl<A: ShellApp> Shell<A> {
     /// Run the event loop on a terminal the caller set up, for a shell hosted
     /// inside another one: the host's alternate screen, raw mode and mouse
     /// capture stay as they are, so the two draw over each other seamlessly.
-    pub fn run_nested(mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<(A, A::Exit)> {
-        self.event_loop(terminal).map(|exit| (self.app, exit))
+    /// The app comes back even when the loop fails, with what it changed.
+    pub fn run_nested(mut self, terminal: &mut ratatui::DefaultTerminal) -> (A, Result<A::Exit>) {
+        let exit = self.event_loop(terminal);
+        (self.app, exit)
     }
 
     fn event_loop(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<A::Exit> {

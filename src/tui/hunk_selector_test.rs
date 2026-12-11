@@ -718,17 +718,34 @@ fn the_nested_selector_hands_back_the_layout_it_left_saved_or_not() {
             } else {
                 Verdict::Cancel
             };
-            let (pick, layout) = left(shell.app, verdict, PaneLayout::SideBySide);
-            assert_eq!(pick.is_some(), confirm);
+            let (pick, layout) = left(shell.app, Ok(verdict), PaneLayout::SideBySide);
+            assert_eq!(pick.unwrap().is_some(), confirm);
             assert_eq!(layout, PaneLayout::Stacked);
         }
     }
 }
 
 #[test]
+fn a_failed_selector_hands_back_its_error_and_the_layout_it_left() {
+    let mut shell = Shell::new(nested(
+        make_files(),
+        PaneLayout::SideBySide,
+        Path::new("no-such-workdir"),
+    ));
+    shell.handle_event(ctrl_key(KeyCode::Char('l')));
+    let (pick, layout) = left(
+        shell.app,
+        Err(anyhow::anyhow!("the terminal is gone")),
+        PaneLayout::SideBySide,
+    );
+    assert!(pick.is_err());
+    assert_eq!(layout, PaneLayout::Stacked);
+}
+
+#[test]
 fn an_unflipped_selector_hands_back_the_layout_it_was_given() {
     let app = nested(make_files(), PaneLayout::Stacked, Path::new(""));
-    let (_, layout) = left(app, Verdict::Cancel, PaneLayout::Stacked);
+    let (_, layout) = left(app, Ok(Verdict::Cancel), PaneLayout::Stacked);
     assert_eq!(layout, PaneLayout::Stacked);
 }
 
