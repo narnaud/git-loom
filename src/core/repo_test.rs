@@ -1192,6 +1192,16 @@ fn tui_layout_reads_the_key_and_falls_back_to_side_by_side() {
 }
 
 #[test]
+fn a_missing_layout_key_reads_side_by_side() {
+    use crate::core::layout::PaneLayout;
+    let empty = git2::Config::new().unwrap();
+    assert_eq!(
+        repo::layout_in(Some(empty), "loom.tuiLayout"),
+        PaneLayout::SideBySide
+    );
+}
+
+#[test]
 fn tui_layout_reads_side_by_side_from_a_config_it_cannot_read() {
     use crate::core::layout::PaneLayout;
     let test_repo = TestRepo::new_with_remote();
@@ -1254,11 +1264,13 @@ fn gui_layout_reads_side_by_side_from_a_config_it_cannot_read() {
 fn set_gui_layout_writes_the_local_config_and_reads_back() {
     use crate::core::layout::PaneLayout;
     let test_repo = TestRepo::new_with_remote();
+    // No layout, so any write to the TUI's key shows.
+    test_repo.set_config("loom.tuiLayout", "diagonal");
     repo::set_gui_layout(&reopen(&test_repo), PaneLayout::Stacked).unwrap();
     assert_eq!(repo::gui_layout(&reopen(&test_repo)), PaneLayout::Stacked);
     let local = std::fs::read_to_string(test_repo.repo.path().join("config")).unwrap();
     assert!(local.contains("guiLayout = stacked"), "{local}");
-    assert!(!local.contains("tuiLayout"), "{local}");
+    assert!(local.contains("tuiLayout = diagonal"), "{local}");
     repo::set_gui_layout(&reopen(&test_repo), PaneLayout::SideBySide).unwrap();
     let local = std::fs::read_to_string(test_repo.repo.path().join("config")).unwrap();
     assert!(local.contains("guiLayout = side-by-side"), "{local}");

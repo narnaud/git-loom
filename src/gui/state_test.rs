@@ -1479,14 +1479,24 @@ fn the_layout_flag_wins_over_the_key_and_writes_nothing() {
         .in_dir(|| State::load_with(Some(PaneLayout::Stacked)))
         .unwrap();
     assert_eq!(state.layout(), PaneLayout::Stacked);
-    assert_eq!(local_layout(&repo), None, "the flag alone writes nothing");
+    assert_eq!(
+        local_layout(&repo).as_deref(),
+        Some("side-by-side"),
+        "the flag alone writes nothing"
+    );
 }
 
 #[test]
 fn a_toggle_flips_the_layout_and_saves_the_one_it_goes_to() {
     let repo = TestRepo::new_with_remote();
+    // No layout, so a write on load shows.
+    repo.set_config("loom.guiLayout", "sideways");
     let mut state = repo.in_dir(State::load).unwrap();
-    assert_eq!(local_layout(&repo), None, "loading writes nothing");
+    assert_eq!(
+        local_layout(&repo).as_deref(),
+        Some("sideways"),
+        "loading writes nothing"
+    );
 
     assert!(state.toggle_layout());
     assert_eq!(state.layout(), PaneLayout::Stacked);

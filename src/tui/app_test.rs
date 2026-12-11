@@ -5354,10 +5354,12 @@ fn the_app_hands_its_layout_to_the_shell() {
 #[test]
 fn a_layout_toggle_saves_the_layout_it_goes_to_and_a_flag_alone_saves_nothing() {
     let repo = crate::core::test_helpers::TestRepo::new();
+    // No layout, so the first toggle's write shows.
+    repo.set_config("loom.tuiLayout", "diagonal");
     let theme = make_theme();
     let mut app = app_over_repo(&repo, &theme);
     app.layout = PaneLayout::Stacked;
-    assert!(!local_config(&repo).contains("tuiLayout"));
+    assert!(local_config(&repo).contains("tuiLayout = diagonal"));
 
     let mut shell = Shell::new(app);
     let ctrl_l = || Event::Key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));

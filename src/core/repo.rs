@@ -185,9 +185,13 @@ pub fn set_tui_show_diff_pane(repo: &Repository, shown: bool) -> Result<()> {
 /// Read git config `loom.tuiLayout`: how the status TUI arranges its panes,
 /// as the last toggle left it (spec 020). Side by side if unset or unparsable.
 pub fn tui_layout(repo: &Repository) -> PaneLayout {
-    repo.config()
-        .ok()
-        .and_then(|config| config.get_string("loom.tuiLayout").ok())
+    layout_in(repo.config().ok(), "loom.tuiLayout")
+}
+
+/// The layout `key` holds in `config`; side by side if it holds none.
+fn layout_in(config: Option<git2::Config>, key: &str) -> PaneLayout {
+    config
+        .and_then(|config| config.get_string(key).ok())
         .and_then(|text| PaneLayout::parse(&text))
         .unwrap_or_default()
 }
@@ -204,11 +208,7 @@ pub fn set_tui_layout(repo: &Repository, layout: PaneLayout) -> Result<()> {
 /// the last toggle left it (spec 024). Side by side if unset or unparsable.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn gui_layout(repo: &Repository) -> PaneLayout {
-    repo.config()
-        .ok()
-        .and_then(|config| config.get_string("loom.guiLayout").ok())
-        .and_then(|text| PaneLayout::parse(&text))
-        .unwrap_or_default()
+    layout_in(repo.config().ok(), "loom.guiLayout")
 }
 
 /// Save `loom.guiLayout` to the repo's local config.
