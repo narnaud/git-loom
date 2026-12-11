@@ -8,6 +8,8 @@ An interactive, full-screen status: the branch tree on the left, the diff of the
 git loom tui [--layout stacked|side-by-side]
 ```
 
+### Options
+
 | Option | Effect |
 |--------|--------|
 | `--layout <LAYOUT>` | `stacked` or `side-by-side`, for this run only. It overrides [`loom.tuiLayout`](../configuration.md#loomtuilayout) and never writes it. |
