@@ -1647,11 +1647,10 @@ impl<'a> App<'a> {
 
     fn keep_layout(
         &mut self,
-        picked: Result<(Option<Vec<FileEntry>>, PaneLayout)>,
+        (picked, layout): (Result<Option<Vec<FileEntry>>>, PaneLayout),
     ) -> Result<Option<Vec<FileEntry>>> {
-        let (picked, layout) = picked?;
         self.layout = layout;
-        Ok(picked)
+        picked
     }
 
     /// Stage what the selector kept, the half of `C` that writes the index —

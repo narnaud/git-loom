@@ -5385,17 +5385,18 @@ fn a_layout_toggle_that_cannot_be_saved_still_applies_and_says_so() {
 fn the_layout_a_nested_selector_leaves_becomes_the_trees_whatever_the_pick() {
     let theme = make_theme();
     let mut app = make_app(make_snapshot(), &theme);
-    let picked = app.keep_layout(Ok((None, PaneLayout::Stacked)));
+    let picked = app.keep_layout((Ok(None), PaneLayout::Stacked));
     assert!(picked.unwrap().is_none());
     assert_eq!(app.layout, PaneLayout::Stacked);
     assert_eq!(app.config().layout, Some(PaneLayout::Stacked));
 
-    let picked = app.keep_layout(Ok((Some(vec![]), PaneLayout::SideBySide)));
+    let picked = app.keep_layout((Ok(Some(vec![])), PaneLayout::SideBySide));
     assert!(picked.unwrap().is_some());
     assert_eq!(app.layout, PaneLayout::SideBySide);
 
-    assert!(app.keep_layout(Err(anyhow::anyhow!("boom"))).is_err());
-    assert_eq!(app.layout, PaneLayout::SideBySide);
+    let picked = app.keep_layout((Err(anyhow::anyhow!("boom")), PaneLayout::Stacked));
+    assert!(picked.is_err());
+    assert_eq!(app.layout, PaneLayout::Stacked, "a failed selector too");
 }
 
 #[test]
