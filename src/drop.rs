@@ -418,6 +418,16 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
         return Ok(());
     }
 
+    // A sibling at the same tip keeps every commit and the merge, so only the
+    // ref goes: a rebase would rewrite a branch forked from integration.
+    if let Some(keep) = colocated_branch {
+        let scope = DropScope::KeptBy(&keep.name);
+        confirm_or_bail(skip_confirm, &drop_prompt(branch_name, &scope))?;
+        git::branch_delete(workdir, branch_name)?;
+        msg::success(&dropped_message(branch_name, &scope));
+        return Ok(());
+    }
+
     let owned = if is_woven {
         Vec::new()
     } else {
@@ -430,43 +440,33 @@ fn drop_branch(repo: &Repository, branch_name: &str, skip_confirm: bool) -> Resu
         )?
     };
 
-    let scope = match colocated_branch {
-        Some(keep) => {
-            // find_owned_commits hides a sibling at the same tip, so a keeper
-            // always means this drop removes nothing.
-            debug_assert!(is_woven || owned.is_empty());
-            DropScope::KeptBy(&keep.name)
-        }
-        // A woven drop removes the weave section, not everything down to the
-        // merge-base: a branch based on an integration commit shares that
-        // commit with the integration line, which survives. No section means
-        // the weave does not know this branch — refuse before prompting,
-        // since the drop cannot go through either.
-        None if is_woven => match graph.branch_drop_size(branch_name) {
+    // A woven drop removes the weave section, not everything down to the
+    // merge-base: a branch based on an integration commit shares that commit
+    // with the integration line, which survives. No section means the weave
+    // does not know this branch — refuse before prompting, since the drop
+    // cannot go through either.
+    let scope = if is_woven {
+        match graph.branch_drop_size(branch_name) {
             Some(n) => DropScope::Commits(n),
             None => bail!(
                 "Cannot drop branch: '{}' not found in weave graph",
                 branch_name
             ),
-        },
-        None => DropScope::Commits(owned.len()),
+        }
+    } else {
+        DropScope::Commits(owned.len())
     };
     confirm_or_bail(skip_confirm, &drop_prompt(branch_name, &scope))?;
 
     if is_woven {
-        let removed = if let Some(keep) = colocated_branch {
-            graph.reassign_branch(branch_name, &keep.name)
-        } else {
-            graph.drop_branch(branch_name)
-        };
-        if !removed {
+        if !graph.drop_branch(branch_name) {
             bail!(
                 "Cannot drop branch: '{}' not found in weave graph",
                 branch_name
             );
         }
     } else if owned.is_empty() {
-        // Co-located non-woven: no commits to drop, just delete the ref
+        // No commit of its own: just delete the ref
         git::branch_delete(workdir, branch_name)?;
         msg::success(&dropped_message(branch_name, &scope));
         return Ok(());

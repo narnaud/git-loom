@@ -361,7 +361,6 @@ fn drop_unknown_commit_or_branch_is_refused() {
 
     assert!(graph.drop_commit(oid("dead"), EmptiedRefs::Park).is_none());
     assert!(!graph.drop_branch("no-such-branch"));
-    assert!(!graph.reassign_branch("no-such-branch", "feature-a"));
 
     // Graph is unchanged
     assert_eq!(graph.branch_sections.len(), 1);
@@ -939,43 +938,6 @@ fn add_branch_section_and_merge() {
     assert_eq!(graph.branch_sections.len(), 1);
     assert_eq!(graph.branch_sections[0].label, "new-branch");
     assert_eq!(graph.integration_line.len(), 2);
-}
-
-#[test]
-fn reassign_branch_renames_section() {
-    let mut graph = Weave {
-        base_oid: oid(BASE),
-
-        branch_sections: vec![BranchSection {
-            reset_target: ONTO_LABEL.to_string(),
-            commits: vec![make_commit(OID_A1, "A1")],
-            label: "feature-a".to_string(),
-            branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
-        }],
-        integration_line: vec![IntegrationEntry::Merge {
-            original_oid: Some(oid(OID_MERGE1)),
-            label: "feature-a".to_string(),
-        }],
-        base_refs: vec![],
-    };
-
-    assert!(graph.reassign_branch("feature-a", "feature-b"));
-
-    assert_eq!(graph.branch_sections[0].label, "feature-b");
-    assert!(
-        !graph.branch_sections[0]
-            .branch_names
-            .contains(&"feature-a".to_string())
-    );
-    assert!(
-        graph.branch_sections[0]
-            .branch_names
-            .contains(&"feature-b".to_string())
-    );
-
-    if let IntegrationEntry::Merge { label, .. } = &graph.integration_line[0] {
-        assert_eq!(label, "feature-b");
-    }
 }
 
 // ── Integration test: from_repo ─────────────────────────────────────────

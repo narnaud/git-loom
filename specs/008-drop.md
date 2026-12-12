@@ -59,8 +59,7 @@ repository, staged changes included, rather than leaving resumable state.
 | Tip equals merge-base | Delete only the ref, without confirmation: it has no commit to lose. Do not rebase or require a clean working tree. Print `Dropped empty branch <name>`. |
 | Woven (tip is off the first-parent line) | Remove its section and merge entry, drop its owned commits, update affected refs, then delete its ref atomically. |
 | Non-woven (tip is on the first-parent line) | Drop its owned commits from the integration line and delete its ref. |
-| Co-located woven | Preserve shared commits and merge topology, assign the section to the first surviving sibling in branch order, and delete only the target ref. |
-| Co-located non-woven | Preserve shared commits and delete only the target ref. |
+| Co-located (woven or not) | Delete only the target ref; the sibling keeps every commit and nothing is rewritten, merge message included. A ref git refuses to delete fails the drop. |
 | Inner/stacked woven (tip inside another branch's section) | Delete only the ref; the outer branch keeps every commit and nothing is rewritten. Use the sibling-keeping messages with the outer branch as the sibling. |
 | Inner/stacked non-woven (tip on the first-parent line) | Follow the non-woven rule: its owned commits leave the integration line and the branches stacked on it are rewritten. |
 

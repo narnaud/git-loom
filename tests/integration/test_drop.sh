@@ -258,6 +258,94 @@ assert_branch_not_exists "g-coloc-a"           "drop_coloc_woven_a_gone"
 assert_branch_exists     "h-coloc-b"           "drop_coloc_woven_b_survives"
 assert_log_contains      "Coloc shared commit"  "drop_coloc_woven_commits_preserved"
 
+# Re-creating the merge would lose its message and the file added while merging.
+describe "drop co-located woven branch keeps its merge commit"
+setup_repo_with_remote
+create_feature_branch "g-keep-a"
+switch_to g-keep-a
+commit_file "Keep shared commit" "keep-shared.txt"
+switch_to integration
+git -C "$WORK" branch h-keep-b g-keep-a
+git -C "$WORK" merge -q --no-ff --no-commit g-keep-a
+write_file "merge-only.txt" "made in the merge"
+git -C "$WORK" add merge-only.txt
+git -C "$WORK" commit -q -m "Add login"
+head_before=$(head_hash)
+out=$(gl drop g-keep-a --yes)
+assert_exit_ok $? "drop_coloc_keep_merge_ok"
+assert_eq "$(head_hash)" "$head_before" "drop_coloc_keep_merge_same_commit"
+assert_file_content "merge-only.txt" "made in the merge" "drop_coloc_keep_merge_file"
+
+describe "drop of a co-located branch keeps the merge naming the label"
+setup_repo_with_remote
+create_feature_branch "g-kept-a"
+switch_to g-kept-a
+commit_file "A one" "a1.txt"
+switch_to integration
+git -C "$WORK" merge -q --no-ff -m "Merge branch 'g-kept-a'" -m "Merge body line." g-kept-a
+commit_file "Loose on integration" "loose.txt"
+git -C "$WORK" branch h-extra-b g-kept-a
+merge_before=$(git -C "$WORK" rev-parse HEAD~1)
+out=$(gl drop h-extra-b --yes)
+assert_exit_ok $? "drop_coloc_keep_body_ok"
+assert_eq "$(git -C "$WORK" rev-parse HEAD~1)" "$merge_before" "drop_coloc_keep_body_same_commit"
+assert_eq "$(git -C "$WORK" log -1 --format=%b HEAD~1)" "Merge body line." "drop_coloc_keep_body_text"
+
+# A rebase would move g-fork-b off the integration merge it was forked from.
+describe "drop of a co-located branch forked from integration rewrites nothing"
+setup_repo_with_remote
+create_feature_branch "g-fork-a"
+switch_to g-fork-a
+commit_file "Fork A" "fork-a.txt"
+switch_to integration
+weave_branch "g-fork-a"
+git -C "$WORK" checkout -q -b g-fork-b
+commit_file "Fork B" "fork-b.txt"
+switch_to integration
+git -C "$WORK" merge -q --no-ff --no-commit g-fork-b
+write_file "fork-merge.txt" "made in the merge"
+git -C "$WORK" add fork-merge.txt
+git -C "$WORK" commit -q -m "Merge g-fork-b, with an edit"
+git -C "$WORK" branch h-fork-c g-fork-b
+head_before=$(head_hash)
+fork_before=$(branch_oid g-fork-b)
+out=$(gl drop h-fork-c --yes)
+assert_exit_ok $? "drop_coloc_fork_ok"
+assert_eq "$(head_hash)" "$head_before" "drop_coloc_fork_same_head"
+assert_eq "$(branch_oid g-fork-b)" "$fork_before" "drop_coloc_fork_same_sibling"
+assert_file_content "fork-merge.txt" "made in the merge" "drop_coloc_fork_file"
+
+describe "drop of a co-located branch ignores a branch checked out elsewhere"
+setup_repo_with_remote
+create_feature_branch "g-busy-other"
+switch_to g-busy-other
+commit_file "Busy other" "busy-other.txt"
+switch_to integration
+weave_branch "g-busy-other"
+create_feature_branch "g-busy-a"
+switch_to g-busy-a
+commit_file "Busy A" "busy-a.txt"
+switch_to integration
+weave_branch "g-busy-a"
+git -C "$WORK" branch h-busy-b g-busy-a
+git -C "$WORK" worktree add -q "$TMPROOT/busy-other" g-busy-other
+out=$(gl drop g-busy-a --yes)
+assert_exit_ok $? "drop_coloc_busy_other_ok"
+assert_branch_not_exists "g-busy-a" "drop_coloc_busy_other_gone"
+
+describe "drop of a co-located branch checked out elsewhere fails"
+setup_repo_with_remote
+create_feature_branch "g-out-a"
+switch_to g-out-a
+commit_file "Out A" "out-a.txt"
+switch_to integration
+weave_branch "g-out-a"
+git -C "$WORK" branch h-out-b g-out-a
+git -C "$WORK" worktree add -q "$TMPROOT/out-a" g-out-a
+gl_capture drop g-out-a --yes
+assert_exit_fail "$CODE" "drop_coloc_checked_out_fails"
+assert_branch_exists "g-out-a" "drop_coloc_checked_out_kept"
+
 describe "drop co-located non-woven branch only deletes ref"
 setup_repo_with_remote
 create_feature_branch "g-coloc-nw-a"
