@@ -1,5 +1,62 @@
 # Changelog
 
+## [1.4.0](https://github.com/narnaud/git-loom/compare/v1.3.0...v1.4.0) (2026-12-12)
+
+
+### Features ✨
+
+* **gui:** pick the layout of the window with --layout ([e1d33ba](https://github.com/narnaud/git-loom/commit/e1d33ba6582d814fbce67245cc4922e680f3a953))
+* **gui:** stack the hunk picker ([b5106b3](https://github.com/narnaud/git-loom/commit/b5106b387ebf344da2899788b9d1ffe4496de814))
+* **gui:** stack the panes of the window on Ctrl-L ([25daabb](https://github.com/narnaud/git-loom/commit/25daabba02402ed46a9efd51426ea3dd2bb864fa))
+* **tui:** stack the panes of the hunk selector ([de0a60a](https://github.com/narnaud/git-loom/commit/de0a60a780fc96bbd17c3f8ed33948f9bd0fa282))
+* **tui:** stack the panes of the tree view ([ec4f5e0](https://github.com/narnaud/git-loom/commit/ec4f5e053808c182282d29c8fc18c281f7252444))
+
+
+### Bug Fixes 🐞
+
+* **push:** count only the PRs a stack extension adds ([01118f5](https://github.com/narnaud/git-loom/commit/01118f5a7a2697fa068ec8607e0b4b57a128a73e))
+* **tui:** keep the layout a failed hunk selector left ([2d30956](https://github.com/narnaud/git-loom/commit/2d309566a00b181ca01f17d6982c547d949d03f7))
+* **tui:** line an untracked file's path up with the others ([f2aff4e](https://github.com/narnaud/git-loom/commit/f2aff4e171395e2860944f63004466eeb9a0963d))
+
+
+### Performance Improvements ⚡
+
+* **weave:** spawn git three times less per weave rebase ([0012904](https://github.com/narnaud/git-loom/commit/001290480fe5abfdc450fa47024bc54943b90e00))
+
+
+### Documentation
+
+* shorten the layout sections of the specs ([88523d7](https://github.com/narnaud/git-loom/commit/88523d7af365115744c2f6272851cce4fd9ce4cc))
+* **spec:** settle the layout across selectors and divider sizes ([0c87a68](https://github.com/narnaud/git-loom/commit/0c87a68ce13687e90970e5787aaaff37680c12dc))
+* **spec:** stacked pane layout for loom tui and git-loom-gui ([5f6aafe](https://github.com/narnaud/git-loom/commit/5f6aafe10d9cb3d77ab938e145dfa79b6815cd35))
+* **spec:** the stacked arrangement of the GUI panes (design A) ([8d56ce7](https://github.com/narnaud/git-loom/commit/8d56ce7b8945ca004d0a4abef2320be82557e49c))
+* stacked pane layout ([cd52f29](https://github.com/narnaud/git-loom/commit/cd52f29f75ac66fb236c01af42a1e43df45047b2))
+* state each layout rule once and name the values of --layout ([728bab3](https://github.com/narnaud/git-loom/commit/728bab38d4b90a7129d272cbcf279ac6e70526a6))
+
+
+### Changes
+
+* **fold:** write fold's success texts once ([0bf52b7](https://github.com/narnaud/git-loom/commit/0bf52b7251dd7fbaaf8be44f0df5a65befc64a14))
+* **remote:** unit `RemoteType` with one value/name table ([5c2394a](https://github.com/narnaud/git-loom/commit/5c2394af6ce3485b50c3c2689adce823f7458c50))
+* small local dedups, one batch ([a2f67f0](https://github.com/narnaud/git-loom/commit/a2f67f05dbd692c1f07566cff33b2b2702ba5c51))
+* **staging:** build a picker's placeholder entry in one place ([2ee306b](https://github.com/narnaud/git-loom/commit/2ee306b2fac77930959399bd3c1e6616ad809bc3))
+* **weave:** find a commit through `locate` alone ([c5ef783](https://github.com/narnaud/git-loom/commit/c5ef783563428c01c40ab0223db838884fd0d8b9))
+
+
+### Tests
+
+* **integration:** expect fish's completions in alphabetical order ([73a098a](https://github.com/narnaud/git-loom/commit/73a098a770785556cd47b506a9d346bbfbc94b9c))
+* **integration:** follow the suite conventions in test_layout.sh ([bc20836](https://github.com/narnaud/git-loom/commit/bc20836a808ed4c1c4c43945fa5dd379abb953b7))
+* pin the layout keys so a global config changes no test ([2da06d4](https://github.com/narnaud/git-loom/commit/2da06d40047ad2106f2bf14ae7af4ec8a8b7b24b))
+* stop corrupting the config under an open repository ([9c54298](https://github.com/narnaud/git-loom/commit/9c54298c38f50eccd3bb3e370be33fd37e370de3))
+
+
+### Other
+
+* **deps:** bump anyhow from 1.0.104 to 1.0.105 ([7698e64](https://github.com/narnaud/git-loom/commit/7698e641dc2bd89f26a7f64632ad291c41fccbb3))
+* **deps:** bump serde_json from 1.0.154 to 1.0.157 ([a7f881c](https://github.com/narnaud/git-loom/commit/a7f881c8bf072beeb54a2a8f27ee52e5b8007a37))
+* **deps:** lock bindgen to syn 3 and prettyplease 0.3 ([3a95193](https://github.com/narnaud/git-loom/commit/3a95193059869fc53b2057d71a420c8517630a03))
+
 ## [1.3.0](https://github.com/narnaud/git-loom/compare/v1.2.0...v1.3.0) (2026-12-02)
 
 
