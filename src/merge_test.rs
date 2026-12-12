@@ -1316,3 +1316,127 @@ fn merge_refuses_a_file_removed_from_the_index_but_kept_on_disk() {
     assert_eq!(test_repo.status_porcelain(), status);
     assert_eq!(test_repo.read_file("foo.txt"), "my local edits\n");
 }
+
+// ── pull requests ────────────────────────────────────────────────────────
+
+/// A commit on origin/main writing `file`, pushed to `dst` on the remote and
+/// left under no local ref.
+fn push_to_remote(test_repo: &TestRepo, dst: &str, file: &str) -> git2::Oid {
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("scratch", &base.to_string());
+    test_repo.switch_branch("scratch");
+    let tip = test_repo.commit(file, file);
+    test_repo.switch_branch("integration");
+    test_repo.delete_branch("scratch");
+    let workdir = test_repo.workdir();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", &format!("{tip}:{dst}")]).unwrap();
+    tip
+}
+
+/// `loom merge --pr <number>`, `origin` taken for GitHub.
+fn merge_pr(test_repo: &TestRepo, number: u64) -> anyhow::Result<()> {
+    test_repo.set_config("loom.remoteType", "github");
+    test_repo.in_dir(|| super::run_pull_request(number))
+}
+
+fn is_woven(test_repo: &TestRepo, branch: &str) -> bool {
+    let info = repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
+    info.branches.iter().any(|b| b.name == branch)
+}
+
+#[test]
+fn a_pull_request_merges_through_pr_n_tracking_nothing() {
+    let test_repo = TestRepo::new_with_remote();
+    let tip = push_to_remote(&test_repo, "refs/pull/7/head", "p.txt");
+
+    merge_pr(&test_repo, 7).unwrap();
+
+    assert!(is_woven(&test_repo, "pr/7"));
+    assert_eq!(test_repo.get_branch_target("pr/7"), tip);
+    let local = test_repo
+        .repo
+        .find_branch("pr/7", git2::BranchType::Local)
+        .unwrap();
+    assert!(local.upstream().is_err());
+}
+
+#[test]
+fn a_pull_request_head_already_holds_is_refused_untouched() {
+    let test_repo = TestRepo::new_with_remote();
+    let held = test_repo.find_remote_branch_target("origin/main");
+    let workdir = test_repo.workdir();
+    let dst = format!("{held}:refs/pull/3/head");
+    crate::git::run_git(&workdir, &["push", "-q", "origin", &dst]).unwrap();
+    let head = test_repo.head_oid();
+
+    let err = merge_pr(&test_repo, 3).unwrap_err().to_string();
+
+    assert!(
+        err.contains("already woven into the integration branch"),
+        "{err}"
+    );
+    assert!(!test_repo.branch_exists("pr/3"));
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+#[test]
+fn a_pull_request_whose_pr_n_exists_is_refused() {
+    let test_repo = TestRepo::new_with_remote();
+    test_repo.create_branch("pr/7");
+    let head = test_repo.head_oid();
+
+    let err = merge_pr(&test_repo, 7).unwrap_err().to_string();
+
+    assert!(err.contains("`pr/7` already exists"), "{err}");
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+#[test]
+fn aborting_a_paused_pull_request_merge_keeps_pr_n() {
+    let test_repo = TestRepo::new_with_remote();
+    push_to_remote(&test_repo, "refs/pull/7/head", "shared.txt");
+    test_repo.write_file("shared.txt", "integration");
+    test_repo.stage_files(&["shared.txt"]);
+    test_repo.commit_staged("Integration change");
+    let head = test_repo.head_oid();
+
+    merge_pr(&test_repo, 7).unwrap();
+    assert!(crate::git::merge_is_in_progress(test_repo.repo.path()));
+
+    crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(test_repo.branch_exists("pr/7"));
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+/// The pull request of a branch another worktree wove under its own name.
+#[test]
+fn a_pull_request_woven_in_another_worktree_is_refused() {
+    let (test_repo, _path) = woven_in_other_worktree();
+    let tip = test_repo.get_branch_target("feature-a");
+    let workdir = test_repo.workdir();
+    let dst = format!("{tip}:refs/pull/7/head");
+    crate::git::run_git(&workdir, &["push", "-q", "origin", &dst]).unwrap();
+    let head = test_repo.head_oid();
+
+    let err = merge_pr(&test_repo, 7).unwrap_err().to_string();
+
+    assert!(
+        err.contains("already woven into `integration-foo`"),
+        "{err}"
+    );
+    assert!(!test_repo.branch_exists("pr/7"));
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+#[test]
+fn a_pull_request_needs_a_github_integration_remote() {
+    let test_repo = TestRepo::new_with_remote();
+
+    let err = test_repo
+        .in_dir(|| super::run_pull_request(7))
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("on GitHub"), "{err}");
+}
