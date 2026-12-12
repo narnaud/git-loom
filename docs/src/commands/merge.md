@@ -8,6 +8,7 @@ To take a branch back out, use [`unmerge`](unmerge.md). To create a new branch, 
 
 ```
 git loom merge [<branch>] [--all]
+git loom merge --pr <number>
 ```
 
 ### Arguments
@@ -21,6 +22,7 @@ git loom merge [<branch>] [--all]
 | Option | Description |
 |--------|-------------|
 | `-a, --all` | Also list remote branches that have no local branch |
+| `--pr <number>` | Merge a GitHub pull request instead of a branch |
 
 ## What It Does
 
@@ -29,6 +31,12 @@ Merges the branch so it gets its own section in `git loom status`. Merging a rem
 A branch can be woven into only one integration branch at a time. `merge` refuses a branch already woven here or into another [worktree](worktree.md)'s integration branch, as well as a branch with nothing to merge. It also refuses while the working tree has unresolved conflicts, a staged submodule change, or a file removed from the index with `git rm --cached` but kept on disk, and when the branch deletes a file you changed or changes one you deleted, since your change could not be put back over it.
 
 The merge is one transaction: your staged and unstaged changes are set aside, the branch is merged, then your changes are put back on top — staged ones staged again where possible.
+
+### Pull requests
+
+`--pr` merges a pull request of the GitHub remote the integration branch tracks. It fetches the pull request's `refs/pull/<number>/head` into a local `pr/<number>`, which tracks nothing: `loom update` leaves it as fetched, and `loom push` would publish it as a new branch of your own. From there `pr/<number>` is a branch like any other: when you are done with it, `git loom drop pr/<number>` takes it out and deletes it. To test a newer version of the pull request, drop it and merge the pull request again.
+
+It needs no `gh`, and takes a closed pull request too. It refuses a pull request whose `pr/<number>` already exists (merge that branch by its name), and one the integration branch already holds. A pull request stacked on another brings that other's commits too.
 
 ## Examples
 
@@ -46,6 +54,14 @@ git loom merge --all
 # ? Select branch to merge ›
 #   feature-auth
 #   origin/feature-logging
+```
+
+### Merge a pull request
+
+```bash
+git loom merge --pr 42
+# ✓ Fetched pull request #42
+# ✓ Merged `pr/42` into integration branch
 ```
 
 ## Conflicts

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -6,6 +6,7 @@ use git2::{BranchType, Oid, Repository};
 use serde::{Deserialize, Serialize};
 
 use crate::core::msg;
+use crate::core::remote::{self, RemoteType};
 use crate::core::repo;
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
 use crate::git::{self, MergeOutcome};
@@ -24,6 +25,21 @@ struct MergeContext {
 /// not currently woven. With `--all`, also shows remote branches without a
 /// local counterpart.
 pub fn run(branch: Option<String>, all: bool) -> Result<()> {
+    merge(branch, all, false)
+}
+
+/// Merge GitHub pull request `number`, as the `pr/<number>` its head is
+/// fetched into: a local branch like any other from there on.
+pub fn run_pull_request(number: u64) -> Result<()> {
+    let repo = repo::open_repo()?;
+    let workdir = repo::require_workdir(&repo, "merge")?;
+    let local = fetch_pull_request(&repo, workdir, number)?;
+    merge(Some(local), false, true)
+}
+
+/// [`run`]. `fetched`: `branch` was fetched for this merge, and is deleted
+/// when the branch rules refuse it.
+fn merge(branch: Option<String>, all: bool, fetched: bool) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "merge")?;
     let git_dir = repo.path().to_path_buf();
@@ -45,7 +61,13 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
 
     let merged = merged_into_head(workdir)?;
     let branch_name = match branch {
-        Some(name) => resolve_non_woven_branch(&repo, &info, &others, &merged, &name)?,
+        Some(name) => {
+            resolve_non_woven_branch(&repo, &info, &others, &merged, &name).inspect_err(|_| {
+                if fetched {
+                    discard_created(workdir, &name);
+                }
+            })?
+        }
         None => pick_branch(&repo, &info, &others, &merged, all)?,
     };
     refuse_unreplayable(workdir, &branch_name)?;
@@ -590,6 +612,45 @@ fn pick_branch(
         ],
         "re-run with: loom merge <branch>",
     )
+}
+
+// ── pull requests ────────────────────────────────────────────────────────
+
+/// Fetch GitHub pull request `number`'s head, which GitHub serves as
+/// `refs/pull/<n>/head`, into a new local `pr/<number>` tracking nothing, and
+/// name it; refused when that branch exists, as the fetch would move it.
+fn fetch_pull_request(repo: &Repository, workdir: &Path, number: u64) -> Result<String> {
+    let info = repo::gather_commit_graph(repo)?;
+    let remote = remote::integration_remote(repo, &info.upstream.remote)
+        .ok()
+        .filter(|remote| remote::detect_remote_type(repo, remote) == RemoteType::GitHub)
+        .ok_or_else(|| anyhow!("`--pr` needs an integration remote on GitHub"))?;
+    let local = format!("pr/{number}");
+    if repo.find_branch(&local, BranchType::Local).is_ok() {
+        bail!(
+            "`{local}` already exists\n\
+             Merge it with `loom merge {local}`, or delete it to fetch pull request #{number} again"
+        );
+    }
+    let refspec = format!("refs/pull/{number}/head:refs/heads/{local}");
+    let spinner = msg::spinner();
+    spinner.start(&format!("Fetching pull request #{number}..."));
+    let args = ["fetch", "--no-progress", "--no-tags", &remote, &refspec];
+    if let Err(e) = git::run_git(workdir, &args) {
+        spinner.error("Fetch failed");
+        // Under the TUI git may not prompt (Spec 020).
+        let hint = if crate::core::ui::active() {
+            "\nIf the remote needs credentials, run `loom merge` in a terminal, \
+             or set up a credential helper or ssh-agent"
+        } else {
+            ""
+        };
+        return Err(e.context(format!(
+            "Could not fetch pull request #{number} from `{remote}`{hint}"
+        )));
+    }
+    spinner.stop(&format!("Fetched pull request #{number}"));
+    Ok(local)
 }
 
 #[cfg(test)]

@@ -361,6 +361,10 @@ enum Command {
         /// Also show remote branches without a local counterpart
         #[arg(short = 'a', long = "all")]
         all: bool,
+
+        /// Merge a GitHub pull request, fetched into a local `pr/<NUMBER>`
+        #[arg(long, value_name = "NUMBER", conflicts_with_all = ["all", "branch"])]
+        pr: Option<u64>,
     },
 
     /// Remove a branch from the integration branch (keeps the branch ref)
@@ -657,7 +661,10 @@ pub fn run() -> ! {
             ),
         }),
         Some(Command::Branch { name, on, .. }) => branch::run(name, on),
-        Some(Command::Merge { branch, all }) => merge::run(branch, all),
+        Some(Command::Merge {
+            pr: Some(number), ..
+        }) => merge::run_pull_request(number),
+        Some(Command::Merge { branch, all, .. }) => merge::run(branch, all),
         Some(Command::Unmerge { branch }) => unmerge::run(branch),
         Some(Command::Reword {
             target,
