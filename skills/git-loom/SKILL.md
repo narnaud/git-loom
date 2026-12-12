@@ -1,6 +1,6 @@
 ---
 name: git-loom
-description: Use git-loom (loom) instead of raw git in repositories managed by git-loom. Applies whenever staging, committing, amending, splitting, reorganizing, dropping, updating, or pushing changes in a repo where `git loom status` succeeds.
+description: Use git-loom (loom) instead of raw git in repositories managed by git-loom. Applies whenever staging, committing, amending, folding, splitting, rewording, reorganizing, reviewing, dropping, updating, or pushing changes in a repo where `git loom status` succeeds, and whenever the user names a commit, branch, or file by a loom short ID (a commit by three or more letters alternating consonant and vowel, such as `wir`, `pop` or `sunad`; a branch or file by two letters, such as `gh` or `fa`).
 ---
 
 # Working with git-loom
@@ -56,7 +56,8 @@ Rules:
 Every entity in `graph` carries the `id` to pass back: `zz` = all local changes
 (`local_changes.id`); two letters such as `fa` = branch or file; `pop` or `3ac`
 = commit; `pop:0` = the first file of commit `pop` (with `status -f`, ids count
-from 0). A commit's `id` is persistent when spelled from its Change-Id (letters;
+from 0). A bare token like `wir` or `gh` in the user's request is such an ID:
+find it in `graph`. A commit's `id` is persistent when spelled from its Change-Id (letters;
 longer prefixes work) and changes on every rewrite when it is a hash prefix.
 Neither its shape (`a`–`f` are letters too) nor `change_id` alone (twins sharing
 one get hash IDs) tells which: use the `id` as reported, and after a rewrite
