@@ -48,7 +48,7 @@ fn serialize_single_branch_section() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1"), make_commit(OID_A2, "A2")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -86,13 +86,13 @@ fn serialize_two_branch_sections() {
 
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_A1, "A1")],
                 label: "feature-a".to_string(),
                 branch_names: vec!["feature-a".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "feature-b".to_string(),
                 branch_names: vec!["feature-b".to_string()],
@@ -125,7 +125,7 @@ fn serialize_new_merge_without_oid() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -147,7 +147,7 @@ fn serialize_colocated_branches() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
@@ -205,7 +205,7 @@ fn drop_commit_from_branch_section() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1"), make_commit(OID_A2, "A2")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -230,7 +230,7 @@ fn drop_last_commit_removes_section_and_merge() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -266,7 +266,7 @@ fn drop_last_commit_detached_leaves_section_refs_out() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "twin".to_string()],
@@ -294,13 +294,13 @@ fn drop_last_commit_of_stacked_section_parks_at_parent_tip() {
         base_oid: oid(BASE),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_A1, "A1")],
                 label: "feature-a".to_string(),
                 branch_names: vec!["feature-a".to_string()],
             },
             BranchSection {
-                reset_target: "feature-a".to_string(),
+                reset_target: ResetTarget::Section("feature-a".to_string()),
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "feature-b".to_string(),
                 branch_names: vec!["feature-b".to_string()],
@@ -350,7 +350,7 @@ fn drop_unknown_commit_or_branch_is_refused() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -375,7 +375,7 @@ fn branch_drop_size_excludes_commits_the_integration_line_keeps() {
     let graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![
                 make_commit(OID_INT, "Int"),
                 make_commit(OID_A1, "A1"),
@@ -404,13 +404,13 @@ fn drop_branch_removes_section_and_merge() {
 
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_A1, "A1")],
                 label: "feature-a".to_string(),
                 branch_names: vec!["feature-a".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "feature-b".to_string(),
                 branch_names: vec!["feature-b".to_string()],
@@ -445,7 +445,7 @@ fn move_commit_to_branch() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -477,7 +477,7 @@ fn move_commit_leaves_inner_refs_behind() {
         base_oid: oid(BASE),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![
                     make_commit_with_refs(OID_A1, "A1", vec!["inner"]),
                     make_commit(OID_A2, "A2"),
@@ -486,7 +486,7 @@ fn move_commit_leaves_inner_refs_behind() {
                 branch_names: vec!["feature-a".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "feature-b".to_string(),
                 branch_names: vec!["feature-b".to_string()],
@@ -537,7 +537,7 @@ fn move_commit_already_the_inner_tip_is_a_no_op() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![
                 make_commit_with_refs(OID_A1, "A1", vec!["inner"]),
                 make_commit(OID_A2, "A2"),
@@ -565,7 +565,7 @@ fn move_commits_to_inner_branch_keeps_their_order() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![
                 make_commit_with_refs(OID_A1, "A1", vec!["inner"]),
                 make_commit(OID_A2, "A2"),
@@ -607,7 +607,7 @@ fn move_commit_to_inner_branch_inserts_after_its_tip() {
         base_oid: oid(BASE),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![
                     make_commit_with_refs(OID_A1, "A1", vec!["inner", "twin"]),
                     make_commit(OID_A2, "A2"),
@@ -616,7 +616,7 @@ fn move_commit_to_inner_branch_inserts_after_its_tip() {
                 branch_names: vec!["outer".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "other".to_string(),
                 branch_names: vec!["other".to_string()],
@@ -660,7 +660,7 @@ fn move_commit_to_inner_branch_from_the_same_section() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![
                 make_commit_with_refs(OID_A1, "A1", vec!["inner"]),
                 make_commit(OID_A2, "A2"),
@@ -700,13 +700,13 @@ fn move_commit_to_colocated_branch_splits_section() {
 
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_A1, "A1")],
                 label: "feature-a".to_string(),
                 branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1"), make_commit(OID_C1, "C1")],
                 label: "feature-c".to_string(),
                 branch_names: vec!["feature-c".to_string()],
@@ -741,7 +741,10 @@ fn move_commit_to_colocated_branch_splits_section() {
 
     // feature-b is stacked on feature-a with the moved commit
     assert_eq!(graph.branch_sections[1].label, "feature-b");
-    assert_eq!(graph.branch_sections[1].reset_target, "feature-a");
+    assert_eq!(
+        graph.branch_sections[1].reset_target,
+        ResetTarget::Section("feature-a".to_string())
+    );
     assert_eq!(graph.branch_sections[1].commits.len(), 1);
     assert_eq!(graph.branch_sections[1].commits[0].message, "C1");
     assert_eq!(
@@ -776,7 +779,7 @@ fn move_commit_to_colocated_branch_when_target_is_label() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
@@ -804,7 +807,10 @@ fn move_commit_to_colocated_branch_when_target_is_label() {
 
     // Stacked section for feature-a
     assert_eq!(graph.branch_sections[1].label, "feature-a");
-    assert_eq!(graph.branch_sections[1].reset_target, "feature-b");
+    assert_eq!(
+        graph.branch_sections[1].reset_target,
+        ResetTarget::Section("feature-b".to_string())
+    );
     assert_eq!(graph.branch_sections[1].commits.len(), 1);
     assert_eq!(graph.branch_sections[1].commits[0].message, "C1");
 
@@ -931,7 +937,7 @@ fn add_branch_section_and_merge() {
         "new-branch".to_string(),
         vec!["new-branch".to_string()],
         vec![make_commit(OID_B1, "N1")],
-        "onto".to_string(),
+        ResetTarget::Onto,
     );
 
     graph.add_merge("new-branch".to_string(), None, None);
@@ -947,7 +953,7 @@ fn reassign_branch_renames_section() {
         base_oid: oid(BASE),
 
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
@@ -1121,7 +1127,7 @@ fn drop_commit_transfers_update_refs_to_adjacent() {
     let mut graph = Weave {
         base_oid: oid("aaa"),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
             commits: vec![
@@ -1154,7 +1160,7 @@ fn drop_commit_drops_update_refs_when_first() {
     let mut graph = Weave {
         base_oid: oid("aaa"),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
             commits: vec![
@@ -1189,7 +1195,7 @@ fn drop_commit_detaches_update_refs_when_first() {
     let mut graph = Weave {
         base_oid: oid("aaa"),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
             commits: vec![
@@ -1220,13 +1226,13 @@ fn drop_commit_parks_inner_ref_at_parent_tip() {
         base_oid: oid("aaa"),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 label: "parent".to_string(),
                 branch_names: vec!["parent".to_string()],
                 commits: vec![make_commit("111", "P1")],
             },
             BranchSection {
-                reset_target: "parent".to_string(),
+                reset_target: ResetTarget::Section("parent".to_string()),
                 label: "child".to_string(),
                 branch_names: vec!["child".to_string()],
                 commits: vec![
@@ -1321,7 +1327,7 @@ fn drop_branch_preserves_colocated_update_refs_at_boundary() {
     let mut graph = Weave {
         base_oid: oid("aaa"),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             label: "feat3".to_string(),
             branch_names: vec!["feat3".to_string()],
             commits: vec![
@@ -1423,7 +1429,7 @@ fn weave_branch_merges_above_the_last_merge() {
     graph.weave_branch("feature-x");
 
     assert_eq!(line_labels(&graph), ["merge ra", "merge feature-x", "C3"]);
-    assert_eq!(graph.branch_sections[0].reset_target, "onto");
+    assert_eq!(graph.branch_sections[0].reset_target, ResetTarget::Onto);
 }
 
 /// C2 was built on C1, so hoisting the merge above `ra` would replay C2 on a
@@ -1491,7 +1497,7 @@ fn swap_commits_in_branch_section() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1"), make_commit(OID_A2, "A2")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -1515,13 +1521,13 @@ fn swap_commits_across_sections_errors() {
         base_oid: oid(BASE),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_A1, "A1")],
                 label: "feature-a".to_string(),
                 branch_names: vec!["feature-a".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "feature-b".to_string(),
                 branch_names: vec!["feature-b".to_string()],
@@ -1550,7 +1556,7 @@ fn swap_commits_across_section_and_integration_errors() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -1604,7 +1610,7 @@ fn swap_commits_on_integration_line_with_interleaved_merge() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -1681,7 +1687,7 @@ fn move_all_colocated_commits_keeps_reset_targets_valid() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1"), make_commit(OID_A2, "A2")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
@@ -1706,7 +1712,7 @@ fn move_all_colocated_commits_keeps_reset_targets_valid() {
 
     assert_eq!(graph.branch_sections.len(), 1);
     assert_eq!(graph.branch_sections[0].label, "feature-b");
-    assert_eq!(graph.branch_sections[0].reset_target, "onto");
+    assert_eq!(graph.branch_sections[0].reset_target, ResetTarget::Onto);
     assert_eq!(graph.branch_sections[0].commits.len(), 2);
     assert_eq!(graph.base_refs, vec!["feature-a".to_string()]);
 
@@ -1730,7 +1736,7 @@ fn move_sole_colocated_commit_parks_the_other_branch() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
@@ -1749,7 +1755,7 @@ fn move_sole_colocated_commit_parks_the_other_branch() {
 
     assert_eq!(graph.branch_sections.len(), 1);
     assert_eq!(graph.branch_sections[0].label, "feature-b");
-    assert_eq!(graph.branch_sections[0].reset_target, "onto");
+    assert_eq!(graph.branch_sections[0].reset_target, ResetTarget::Onto);
     assert_eq!(graph.base_refs, vec!["feature-a".to_string()]);
     assert_eq!(graph.integration_line.len(), 1);
     assert!(matches!(
@@ -1765,7 +1771,7 @@ fn two_sections() -> Weave {
         base_oid: oid(BASE),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![
                     make_commit_with_refs(OID_A1, "A1", vec!["inner", "twin"]),
                     make_commit(OID_A2, "A2"),
@@ -1774,7 +1780,7 @@ fn two_sections() -> Weave {
                 branch_names: vec!["feature-a".to_string()],
             },
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_B1, "B1")],
                 label: "feature-b".to_string(),
                 branch_names: vec!["feature-b".to_string()],
@@ -1828,7 +1834,7 @@ fn move_commit_above_within_section_reorders() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![
                 make_commit(OID_A1, "A1"),
                 make_commit(OID_A2, "A2"),
@@ -1903,7 +1909,7 @@ fn move_commit_above_section_tip_equals_move_to_branch() {
     let build = || Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -1935,13 +1941,13 @@ fn move_commit_above_leaves_refs_parked_on_the_anchor() {
         base_oid: oid(BASE),
         branch_sections: vec![
             BranchSection {
-                reset_target: "onto".to_string(),
+                reset_target: ResetTarget::Onto,
                 commits: vec![make_commit(OID_A1, "A1"), make_commit(OID_A2, "A2")],
                 label: "outer".to_string(),
                 branch_names: vec!["outer".to_string()],
             },
             BranchSection {
-                reset_target: "outer".to_string(),
+                reset_target: ResetTarget::Section("outer".to_string()),
                 commits: vec![make_commit(OID_B1, "S1")],
                 label: "stacked".to_string(),
                 branch_names: vec!["stacked".to_string()],
@@ -1974,7 +1980,7 @@ fn move_commits_relative_keeps_the_block_order() {
     let build = || Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1"), make_commit(OID_A2, "A2")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -2015,7 +2021,7 @@ fn move_commit_relative_onto_the_integration_line() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -2100,7 +2106,7 @@ fn move_commits_relative_rejects_a_block_already_in_place() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![
                 make_commit(OID_C1, "C1"),
                 make_commit(OID_C2, "C2"),
@@ -2137,7 +2143,7 @@ fn move_commit_above_across_a_merge_entry_is_not_in_place() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -2172,7 +2178,7 @@ fn move_commit_above_a_colocated_tip_advances_every_branch() {
     let build = || Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
@@ -2292,7 +2298,7 @@ fn replace_branch_commits_takes_the_remote_version() {
     let mut graph = Weave {
         base_oid: oid(BASE),
         branch_sections: vec![BranchSection {
-            reset_target: "onto".to_string(),
+            reset_target: ResetTarget::Onto,
             commits: vec![make_commit(OID_A1, "A1")],
             label: "feature-a".to_string(),
             branch_names: vec!["feature-a".to_string()],
@@ -2326,7 +2332,7 @@ fn replace_branch_commits_takes_the_remote_version() {
 #[test]
 fn replace_branch_commits_refuses_a_shared_section() {
     let section = |commits, branch_names| BranchSection {
-        reset_target: "onto".to_string(),
+        reset_target: ResetTarget::Onto,
         commits,
         label: "feature-a".to_string(),
         branch_names,
@@ -2360,4 +2366,71 @@ fn replace_branch_commits_refuses_a_shared_section() {
     );
     assert!(!graph.replace_branch_commits("feature-a", vec![make_commit(OID_B1, "B1")]));
     assert_eq!(graph.other_refs_in_section("missing"), None);
+}
+
+// ── The rebase base and section labels ──────────────────────────────────
+
+/// A section labelled `onto` never redefines the todo's base label, which
+/// every later `reset onto` resets to.
+#[test]
+fn an_own_branch_named_onto_keeps_the_base_label() {
+    use crate::core::test_helpers::TestRepo;
+
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let onto_tip = test_repo.branch_with_commits("onto", base, &["O1"]);
+    test_repo.branch_with_commits("other", base, &["X1"]);
+    test_repo.merge_no_ff("onto");
+    test_repo.merge_no_ff("other");
+
+    let graph = Weave::from_repo(&test_repo.repo).unwrap();
+    let todo = graph.to_todo();
+
+    assert_eq!(todo.matches("label onto\n").count(), 1, "{todo}");
+    assert!(todo.contains("update-ref refs/heads/onto"), "{todo}");
+    run_rebase(&test_repo.workdir(), Some(&base.to_string()), &todo).unwrap();
+    let head = test_repo.head_oid();
+    assert!(!repo::is_on_first_parent_line(&test_repo.repo, head, base, onto_tip).unwrap());
+    assert_eq!(test_repo.get_branch_target("onto"), onto_tip);
+    let other = test_repo.find_commit(test_repo.get_branch_target("other"));
+    assert_eq!(other.parent_id(0).unwrap(), base);
+}
+
+/// A section stacked on one labelled `onto` resets to that section's todo
+/// label, not to the base.
+#[test]
+fn a_section_stacked_on_onto_resets_to_its_todo_label() {
+    let graph = Weave {
+        base_oid: oid(BASE),
+        branch_sections: vec![
+            BranchSection {
+                reset_target: ResetTarget::Onto,
+                commits: vec![make_commit(OID_A1, "A1")],
+                label: "onto".to_string(),
+                branch_names: vec!["onto".to_string()],
+            },
+            BranchSection {
+                reset_target: ResetTarget::Section("onto".to_string()),
+                commits: vec![make_commit(OID_B1, "B1")],
+                label: "top".to_string(),
+                branch_names: vec!["top".to_string()],
+            },
+        ],
+        integration_line: vec![IntegrationEntry::Merge {
+            original_oid: None,
+            label: "top".to_string(),
+        }],
+        base_refs: vec![],
+    };
+
+    let todo = graph.to_todo();
+
+    assert!(
+        todo.contains("label onto-2\nupdate-ref refs/heads/onto\n"),
+        "{todo}"
+    );
+    assert!(
+        todo.contains(&format!("reset onto-2\npick {}", oid(OID_B1))),
+        "{todo}"
+    );
 }
