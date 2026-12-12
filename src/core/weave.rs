@@ -1114,44 +1114,6 @@ impl Weave {
         self.add_merge(branch_name.to_string(), None, None);
     }
 
-    /// Reassign a branch section from one branch name to another, renaming its
-    /// label and merge line. Returns false if no section matches `drop_branch`.
-    #[must_use]
-    pub fn reassign_branch(&mut self, drop_branch: &str, keep_branch: &str) -> bool {
-        let Some(idx) = self.section_index(drop_branch) else {
-            return false;
-        };
-        let section = &mut self.branch_sections[idx];
-
-        let old_label = section.label.clone();
-
-        if section.label == drop_branch {
-            section.label = keep_branch.to_string();
-        }
-
-        section.branch_names.retain(|n| n != drop_branch);
-
-        if !section.branch_names.contains(&keep_branch.to_string()) {
-            section.branch_names.push(keep_branch.to_string());
-        }
-
-        // Update the merge entry label and clear original_oid so the
-        // rebase generates a fresh merge message with the new branch name.
-        let new_label = section.label.clone();
-        for entry in &mut self.integration_line {
-            if let IntegrationEntry::Merge {
-                label,
-                original_oid,
-            } = entry
-                && *label == old_label
-            {
-                *label = new_label.clone();
-                *original_oid = None;
-            }
-        }
-        true
-    }
-
     /// Swap two commits in the same container: one branch section, or both on the
     /// integration line. Errors otherwise, or if either commit is missing.
     pub fn swap_commits(&mut self, oid_a: Oid, oid_b: Oid) -> Result<()> {

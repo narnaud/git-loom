@@ -52,7 +52,6 @@ Mutations MUST remain repository-free until serialization/execution.
 | Edit commit | Mark it `Edit`. |
 | Add branch section / merge | Add corresponding topology, including an empty/new branch. |
 | Weave branch | Move non-woven integration commits to a new section and add its merge before the first remaining pick (all were built on the target), after every merge entry otherwise. |
-| Reassign branch | Transfer a co-located woven section to a surviving branch. |
 | Replace branch commits | Replace a section's commits with others (its remote version, Spec 010); refused for a section carrying any other ref, co-located or inner, which the new commits could not place. |
 
 ### Move commit
@@ -87,7 +86,7 @@ A pause MUST still be verified before anything is rewritten: the commit git reco
 | --- | --- |
 | branch (Spec 005) | weave branch |
 | commit (Spec 006) | add section/merge; move commit |
-| drop (Spec 008) | drop commit/branch; reassign branch |
+| drop (Spec 008) | drop commit/branch |
 | fold (Spec 007) | fixup/move/edit; add section/merge |
 | reword (Spec 003), split (Spec 013) | edit commit |
 | swap (Spec 015) | reorder commits/branch sections |
