@@ -8,6 +8,7 @@ To take a branch back out, use [`unmerge`](unmerge.md). To create a new branch, 
 
 ```
 git loom merge [<branch>] [--all]
+git loom merge --pr [<number>]
 ```
 
 ### Arguments
@@ -15,12 +16,14 @@ git loom merge [<branch>] [--all]
 | Argument | Description |
 |----------|-------------|
 | `<branch>` | A local branch, or a remote one such as `origin/feature-x`. A picker opens if omitted. |
+| `<number>` | With `--pr`, a GitHub pull request number. A picker of the open ones opens if omitted. |
 
 ### Options
 
 | Option | Description |
 |--------|-------------|
 | `-a, --all` | Also list remote branches that have no local branch |
+| `--pr` | Merge a GitHub pull request instead of a branch |
 
 ## What It Does
 
@@ -29,6 +32,15 @@ Merges the branch so it gets its own section in `git loom status`. Merging a rem
 A branch can be woven into only one integration branch at a time. `merge` refuses a branch already woven here or into another [worktree](worktree.md)'s integration branch, as well as a branch with nothing to merge. It also refuses while the working tree has unresolved conflicts, a staged submodule change, or a file removed from the index with `git rm --cached` but kept on disk, and when the branch deletes a file you changed or changes one you deleted, since your change could not be put back over it.
 
 The merge is one transaction: your staged and unstaged changes are set aside, the branch is merged, then your changes are put back on top — staged ones staged again where possible.
+
+### Pull requests
+
+`--pr` merges a pull request of the GitHub remote the integration branch tracks, through [`gh`](https://cli.github.com), which must be installed and logged in. Merging one fetches it first:
+
+- A pull request from a branch on one of your remotes (the repository itself, or a fork you added as a remote) is merged as that remote branch: through a local branch of the same name tracking it. A local branch of that name tracking something else is not taken for it: the pull request then goes the other way.
+- Any other is fetched from GitHub's `refs/pull/<number>/head` into a local `pr/<number>`, which tracks nothing: `loom push` would publish it as a new branch of your own.
+
+`--pr` refuses, and its picker leaves out, a pull request whose local branch already exists (merge that branch by its name), one from the integration branch's own upstream, and one the integration branch already holds. Pull requests against any base are listed: merging one stacked on another brings that other's commits too.
 
 ## Examples
 
@@ -46,6 +58,18 @@ git loom merge --all
 # ? Select branch to merge ›
 #   feature-auth
 #   origin/feature-logging
+```
+
+### Merge a pull request
+
+```bash
+git loom merge --pr
+# ? Select pull request to merge ›
+#   #42 Add OAuth login (alice:oauth)
+#   #40 Fix the parser (owner:parser-fix)
+git loom merge --pr 42
+# ✓ Fetched pull request #42
+# ✓ Merged `pr/42` into integration branch
 ```
 
 ## Conflicts

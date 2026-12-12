@@ -65,7 +65,7 @@ local branch_matcher = clink.argmatcher()
     :addflags("--on", "--help", "-h")
 
 local merge_matcher = clink.argmatcher()
-    :addflags("-a", "--all", "--help", "-h")
+    :addflags("-a", "--all", "--pr", "--help", "-h")
 
 local worktree_matcher = clink.argmatcher()
     :addarg(

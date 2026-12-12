@@ -584,3 +584,36 @@ fn github_tokens_owner_then_active_first() {
 fn github_tokens_bad_json_is_empty() {
     assert!(super::github_tokens("not json", "me").is_empty());
 }
+
+// ── pull request tests ───────────────────────────────────────────────────
+
+#[test]
+fn parse_pull_requests_reads_the_head_and_its_repository() {
+    let json = r#"[
+        {"number":12,"title":"Add the parser","headRefName":"parser","headRefOid":"abc",
+         "headRepository":{"id":"R1","name":"proj"},"headRepositoryOwner":{"id":"U1","login":"alice"}},
+        {"number":9,"title":"Fork gone","headRefName":"fix","headRefOid":"def",
+         "headRepository":null,"headRepositoryOwner":null},
+        {"number":"bad"}]"#;
+    assert_eq!(
+        super::parse_pull_requests(json),
+        Some(vec![
+            super::PullRequest {
+                number: 12,
+                title: "Add the parser".to_string(),
+                head_branch: "parser".to_string(),
+                head_oid: "abc".to_string(),
+                head_repo: Some("alice/proj".to_string()),
+            },
+            super::PullRequest {
+                number: 9,
+                title: "Fork gone".to_string(),
+                head_branch: "fix".to_string(),
+                head_oid: "def".to_string(),
+                head_repo: None,
+            },
+        ])
+    );
+    assert_eq!(super::parse_pull_requests("[]"), Some(Vec::new()));
+    assert_eq!(super::parse_pull_requests("not json"), None);
+}

@@ -37,6 +37,6 @@ cargo install --path .
 ## Requirements
 
 - **Git 2.43 or later.**
-- **Optional:** the [`gh`](https://cli.github.com) (2.81 or later) or [`az`](https://learn.microsoft.com/en-us/cli/azure/) CLI, for `git loom push` to create pull requests on GitHub or Azure DevOps.
+- **Optional:** the [`gh`](https://cli.github.com) (2.81 or later) or [`az`](https://learn.microsoft.com/en-us/cli/azure/) CLI, for `git loom push` to create pull requests on GitHub or Azure DevOps, and `gh` for `git loom merge --pr` to merge GitHub pull requests.
 
 Once installed, the binary answers to `git loom` as well as `git-loom`.

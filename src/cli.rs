@@ -354,12 +354,17 @@ enum Command {
 
     /// Merge an existing branch into the integration branch
     Merge {
-        /// Branch name (if not provided, shows interactive picker)
+        /// Branch name, or with `--pr` a pull request number (if not provided,
+        /// shows interactive picker)
         branch: Option<String>,
 
         /// Also show remote branches without a local counterpart
         #[arg(short = 'a', long = "all")]
         all: bool,
+
+        /// Merge a GitHub pull request; the picker lists the open ones
+        #[arg(long, conflicts_with = "all")]
+        pr: bool,
     },
 
     /// Remove a branch from the integration branch (keeps the branch ref)
@@ -658,7 +663,7 @@ pub fn run() -> ! {
             ),
         }),
         Some(Command::Branch { name, on, .. }) => branch::run(name, on),
-        Some(Command::Merge { branch, all }) => merge::run(branch, all),
+        Some(Command::Merge { branch, all, pr }) => merge::run(branch, all, pr),
         Some(Command::Unmerge { branch }) => unmerge::run(branch),
         Some(Command::Reword {
             target,
