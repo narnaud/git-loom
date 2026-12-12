@@ -69,7 +69,7 @@ git config loom.tuiShowDiffPane false
 
 ### `loom.tuiLayout`
 
-`git loom tui` puts its panes `side-by-side` or `stacked`, one below the other, as this says. It is the last layout the TUI saved: `Ctrl-L` switches the layout and writes the new value to the repository's config. `git loom tui --layout <LAYOUT>`, with `side-by-side` or `stacked`, overrides it for one run and writes nothing. An unset or unreadable value means `side-by-side`.
+`git loom tui` puts its panes `side-by-side` or `stacked`, one below the other, as this says. It is the last layout the TUI saved: `Ctrl-L` switches the layout and writes the new value to the repository's config. [`--layout`](commands/tui.md#options) overrides it for one run. Unset or any other value means `side-by-side`.
 
 ```bash
 git config loom.tuiLayout stacked

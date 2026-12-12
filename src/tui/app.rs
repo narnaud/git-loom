@@ -327,8 +327,7 @@ const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦
 
 /// Run the interactive status TUI.
 ///
-/// `layout` is the `--layout` flag; it overrides `loom.tuiLayout` for this run
-/// and is never saved.
+/// `layout` is the `--layout` flag (Spec 020).
 pub fn run(theme: graph::Theme, layout: Option<PaneLayout>) -> Result<()> {
     // Backstop for agent mode — the primary guard rejects `tui` at dispatch
     // time, but any future call path must not open a full-screen TUI either.
@@ -384,7 +383,6 @@ pub fn run(theme: graph::Theme, layout: Option<PaneLayout>) -> Result<()> {
     Ok(())
 }
 
-/// The flag if given, else `loom.tuiLayout`, else side by side.
 fn start_layout(flag: Option<PaneLayout>, repo: &git2::Repository) -> PaneLayout {
     flag.unwrap_or_else(|| crate::core::repo::tui_layout(repo))
 }

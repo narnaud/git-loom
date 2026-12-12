@@ -5,14 +5,14 @@ An interactive, full-screen status: the branch tree on the left, the diff of the
 ## Usage
 
 ```
-git loom tui [--layout stacked|side-by-side]
+git loom tui [--layout side-by-side|stacked]
 ```
 
 ### Options
 
 | Option | Effect |
 |--------|--------|
-| `--layout <LAYOUT>` | `stacked` or `side-by-side`, for this run only. It overrides [`loom.tuiLayout`](../configuration.md#loomtuilayout) and never writes it. |
+| `--layout <LAYOUT>` | `side-by-side` or `stacked`, for this run only. It overrides [`loom.tuiLayout`](../configuration.md#loomtuilayout) and never writes it. |
 
 The global `--theme` and `--no-color` options apply.
 
