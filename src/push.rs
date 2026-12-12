@@ -16,8 +16,8 @@ use crate::core::msg;
 use crate::core::process;
 use crate::core::push_json::{PrReport, PrState, PushReport};
 use crate::core::remote::{
-    Gh, RemoteType, extract_gh_repo, integration_remote, on_github_com, resolve_push_remote,
-    resolve_remote_type, run_gh,
+    GH_INSTALL_URL, Gh, RemoteType, extract_gh_repo, integration_remote, on_github_com,
+    resolve_push_remote, resolve_remote_type, run_gh,
 };
 use crate::core::repo;
 use crate::core::repo::RemoteStatus;
@@ -299,7 +299,6 @@ fn report_not_pushed(plan: &PushPlan) {
     }
 }
 
-const GH_INSTALL_URL: &str = "https://cli.github.com";
 const AZ_INSTALL_URL: &str = "https://learn.microsoft.com/cli/azure/install-azure-cli";
 
 /// Refuse, before anything reaches the remote, a stacked branch whose PRs the
