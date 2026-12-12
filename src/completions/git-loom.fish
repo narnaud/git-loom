@@ -108,6 +108,7 @@ complete -c git-loom -n $top -f -a worktree -d 'Manage worktrees, each with its 
 # Inspection
 complete -c git-loom -n $top -f -a status -d 'Show the branch-aware status'
 complete -c git-loom -n $top -f -a tui -d 'Interactive status TUI (tree + diff, with actions)'
+complete -c git-loom -n $top -f -a gui -d 'Open the window (board + diff, with actions)'
 complete -c git-loom -n $top -f -a show -d 'Show the diff and metadata for a commit (like git show)'
 complete -c git-loom -n $top -f -a diff -d 'Show a diff using short IDs (like git diff)'
 complete -c git-loom -n $top -f -a trace -d 'Show the latest command trace'
@@ -158,6 +159,7 @@ complete -c git-loom -n '__git_loom_is status' -s n -l context -x -d 'Number of 
 complete -c git-loom -n '__git_loom_is status' -s a -l all -d 'Show all branches including hidden ones'
 
 complete -c git-loom -n '__git_loom_is tui' -l layout -x -a 'stacked side-by-side' -d 'Arrange the panes stacked or side by side'
+complete -c git-loom -n '__git_loom_is gui' -l layout -x -a 'stacked side-by-side' -d 'Arrange the panes stacked or side by side'
 
 # Git's own options go after a `--`, so only loom's are listed.
 complete -c git-loom -n '__git_loom_is diff' -l staged -d 'Show staged changes (index vs HEAD)'

@@ -45,6 +45,7 @@
 - [worktree](commands/worktree.md)
 - [status](commands/status.md)
 - [tui](commands/tui.md)
+- [gui](commands/gui.md)
 - [show](commands/show.md)
 - [diff](commands/diff.md)
 - [trace](commands/trace.md)

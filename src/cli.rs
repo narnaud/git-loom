@@ -76,6 +76,7 @@ const GROUPED_COMMANDS: &str = "\
 {h}Inspection:{r}
   {l}status{r}            Show the branch-aware status ({p}default{r} command)
   {l}tui{r}               Interactive status TUI (tree + diff, with actions)
+  {l}gui{r}               Open the window (board + diff, with actions)
   {l}show{r}, {l}sh{r}          Show commit details (like git show)
   {l}diff{r}, {l}di{r}          Show a diff using short IDs (like git diff)
   {l}trace{r}             Show the latest command trace
@@ -389,8 +390,6 @@ enum Command {
         layout: LayoutArg,
     },
     /// Open the window on the integration branch (`git-loom-gui`)
-    // Hidden while the window shows nothing to work with.
-    #[command(hide = true)]
     Gui {
         #[command(flatten)]
         layout: LayoutArg,

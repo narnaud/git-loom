@@ -6,7 +6,7 @@
 
 ![git-loom status](docs/src/assets/git-loom-status-838.png)
 
-▶ Watch it in action: [command line](https://narnaud.github.io/git-loom/assets/git-loom-cli.mp4) · [TUI](https://narnaud.github.io/git-loom/assets/git-loom-tui.mp4)
+▶ Watch it in action: [command line](https://narnaud.github.io/git-loom/assets/git-loom-cli.mp4) · [TUI](https://narnaud.github.io/git-loom/assets/git-loom-tui.mp4) · [GUI](https://narnaud.github.io/git-loom/assets/git-loom-gui.mp4)
 
 > [!IMPORTANT]
 > *git-loom* has been written with the help of AI, especially [Claude](https://claude.ai/)
@@ -50,6 +50,7 @@ Branches:
 Inspection:
   status            Show the branch-aware status (default command)
   tui               Interactive status TUI (tree + diff, with actions)
+  gui               Open the window (board + diff, with actions)
   show, sh          Show commit details (like git show)
   diff, di          Show a diff using short IDs (like git diff)
   trace             Show the latest command trace
@@ -63,6 +64,12 @@ Recovery:
 
 ```bash
 cargo install git-loom
+```
+
+With the window of `git loom gui`, `git-loom-gui` (Rust 1.95 or later):
+
+```bash
+cargo install git-loom --features gui
 ```
 
 See the [installation guide](https://narnaud.github.io/git-loom/installation.html) for more options (Scoop, pre-built binaries, from source).

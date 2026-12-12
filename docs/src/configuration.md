@@ -11,9 +11,10 @@ Set them with `git config <setting> <value>`.
 | `loom.hideBranchPattern` | A prefix | `local-` | Branches hidden from `git loom status` |
 | `loom.statusContext` | An integer ≥ 1 | `1` | Commits shown at and before the base by `status` and `tui` |
 | `loom.pruneGoneBranches` | `true`, `false` | `false` | Let `git loom update` remove merged and gone branches without asking |
-| `loom.tuiTabWidth` | An integer ≥ 1 | `4` | Spaces each tab shows as in `git loom tui` diffs |
+| `loom.tuiTabWidth` | An integer ≥ 1 | `4` | Spaces each tab shows as in the diffs of `git loom tui` and `git loom gui` |
 | `loom.tuiShowDiffPane` | `true`, `false` | `true` | Whether `git loom tui` shows its diff pane; the last state saved by `Ctrl-D` |
 | `loom.tuiLayout` | `side-by-side`, `stacked` | `side-by-side` | How `git loom tui` arranges its panes; the last layout saved by `Ctrl-L` |
+| `loom.guiLayout` | `side-by-side`, `stacked` | `side-by-side` | How `git loom gui` arranges its panes; the last layout saved by `Ctrl-L` |
 | `loom.changeId` | `true`, `false` | `true` | Add a `Change-Id` trailer to the commits loom creates |
 
 ### `loom.remoteType`
@@ -53,7 +54,7 @@ When `true`, `git loom update` removes branches that were fully merged upstream,
 
 ### `loom.tuiTabWidth`
 
-The diff pane of `git loom tui` and the hunk picker of `-p` show each tab as this many spaces. Set it to the indentation width of your code:
+The diff pane of `git loom tui`, the hunk picker of `-p` and the diffs of `git loom gui` show each tab as this many spaces. Set it to the indentation width of your code:
 
 ```bash
 git config loom.tuiTabWidth 8
@@ -73,6 +74,14 @@ git config loom.tuiShowDiffPane false
 
 ```bash
 git config loom.tuiLayout stacked
+```
+
+### `loom.guiLayout`
+
+The same for the window of `git loom gui`, saved by its own `Ctrl-L` and overridden for one run by its [`--layout`](commands/gui.md#options). The window and the TUI each keep their own layout.
+
+```bash
+git config loom.guiLayout stacked
 ```
 
 ### `loom.changeId`

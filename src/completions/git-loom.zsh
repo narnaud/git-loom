@@ -40,6 +40,7 @@ _git-loom() {
         # Inspection
         'status:Show the branch-aware status'
         'tui:Interactive status TUI (tree + diff, with actions)'
+        'gui:Open the window (board + diff, with actions)'
         'show:Show the diff and metadata for a commit (like git show)'
         'diff:Show a diff using short IDs (like git diff)'
         'trace:Show the latest command trace'
@@ -192,7 +193,7 @@ _git-loom() {
                 '-a:Show all branches including hidden ones'
                 '--all:Show all branches including hidden ones'
             ) ;;
-        tui)
+        tui|gui)
             flags=(
                 '--layout:Arrange the panes stacked or side by side'
             ) ;;
