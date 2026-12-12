@@ -82,8 +82,8 @@ if command -v fish >/dev/null; then
     }
     assert_eq "$(complete_fish 'git-loom tr')" "trace" "fish_command"
     assert_eq "$(complete_fish 'git-loom merge --')" "--all --help" "fish_merge_flags"
-    assert_eq "$(complete_fish 'git-loom tui --')" "--layout --help" "fish_tui_flags"
-    assert_eq "$(complete_fish 'git-loom tui --layout ')" "stacked side-by-side" "fish_layout"
+    assert_eq "$(complete_fish 'git-loom tui --')" "--help --layout" "fish_tui_flags"
+    assert_eq "$(complete_fish 'git-loom tui --layout ')" "side-by-side stacked" "fish_layout"
     EMPTY="$TMPROOT/empty"
     mkdir -p "$EMPTY"
     for b in branch br; do
