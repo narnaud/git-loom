@@ -52,7 +52,7 @@ Mutations MUST remain repository-free until serialization/execution.
 | Edit commit | Mark it `Edit`. |
 | Add branch section / merge | Add corresponding topology, including an empty/new branch. |
 | Weave branch | Move non-woven integration commits to a new section and add its merge before the first remaining pick (all were built on the target), after every merge entry otherwise. |
-| Reassign branch | Transfer a co-located woven section to a surviving branch. |
+| Reassign branch | Transfer a co-located woven section to a surviving branch. Its merge keeps its message only while that message names the surviving label (`Merge branch '<label>'`); otherwise the merge gets a new one. |
 | Replace branch commits | Replace a section's commits with others (its remote version, Spec 010); refused for a section carrying any other ref, co-located or inner, which the new commits could not place. |
 
 ### Move commit

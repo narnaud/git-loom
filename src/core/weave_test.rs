@@ -361,7 +361,7 @@ fn drop_unknown_commit_or_branch_is_refused() {
 
     assert!(graph.drop_commit(oid("dead"), EmptiedRefs::Park).is_none());
     assert!(!graph.drop_branch("no-such-branch"));
-    assert!(!graph.reassign_branch("no-such-branch", "feature-a"));
+    assert!(!graph.reassign_branch("no-such-branch", "feature-a", |_| None));
 
     // Graph is unchanged
     assert_eq!(graph.branch_sections.len(), 1);
@@ -941,6 +941,69 @@ fn add_branch_section_and_merge() {
     assert_eq!(graph.integration_line.len(), 2);
 }
 
+/// Dropping a co-located branch that is not the section's label keeps the
+/// merge as it is, message included.
+#[test]
+fn reassign_branch_keeps_the_merge_when_the_label_stays() {
+    let mut graph = Weave {
+        base_oid: oid(BASE),
+
+        branch_sections: vec![BranchSection {
+            reset_target: "onto".to_string(),
+            commits: vec![make_commit(OID_A1, "A1")],
+            label: "feature-a".to_string(),
+            branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
+        }],
+        integration_line: vec![IntegrationEntry::Merge {
+            original_oid: Some(oid(OID_MERGE1)),
+            label: "feature-a".to_string(),
+        }],
+        base_refs: vec![],
+    };
+
+    assert!(graph.reassign_branch("feature-b", "feature-a", |_| Some("feature-a".to_string())));
+
+    assert_eq!(graph.branch_sections[0].branch_names, vec!["feature-a"]);
+    let todo = graph.to_todo();
+    assert!(
+        todo.contains(&format!(
+            "merge -C {} feature-a # Merge branch 'feature-a'",
+            oid(OID_MERGE1)
+        )),
+        "{todo}"
+    );
+}
+
+/// `feature-b` was merged, and `feature-a` created later at its tip labels
+/// the section: dropping `feature-b` must not keep a merge naming it.
+#[test]
+fn reassign_branch_renames_a_merge_naming_the_dropped_branch() {
+    let mut graph = Weave {
+        base_oid: oid(BASE),
+
+        branch_sections: vec![BranchSection {
+            reset_target: "onto".to_string(),
+            commits: vec![make_commit(OID_A1, "A1")],
+            label: "feature-a".to_string(),
+            branch_names: vec!["feature-a".to_string(), "feature-b".to_string()],
+        }],
+        integration_line: vec![IntegrationEntry::Merge {
+            original_oid: Some(oid(OID_MERGE1)),
+            label: "feature-a".to_string(),
+        }],
+        base_refs: vec![],
+    };
+
+    assert!(graph.reassign_branch("feature-b", "feature-a", |_| Some("feature-b".to_string())));
+
+    let todo = graph.to_todo();
+    assert!(
+        todo.contains("merge feature-a # Merge branch 'feature-a'"),
+        "{todo}"
+    );
+    assert!(!todo.contains("merge -C"), "{todo}");
+}
+
 #[test]
 fn reassign_branch_renames_section() {
     let mut graph = Weave {
@@ -959,7 +1022,7 @@ fn reassign_branch_renames_section() {
         base_refs: vec![],
     };
 
-    assert!(graph.reassign_branch("feature-a", "feature-b"));
+    assert!(graph.reassign_branch("feature-a", "feature-b", |_| Some("feature-a".to_string())));
 
     assert_eq!(graph.branch_sections[0].label, "feature-b");
     assert!(
@@ -2360,4 +2423,23 @@ fn replace_branch_commits_refuses_a_shared_section() {
     );
     assert!(!graph.replace_branch_commits("feature-a", vec![make_commit(OID_B1, "B1")]));
     assert_eq!(graph.other_refs_in_section("missing"), None);
+}
+
+#[test]
+fn merged_branch_reads_a_name_holding_a_quote() {
+    use super::merged_branch_in;
+    assert_eq!(merged_branch_in("Merge branch 'feature'"), Some("feature"));
+    assert_eq!(merged_branch_in("Merge branch 'it's'"), Some("it's"));
+    assert_eq!(
+        merged_branch_in("Merge branch 'it's' into integration"),
+        Some("it's")
+    );
+    assert_eq!(
+        merged_branch_in("Merge branch 'feature' of github.com:owner/repo"),
+        Some("feature")
+    );
+    assert_eq!(
+        merged_branch_in("Merge remote-tracking branch 'origin/x'"),
+        None
+    );
 }

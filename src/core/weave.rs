@@ -1111,9 +1111,16 @@ impl Weave {
     }
 
     /// Reassign a branch section from one branch name to another, renaming its
-    /// label and merge line. Returns false if no section matches `drop_branch`.
+    /// label and merge line. A merge keeps its message only while `recorded`
+    /// (the branch a merge's message names) names the label that remains.
+    /// Returns false if no section matches `drop_branch`.
     #[must_use]
-    pub fn reassign_branch(&mut self, drop_branch: &str, keep_branch: &str) -> bool {
+    pub fn reassign_branch(
+        &mut self,
+        drop_branch: &str,
+        keep_branch: &str,
+        recorded: impl Fn(Oid) -> Option<String>,
+    ) -> bool {
         let Some(idx) = self.section_index(drop_branch) else {
             return false;
         };
@@ -1131,8 +1138,9 @@ impl Weave {
             section.branch_names.push(keep_branch.to_string());
         }
 
-        // Update the merge entry label and clear original_oid so the
-        // rebase generates a fresh merge message with the new branch name.
+        // Update the merge entry label. Clear original_oid unless the merge's
+        // message already names the remaining label, so the rebase generates a
+        // fresh merge message with the new branch name.
         let new_label = section.label.clone();
         for entry in &mut self.integration_line {
             if let IntegrationEntry::Merge {
@@ -1142,7 +1150,11 @@ impl Weave {
                 && *label == old_label
             {
                 *label = new_label.clone();
-                *original_oid = None;
+                if original_oid
+                    .is_some_and(|oid| recorded(oid).as_deref() != Some(new_label.as_str()))
+                {
+                    *original_oid = None;
+                }
             }
         }
         true
@@ -1486,6 +1498,27 @@ fn walk_branch_commits(repo: &Repository, tip: Oid, stop: Oid) -> Result<Vec<Bra
     }
 
     Ok(entries)
+}
+
+/// The branch merge `oid`'s message records: `Merge branch '<name>'`, as
+/// git and the weave write it.
+pub fn merged_branch(repo: &Repository, oid: Oid) -> Option<String> {
+    let subject = repo::commit_subject(&repo.find_commit(oid).ok()?);
+    merged_branch_in(&subject).map(str::to_string)
+}
+
+/// The `<name>` of a `Merge branch '<name>'[ into <branch>]` subject. git
+/// quotes nothing inside it, and a ref name may hold `'`: the name runs to
+/// the last `'` before ` into ` or the end, else to the first `'`.
+fn merged_branch_in(subject: &str) -> Option<&str> {
+    let rest = subject.strip_prefix("Merge branch '")?;
+    match rest.strip_suffix('\'') {
+        Some(name) => Some(name),
+        None => rest
+            .rfind("' into ")
+            .or_else(|| rest.find('\''))
+            .map(|end| &rest[..end]),
+    }
 }
 
 #[derive(Debug)]
