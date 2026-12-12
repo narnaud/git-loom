@@ -1201,14 +1201,14 @@ fn a_missing_layout_key_reads_side_by_side() {
     );
 }
 
+/// Not by breaking the file under an open repository: libgit2 1.9 then frees
+/// an uninitialized entry (`get_entry`), a SIGSEGV on Linux and macOS.
 #[test]
-fn tui_layout_reads_side_by_side_from_a_config_it_cannot_read() {
+fn a_config_that_cannot_be_read_reads_side_by_side() {
     use crate::core::layout::PaneLayout;
-    let test_repo = TestRepo::new_with_remote();
-    test_repo.set_config("loom.tuiLayout", "stacked");
-    let reopened = reopen(&test_repo);
-    std::fs::write(test_repo.repo.path().join("config"), "[loom\n\x00broken").unwrap();
-    assert_eq!(repo::tui_layout(&reopened), PaneLayout::SideBySide);
+    for key in ["loom.tuiLayout", "loom.guiLayout"] {
+        assert_eq!(repo::layout_in(None, key), PaneLayout::SideBySide, "{key}");
+    }
 }
 
 #[test]
@@ -1248,16 +1248,6 @@ fn gui_layout_reads_its_own_key_and_falls_back_to_side_by_side() {
             "{bad:?}"
         );
     }
-}
-
-#[test]
-fn gui_layout_reads_side_by_side_from_a_config_it_cannot_read() {
-    use crate::core::layout::PaneLayout;
-    let test_repo = TestRepo::new_with_remote();
-    test_repo.set_config("loom.guiLayout", "stacked");
-    let reopened = reopen(&test_repo);
-    std::fs::write(test_repo.repo.path().join("config"), "[loom\n\x00broken").unwrap();
-    assert_eq!(repo::gui_layout(&reopened), PaneLayout::SideBySide);
 }
 
 #[test]
