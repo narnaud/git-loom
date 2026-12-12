@@ -39,6 +39,7 @@ $_gitLoomCompleter = {
         # Inspection
         @{ Name = 'status'; Description = 'Show the branch-aware status' },
         @{ Name = 'tui'; Description = 'Interactive status TUI (tree + diff, with actions)' },
+        @{ Name = 'gui'; Description = 'Open the window (board + diff, with actions)' },
         @{ Name = 'show'; Description = 'Show the diff and metadata for a commit (like git show)' },
         @{ Name = 'diff'; Description = 'Show a diff using short IDs (like git diff)' },
         @{ Name = 'trace'; Description = 'Show the latest command trace' },
@@ -204,7 +205,7 @@ $_gitLoomCompleter = {
                 @{ Name = '--all'; Description = 'Show all branches including hidden ones' }
             )
         }
-        'tui' {
+        { $_ -in 'tui', 'gui' } {
             $subFlags = @(
                 @{ Name = '--layout'; Description = 'Arrange the panes stacked or side by side' }
             )

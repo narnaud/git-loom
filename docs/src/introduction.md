@@ -14,6 +14,10 @@ The same operations from the interactive [`git loom tui`](commands/tui.md):
 
 <video src="assets/git-loom-tui.mp4" controls muted playsinline preload="metadata" width="100%"></video>
 
+And with the mouse, in the window of [`git loom gui`](commands/gui.md):
+
+<video src="assets/git-loom-gui.mp4" controls muted playsinline preload="metadata" width="100%"></video>
+
 ## Core Concepts
 
 ### Integration Branch

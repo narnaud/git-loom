@@ -58,7 +58,7 @@ local diff_matcher = clink.argmatcher()
 local layout_matcher = clink.argmatcher()
     :addarg("stacked", "side-by-side")
 
-local tui_matcher = clink.argmatcher()
+local panes_matcher = clink.argmatcher()
     :addflags("--layout" .. layout_matcher, "--help", "-h")
 
 local branch_matcher = clink.argmatcher()
@@ -123,7 +123,8 @@ clink.argmatcher("git-loom", table.unpack(loom_names))
         "wt"        .. worktree_matcher,
         -- Inspection
         "status"    .. status_matcher,
-        "tui"       .. tui_matcher,
+        "tui"       .. panes_matcher,
+        "gui"       .. panes_matcher,
         "show"      .. show_matcher,
         "diff"      .. diff_matcher,
         "trace"     .. plain_matcher,

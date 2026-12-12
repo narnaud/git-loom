@@ -48,13 +48,16 @@ jobs:
 
   gui:
     name: Test (gui feature)
-    # The one platform `git-loom-gui` has been built on.
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # Slint's, as the release build installs them.
+      - run: >
+          sudo apt-get update && sudo apt-get install -y
+          libfontconfig-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
       # The feature is opt-in: no other job compiles the window.
       - run: cargo clippy --locked --features gui --all-targets -- -Dwarnings
       - run: cargo test --locked --features gui

@@ -9,7 +9,7 @@ __git_loom_commands="init update push pr agent
 add
 commit fold amend fixup mv rub absorb split swap reword drop rm
 branch merge unmerge switch worktree
-status tui show diff trace
+status tui gui show diff trace
 continue abort"
 
 # Prints the words that may complete $1, given the arguments typed before it
@@ -87,7 +87,7 @@ __git_loom_candidates() {
         reword) flags="-m --message" ;;
         drop) flags="-y --yes" ;;
         status) flags="-f --files -n --context -a --all" ;;
-        tui) flags="--layout" ;;
+        tui | gui) flags="--layout" ;;
         # Git's own options go after a `--`, so only loom's are listed.
         diff) flags="--staged --cached -a --all" ;;
         agent)
