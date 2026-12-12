@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -6,6 +6,7 @@ use git2::{BranchType, Oid, Repository};
 use serde::{Deserialize, Serialize};
 
 use crate::core::msg;
+use crate::core::remote::{self, GH_INSTALL_URL, Gh, PullRequest, RemoteType};
 use crate::core::repo;
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
 use crate::git::{self, MergeOutcome};
@@ -18,12 +19,53 @@ struct MergeContext {
     replayed: bool,
 }
 
-/// Merge an existing branch into the integration branch.
+/// What `loom merge` weaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pick {
+    /// A local branch, or a remote one (`origin/x`) merged through a new local
+    /// branch tracking it.
+    Branch(String),
+    PullRequest(PrHead),
+}
+
+/// Where a GitHub pull request's head is fetched from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrHead {
+    /// Its head branch is `branch` on `remote`, one of ours: it merges as that
+    /// remote branch does, through a local `branch` tracking it.
+    Remote {
+        number: u64,
+        remote: String,
+        branch: String,
+    },
+    /// On none of our remotes: `refs/pull/<number>/head` of `remote`, the
+    /// integration remote, merged through a local `pr/<number>` tracking nothing.
+    Pull { number: u64, remote: String },
+}
+
+impl PrHead {
+    fn number(&self) -> u64 {
+        match self {
+            PrHead::Remote { number, .. } | PrHead::Pull { number, .. } => *number,
+        }
+    }
+
+    /// The local branch the pull request merges through.
+    fn local_name(&self) -> String {
+        match self {
+            PrHead::Remote { branch, .. } => branch.clone(),
+            PrHead::Pull { number, .. } => format!("pr/{number}"),
+        }
+    }
+}
+
+/// Merge an existing branch, or with `pr` a GitHub pull request, into the
+/// integration branch.
 ///
 /// If no branch is specified, shows an interactive picker with local branches
 /// not currently woven. With `--all`, also shows remote branches without a
-/// local counterpart.
-pub fn run(branch: Option<String>, all: bool) -> Result<()> {
+/// local counterpart; with `pr`, open pull requests alone.
+pub fn run(branch: Option<String>, all: bool, pr: bool) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "merge")?;
     let git_dir = repo.path().to_path_buf();
@@ -43,34 +85,87 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
         bail!("Cannot merge during a cherry-pick or revert\nFinish or abort it first");
     }
 
-    let merged = merged_into_head(workdir)?;
-    let branch_name = match branch {
-        Some(name) => resolve_non_woven_branch(&repo, &info, &others, &merged, &name)?,
-        None => pick_branch(&repo, &info, &others, &merged, all)?,
+    let pick = match (branch, pr) {
+        (Some(arg), true) => {
+            let Ok(number) = arg.strip_prefix('#').unwrap_or(&arg).parse() else {
+                bail!("`{arg}` is not a pull request number");
+            };
+            resolve_pull_request(&repo, workdir, &info, number)?
+        }
+        (None, true) => pick_pull_request(&repo, workdir, &info)?,
+        (Some(arg), false) => {
+            let merged = merged_into_head(workdir)?;
+            Pick::Branch(resolve_non_woven_branch(
+                &repo, &info, &others, &merged, &arg,
+            )?)
+        }
+        (None, false) => {
+            let merged = merged_into_head(workdir)?;
+            pick_branch(&repo, &info, &others, &merged, all)?
+        }
     };
-    refuse_unreplayable(workdir, &branch_name)?;
+    merge_pick(&repo, workdir, &git_dir, pick)
+}
 
-    // Remote branches need a local tracking branch before they can be merged.
-    let created = repo.find_branch(&branch_name, BranchType::Local).is_err();
-    let local_name = if !created {
-        branch_name.clone()
-    } else {
-        let local = repo::upstream_local_branch(&branch_name);
-        git::branch_create(workdir, &local, &branch_name)?;
-        let tracked = repo
-            .find_branch(&local, BranchType::Local)
-            .and_then(|mut b| b.set_upstream(Some(&branch_name)));
+/// What a merge takes once picked, and fetched for a pull request.
+struct Source {
+    /// The revision merged.
+    rev: String,
+    /// What messages call it: the branch, or the pull request.
+    label: String,
+    /// The local branch it merges through.
+    local: String,
+    /// `local` is created for the merge, tracking `upstream` when set.
+    create: bool,
+    upstream: Option<String>,
+}
+
+/// Weave `pick`, fetching it first when it is a pull request.
+fn merge_pick(repo: &Repository, workdir: &Path, git_dir: &Path, pick: Pick) -> Result<()> {
+    let source = match pick {
+        Pick::Branch(name) if repo.find_branch(&name, BranchType::Local).is_ok() => Source {
+            rev: name.clone(),
+            label: format!("`{name}`"),
+            local: name,
+            create: false,
+            upstream: None,
+        },
+        Pick::Branch(name) => Source {
+            rev: name.clone(),
+            label: format!("`{name}`"),
+            local: repo::upstream_local_branch(&name),
+            create: true,
+            upstream: Some(name),
+        },
+        Pick::PullRequest(head) => fetch_pull_request(repo, workdir, &head)?,
+    };
+    refuse_unreplayable(workdir, &source.rev, &source.label)?;
+
+    let Source {
+        rev,
+        local: local_name,
+        create: created,
+        upstream,
+        ..
+    } = source;
+    if created {
+        git::branch_create(workdir, &local_name, &rev)?;
+        let tracked = match &upstream {
+            Some(upstream) => repo
+                .find_branch(&local_name, BranchType::Local)
+                .and_then(|mut b| b.set_upstream(Some(upstream))),
+            None => Ok(()),
+        };
         if let Err(e) = tracked {
-            discard_created(workdir, &local);
+            discard_created(workdir, &local_name);
             return Err(e.into());
         }
-        local
-    };
+    }
 
     // The merge is one transaction (Spec 005): the uncommitted work is saved in
     // the state and set aside, and `loom abort` returns to exactly where it
     // started, whatever happened in between.
-    let state = match begin(&repo, workdir, &git_dir, &local_name, created) {
+    let state = match begin(repo, workdir, git_dir, &local_name, created) {
         Ok(state) => state,
         Err(e) => {
             if created {
@@ -81,11 +176,11 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
     };
 
     // Merge the branch into integration (--no-ff) so it appears in the topology
-    let outcome = match crate::git::merge_no_ff(workdir, &git_dir, &local_name) {
+    let outcome = match crate::git::merge_no_ff(workdir, git_dir, &local_name) {
         Ok(outcome) => outcome,
         Err(e) => {
             // Refused with HEAD where it was: the rollback puts the work back
-            // as it was, staging included, and takes the tracking branch.
+            // as it was, staging included, and takes the branch it created.
             if let Err(rollback) = state.rollback.apply_abort(workdir) {
                 msg::warn(&format!(
                     "Could not put your uncommitted changes back ({rollback})\n\
@@ -94,7 +189,7 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
                 return Err(e);
             }
             git::restore_mtimes();
-            transaction::delete(&git_dir)?;
+            transaction::delete(git_dir)?;
             return Err(e);
         }
     };
@@ -113,8 +208,8 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
             transaction::warn_paused(workdir, Resumable::Merge);
         }
         MergeOutcome::Completed => {
-            if land(workdir, &git_dir, &state)? {
-                transaction::delete(&git_dir)?;
+            if land(workdir, git_dir, &state)? {
+                transaction::delete(git_dir)?;
             }
         }
     }
@@ -283,7 +378,7 @@ fn keep_own_binaries(workdir: &Path) {
 /// of a file it changes (`git apply --3way` refuses either outright) — and
 /// what the set-aside itself would destroy: a file removed from the index
 /// but kept on disk, which the reset overwrites with neither patch holding it.
-fn refuse_unreplayable(workdir: &Path, branch: &str) -> Result<()> {
+fn refuse_unreplayable(workdir: &Path, branch: &str, label: &str) -> Result<()> {
     git::refuse_staged_deletions_on_disk(workdir)?;
     let names = |args: &[&str]| -> Result<HashSet<String>> {
         Ok(git::run_git_stdout(workdir, args)?
@@ -351,13 +446,14 @@ fn refuse_unreplayable(workdir: &Path, branch: &str) -> Result<()> {
         .collect::<Vec<_>>()
         .join(", ");
     bail!(
-        "`{branch}` deletes a file you changed, or changes one you deleted: {list}\n\
+        "{label} deletes a file you changed, or changes one you deleted: {list}\n\
          Commit or discard those changes first"
     )
 }
 
-/// Delete the tracking branch a remote pick created, for a merge that did not
-/// happen; one that cannot be deleted is named, so it is not left unnoticed.
+/// Delete the branch a remote or pull request pick created, for a merge that
+/// did not happen; one that cannot be deleted is named, so it is not left
+/// unnoticed.
 fn discard_created(workdir: &Path, branch: &str) {
     if git::branch_delete(workdir, branch).is_err() {
         msg::warn(&format!(
@@ -515,6 +611,311 @@ fn resolve_non_woven_branch(
     Ok(branch_arg.to_string())
 }
 
+/// The integration remote when it is on GitHub: where its pull requests are
+/// read and their heads fetched from.
+struct GitHub {
+    remote: String,
+    /// Its `owner/repo`.
+    gh_repo: String,
+    /// Every GitHub remote with its `owner/repo`, `remote` first: the remotes
+    /// a pull request's head can be on.
+    remotes: Vec<(String, String)>,
+    /// The push remote's `owner/repo`, which picks `gh`'s account.
+    push_repo: Option<String>,
+}
+
+impl GitHub {
+    /// Refused when the integration remote is not on GitHub.
+    fn of(repo: &Repository, info: &repo::RepoInfo) -> Result<Self> {
+        let not_github = || anyhow!("`--pr` needs an integration remote on GitHub");
+        let remote = remote::integration_remote(repo, &info.upstream.remote)
+            .ok()
+            .filter(|remote| remote::detect_remote_type(repo, remote) == RemoteType::GitHub)
+            .ok_or_else(not_github)?;
+        let gh_repo = remote::extract_gh_repo(repo, &remote).ok_or_else(not_github)?;
+        let names = repo.remotes()?;
+        let remotes = std::iter::once(remote.as_str())
+            .chain(
+                names
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|name| *name != remote),
+            )
+            .filter(|name| remote::detect_remote_type(repo, name) == RemoteType::GitHub)
+            .filter_map(|name| Some((name.to_string(), remote::extract_gh_repo(repo, name)?)))
+            .collect();
+        let push_remote = remote::resolve_push_remote(repo, &remote, &RemoteType::GitHub);
+        Ok(GitHub {
+            push_repo: remote::extract_gh_repo(repo, &push_remote),
+            remote,
+            gh_repo,
+            remotes,
+        })
+    }
+
+    /// `gh` acting as `loom push`'s does (Spec 011, gh account).
+    fn gh<'a>(&self, workdir: &'a Path) -> Gh<'a> {
+        Gh::new(workdir, self.push_repo.as_deref())
+    }
+}
+
+/// Where `pr`'s head is fetched from: a remote of `remotes` (`(name,
+/// owner/repo)`, the integration one first) holding its head repository, else
+/// `integration`'s pull ref. A remote must map the branch to
+/// `refs/remotes/<name>/<branch>`, which a branch tracking it reads, and a
+/// local branch of that name must track it: one tracking anything else is not
+/// the pull request's.
+fn pr_head(
+    repo: &Repository,
+    remotes: &[(String, String)],
+    integration: &str,
+    pr: &PullRequest,
+) -> PrHead {
+    let branch = &pr.head_branch;
+    let on = pr.head_repo.as_ref().and_then(|head| {
+        remotes.iter().find(|(name, gh_repo)| {
+            gh_repo.eq_ignore_ascii_case(head)
+                && fetches_to_tracking(repo, name, branch)
+                && local_tracks(repo, name, branch).unwrap_or(true)
+        })
+    });
+    match on {
+        Some((remote, _)) => PrHead::Remote {
+            number: pr.number,
+            remote: remote.clone(),
+            branch: branch.clone(),
+        },
+        None => PrHead::Pull {
+            number: pr.number,
+            remote: integration.to_string(),
+        },
+    }
+}
+
+/// Whether `remote`'s fetch refspecs map its `branch` to
+/// `refs/remotes/<remote>/<branch>`.
+fn fetches_to_tracking(repo: &Repository, remote: &str, branch: &str) -> bool {
+    let Ok(found) = repo.find_remote(remote) else {
+        return false;
+    };
+    let src = format!("refs/heads/{branch}");
+    let dst = format!("refs/remotes/{remote}/{branch}");
+    found.refspecs().any(|spec| {
+        spec.direction() == git2::Direction::Fetch
+            && spec.src_matches(&src)
+            && spec
+                .transform(&src)
+                .is_ok_and(|to| to.as_str().is_ok_and(|to| to == dst))
+    })
+}
+
+/// Whether the local `branch` tracks `remote`'s `branch`; `None` when there is
+/// no local `branch`.
+fn local_tracks(repo: &Repository, remote: &str, branch: &str) -> Option<bool> {
+    repo.find_branch(branch, BranchType::Local).ok()?;
+    let tracked = repo::upstream_remote_and_branch(repo, &format!("refs/heads/{branch}")).ok();
+    Some(tracked.is_some_and(|(r, b)| r == remote && b == branch))
+}
+
+impl PrHead {
+    /// Whether it is the integration branch's own upstream, which no merge
+    /// weaves.
+    fn is_upstream_of(&self, info: &repo::RepoInfo) -> bool {
+        matches!(self, PrHead::Remote { remote, branch, .. }
+            if *remote == info.upstream.remote && *branch == info.upstream.branch)
+    }
+}
+
+/// Resolve `--pr <number>` to the pull request's head, refusing one whose local
+/// branch exists, merged by its name, and the integration branch's upstream.
+fn resolve_pull_request(
+    repo: &Repository,
+    workdir: &Path,
+    info: &repo::RepoInfo,
+    number: u64,
+) -> Result<Pick> {
+    let github = GitHub::of(repo, info)?;
+    let Some(pr) = remote::github_pr(&github.gh(workdir), &github.gh_repo, number) else {
+        bail!(
+            "Could not read pull request #{} of `{}`\n\
+             It may not exist; if it does, check that `gh` is installed and logged in: \
+             {GH_INSTALL_URL}",
+            number,
+            github.gh_repo
+        );
+    };
+    let head = pr_head(repo, &github.remotes, &github.remote, &pr);
+    if head.is_upstream_of(info) {
+        bail!(
+            "Cannot merge pull request #{number}: its branch is `{}`, the integration branch's upstream",
+            info.upstream.label
+        );
+    }
+    let local = head.local_name();
+    if repo.find_branch(&local, BranchType::Local).is_ok() {
+        bail!(
+            "`{local}`, the local branch of pull request #{number}, already exists\n\
+             Merge it with `loom merge {local}`"
+        );
+    }
+    Ok(Pick::PullRequest(head))
+}
+
+/// Fetch a pull request's head, refusing one HEAD already holds, as `git
+/// merge` would make no commit.
+fn fetch_pull_request(repo: &Repository, workdir: &Path, head: &PrHead) -> Result<Source> {
+    let number = head.number();
+    let (rev, upstream) = match head {
+        PrHead::Remote { remote, branch, .. } => {
+            let tracking = format!("{remote}/{branch}");
+            let refspec = format!("+refs/heads/{branch}:refs/remotes/{tracking}");
+            fetch(workdir, number, &["--no-tags", remote, &refspec])?;
+            (tracking.clone(), Some(tracking))
+        }
+        PrHead::Pull { remote, .. } => {
+            // A `fetch.writeFetchHEAD = false` would leave an older FETCH_HEAD.
+            let refspec = format!("refs/pull/{number}/head");
+            fetch(
+                workdir,
+                number,
+                &["--no-tags", "--write-fetch-head", remote, &refspec],
+            )?;
+            (git::rev_parse(workdir, "FETCH_HEAD")?, None)
+        }
+    };
+    let oid = Oid::from_str(&git::rev_parse(workdir, &rev)?)?;
+    if repo::contains(repo, repo::head_oid(repo)?, oid)? {
+        bail!(
+            "Pull request #{number} is already in the integration branch's history\n\
+             There is nothing to merge"
+        );
+    }
+    Ok(Source {
+        rev,
+        label: format!("Pull request #{number}"),
+        local: head.local_name(),
+        create: true,
+        upstream,
+    })
+}
+
+/// `git fetch <args>` for pull request `number`, under a spinner.
+fn fetch(workdir: &Path, number: u64, args: &[&str]) -> Result<()> {
+    let spinner = msg::spinner();
+    spinner.start(&format!("Fetching pull request #{number}..."));
+    let mut fetch = vec!["fetch", "--no-progress"];
+    fetch.extend_from_slice(args);
+    match git::run_git(workdir, &fetch) {
+        Ok(()) => {
+            spinner.stop(&format!("Fetched pull request #{number}"));
+            Ok(())
+        }
+        Err(e) => {
+            spinner.error("Fetch failed");
+            // Under the TUI git may not prompt (Spec 020).
+            let hint = if crate::core::ui::active() {
+                "\nIf the remote needs credentials, run `loom merge` in a terminal, \
+                 or set up a credential helper or ssh-agent"
+            } else {
+                ""
+            };
+            Err(e.context(format!("Could not fetch pull request #{number}{hint}")))
+        }
+    }
+}
+
+/// The pull requests among `prs` the picker offers, labelled `#<n> <title>
+/// (<owner>:<branch>)`: not one whose local branch exists, offered as that
+/// branch or woven, nor the integration branch's upstream, nor one HEAD holds.
+fn pr_candidates(
+    repo: &Repository,
+    workdir: &Path,
+    info: &repo::RepoInfo,
+    remotes: &[(String, String)],
+    integration: &str,
+    prs: &[PullRequest],
+) -> Result<Vec<(String, PrHead)>> {
+    let heads: Vec<(&PullRequest, PrHead)> = prs
+        .iter()
+        .map(|pr| (pr, pr_head(repo, remotes, integration, pr)))
+        .filter(|(_, head)| {
+            !head.is_upstream_of(info)
+                && repo
+                    .find_branch(&head.local_name(), BranchType::Local)
+                    .is_err()
+        })
+        .collect();
+    let local_oids: Vec<String> = heads
+        .iter()
+        .map(|(pr, _)| pr.head_oid.clone())
+        .filter(|oid| Oid::from_str(oid).is_ok_and(|oid| repo.find_commit(oid).is_ok()))
+        .collect();
+    let held = held_by_head(workdir, &local_oids)?;
+    Ok(heads
+        .into_iter()
+        .filter(|(pr, _)| !held.contains(&pr.head_oid))
+        .map(|(pr, head)| {
+            let owner = pr
+                .head_repo
+                .as_deref()
+                .and_then(|r| r.split('/').next())
+                .map(|owner| format!("{owner}:"))
+                .unwrap_or_default();
+            let label = format!("#{} {} ({}{})", pr.number, pr.title, owner, pr.head_branch);
+            (label, head)
+        })
+        .collect())
+}
+
+/// Which of `oids`, all local commits, HEAD holds, in one walk: those `git
+/// rev-list <oids> --not HEAD` leaves out.
+fn held_by_head(workdir: &Path, oids: &[String]) -> Result<HashSet<String>> {
+    if oids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut args = vec!["rev-list"];
+    args.extend(oids.iter().map(String::as_str));
+    args.extend(["--not", "HEAD"]);
+    let outside = git::run_git_stdout(workdir, &args)?;
+    let outside: HashSet<&str> = outside.lines().collect();
+    Ok(oids
+        .iter()
+        .filter(|oid| !outside.contains(oid.as_str()))
+        .cloned()
+        .collect())
+}
+
+/// Interactive picker of the open pull requests [`pr_candidates`] keeps.
+fn pick_pull_request(repo: &Repository, workdir: &Path, info: &repo::RepoInfo) -> Result<Pick> {
+    let github = GitHub::of(repo, info)?;
+    let spinner = msg::spinner();
+    spinner.start("Listing pull requests...");
+    let open = remote::github_open_prs(&github.gh(workdir), &github.gh_repo);
+    spinner.clear();
+    let Some(open) = open else {
+        bail!(
+            "Could not list the pull requests of `{}`\n\
+             Check that `gh` is installed and logged in: {GH_INSTALL_URL}",
+            github.gh_repo
+        );
+    };
+    let mut prs = pr_candidates(repo, workdir, info, &github.remotes, &github.remote, &open)?;
+    if prs.is_empty() {
+        bail!("No pull requests available to merge");
+    }
+    let picked = msg::select(
+        "Select pull request to merge",
+        prs.iter().map(|(label, _)| label.clone()).collect(),
+        "re-run with: loom merge --pr <number>",
+    )?;
+    let at = prs
+        .iter()
+        .position(|(label, _)| *label == picked)
+        .with_context(|| format!("`{picked}` is not a listed pull request"))?;
+    Ok(Pick::PullRequest(prs.swap_remove(at).1))
+}
+
 /// Interactive picker: non-woven local branches, then, with `include_remote`,
 /// remote ones under their own heading.
 fn pick_branch(
@@ -523,7 +924,7 @@ fn pick_branch(
     others: &[OtherIntegration],
     merged: &HashSet<String>,
     include_remote: bool,
-) -> Result<String> {
+) -> Result<Pick> {
     let woven_names: Vec<&str> = info.branches.iter().map(|b| b.name.as_str()).collect();
     let current_branch = &info.branch_name;
 
@@ -590,6 +991,7 @@ fn pick_branch(
         ],
         "re-run with: loom merge <branch>",
     )
+    .map(Pick::Branch)
 }
 
 #[cfg(test)]

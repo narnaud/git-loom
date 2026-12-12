@@ -219,6 +219,7 @@ _git-loom() {
             flags=(
                 '-a:Also show remote branches'
                 '--all:Also show remote branches'
+                '--pr:Merge a GitHub pull request'
             ) ;;
         worktree)
             if [[ -z $nested ]]; then

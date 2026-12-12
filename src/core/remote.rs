@@ -390,6 +390,73 @@ fn github_tokens(json: &str, owner: &str) -> Vec<String> {
         .collect()
 }
 
+/// A GitHub pull request, as `gh pr list`/`gh pr view` report it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub head_branch: String,
+    pub head_oid: String,
+    /// `owner/repo` holding `head_branch`; `None` once that fork is deleted.
+    pub head_repo: Option<String>,
+}
+
+/// Where to get `gh`.
+pub const GH_INSTALL_URL: &str = "https://cli.github.com";
+
+const PR_FIELDS: &str = "number,title,headRefName,headRefOid,headRepository,headRepositoryOwner";
+
+/// The open pull requests of `gh_repo` (`owner/repo`), newest first, up to
+/// 100; `None` when `gh` cannot list them.
+pub fn github_open_prs(gh: &Gh, gh_repo: &str) -> Option<Vec<PullRequest>> {
+    let json = run_gh(
+        gh,
+        &[
+            "pr", "list", "--repo", gh_repo, "--limit", "100", "--json", PR_FIELDS,
+        ],
+        None,
+    )?;
+    parse_pull_requests(&json)
+}
+
+/// Pull request `number` of `gh_repo`, whatever its state; `None` when `gh`
+/// cannot read it.
+pub fn github_pr(gh: &Gh, gh_repo: &str, number: u64) -> Option<PullRequest> {
+    let json = run_gh(
+        gh,
+        &[
+            "pr",
+            "view",
+            &number.to_string(),
+            "--repo",
+            gh_repo,
+            "--json",
+            PR_FIELDS,
+        ],
+        None,
+    )?;
+    parse_pull_request(&serde_json::from_str(json.trim()).ok()?)
+}
+
+fn parse_pull_requests(json: &str) -> Option<Vec<PullRequest>> {
+    let prs: Vec<serde_json::Value> = serde_json::from_str(json.trim()).ok()?;
+    Some(prs.iter().filter_map(parse_pull_request).collect())
+}
+
+fn parse_pull_request(pr: &serde_json::Value) -> Option<PullRequest> {
+    let head_repo = pr["headRepositoryOwner"]["login"]
+        .as_str()
+        .zip(pr["headRepository"]["name"].as_str())
+        .map(|(owner, name)| format!("{owner}/{name}"));
+    Some(PullRequest {
+        number: pr["number"].as_u64()?,
+        title: pr["title"].as_str()?.to_string(),
+        head_branch: pr["headRefName"].as_str()?.to_string(),
+        head_oid: pr["headRefOid"].as_str()?.to_string(),
+        head_repo,
+    })
+}
+
 /// Run `gh` with `args`, trace-log it, and return stdout on
 /// success. Failures are logged (stderr goes to the trace) and yield `None`.
 pub fn run_gh(gh: &Gh, args: &[&str], stdin: Option<&str>) -> Option<String> {

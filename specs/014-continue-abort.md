@@ -523,7 +523,8 @@ everything else.
 The state is saved, and synced to disk, before the merge, not on a pause
 (Spec 005): the rollback holds the pre-merge HEAD (`reset_hard_to`), the
 uncommitted work (`saved_staged_patch`, `saved_worktree_patch`, submodule
-pointers left out) and a remote pick's tracking branch (`delete_branches`).
+pointers left out) and the local branch a remote or pull request pick created
+(`delete_branches`).
 Then the tree is reset to HEAD: from there the state is the work's only copy.
 Abort returns to the transaction's start from any pause, whatever the user did
 meanwhile.

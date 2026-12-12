@@ -300,12 +300,12 @@ fn merge_keeps_mtimes_of_dirty_files() {
     set_mtime(&workdir, "a.txt", old);
 
     t.write_file("in-the-way.txt", "untracked");
-    t.in_dir(|| crate::merge::run(Some("blocked".to_string()), false))
+    t.in_dir(|| crate::merge::run(Some("blocked".to_string()), false, false))
         .unwrap_err();
     assert_eq!(mtime(&workdir, "a.txt"), old);
     std::fs::remove_file(workdir.join("in-the-way.txt")).unwrap();
 
-    t.in_dir(|| crate::merge::run(Some("feature".to_string()), false))
+    t.in_dir(|| crate::merge::run(Some("feature".to_string()), false, false))
         .unwrap();
     assert_eq!(t.head_commit().parent_count(), 2);
     assert_eq!(t.read_file("a.txt"), "edited");

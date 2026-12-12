@@ -170,6 +170,7 @@ complete -c git-loom -n '__git_loom_is agent install' -l project -d 'Install int
 
 complete -c git-loom -n '__git_loom_is branch' -l on -x -d 'Where the new branch starts'
 complete -c git-loom -n '__git_loom_is merge' -s a -l all -d 'Also show remote branches'
+complete -c git-loom -n '__git_loom_is merge' -l pr -d 'Merge a GitHub pull request'
 
 complete -c git-loom -n "__git_loom_is worktree ''" -f -a new -d 'Create a worktree with its own integration branch'
 complete -c git-loom -n "__git_loom_is worktree ''" -f -a list -d 'List the worktrees with their short IDs'

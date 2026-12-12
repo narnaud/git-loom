@@ -26,7 +26,7 @@ assert_eq "$(complete_bash loom tr)" "trace" "bash_command"
 assert_eq "$(complete_bash loom wt '')" "new list ls drop rm path" "bash_worktree_subs"
 assert_eq "$(complete_bash loom unm)" "unmerge" "bash_unmerge_command"
 assert_eq "$(complete_bash loom branch '')" "" "bash_branch_no_subs"
-assert_eq "$(complete_bash loom merge -)" "-a --all -h --help" "bash_merge_flags"
+assert_eq "$(complete_bash loom merge -)" "-a --all --pr -h --help" "bash_merge_flags"
 assert_eq "$(complete_bash loom --theme '')" "auto dark light" "bash_theme"
 # Bash splits `--theme=dark` into three words.
 assert_eq "$(complete_bash loom --theme =)" "auto dark light" "bash_theme_eq"
@@ -81,7 +81,7 @@ if command -v fish >/dev/null; then
             "$SCRIPTS/c.fish" "$1"
     }
     assert_eq "$(complete_fish 'git-loom tr')" "trace" "fish_command"
-    assert_eq "$(complete_fish 'git-loom merge --')" "--all --help" "fish_merge_flags"
+    assert_eq "$(complete_fish 'git-loom merge --')" "--all --pr --help" "fish_merge_flags"
     assert_eq "$(complete_fish 'git-loom tui --')" "--help --layout" "fish_tui_flags"
     assert_eq "$(complete_fish 'git-loom tui --layout ')" "side-by-side stacked" "fish_layout"
     EMPTY="$TMPROOT/empty"

@@ -91,6 +91,21 @@ impl Spinner {
     pub fn error(&self, msg: &str) {
         self.finish("✗".red(), msg, Level::Error);
     }
+
+    /// Stop the spinner, leaving no line behind.
+    pub fn clear(&self) {
+        if ui::active() {
+            ui::spinner(None);
+            return;
+        }
+        self.running.store(false, Ordering::SeqCst);
+        let animated = self.thread.lock().unwrap().take();
+        if let Some(handle) = animated {
+            let _ = handle.join();
+            print!("\r\x1b[K");
+            let _ = io::stdout().flush();
+        }
+    }
 }
 
 /// Replace text between backticks with yellow-colored text.

@@ -1,3 +1,4 @@
+use crate::core::remote::PullRequest;
 use crate::core::repo;
 use crate::core::test_helpers::TestRepo;
 
@@ -20,7 +21,7 @@ fn merge_weaves_existing_branch() {
 
     // Merge feature-a into integration
     test_repo
-        .in_dir(|| super::run(Some("feature-a".to_string()), false))
+        .in_dir(|| super::run(Some("feature-a".to_string()), false, false))
         .unwrap();
 
     // HEAD should be a merge commit
@@ -56,7 +57,7 @@ fn merge_local_branch_with_slash_keeps_full_name() {
     test_repo.switch_branch("integration");
 
     test_repo
-        .in_dir(|| super::run(Some("wip/dfaure/feature-a".to_string()), false))
+        .in_dir(|| super::run(Some("wip/dfaure/feature-a".to_string()), false, false))
         .unwrap();
 
     let info = repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
@@ -86,7 +87,7 @@ fn merge_already_woven_errors() {
         .unwrap();
 
     // Try to merge it again — should error
-    let result = test_repo.in_dir(|| super::run(Some("feature-a".to_string()), false));
+    let result = test_repo.in_dir(|| super::run(Some("feature-a".to_string()), false, false));
     assert!(result.is_err(), "merging already-woven branch should error");
 }
 
@@ -105,7 +106,7 @@ fn merge_then_unmerge_round_trip() {
 
     // Merge (weave)
     test_repo
-        .in_dir(|| super::run(Some("feature-rt".to_string()), false))
+        .in_dir(|| super::run(Some("feature-rt".to_string()), false, false))
         .unwrap();
 
     let info = repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
@@ -142,7 +143,8 @@ fn merge_nonexistent_branch_errors() {
     let test_repo = TestRepo::new_with_remote();
     test_repo.commit("A1", "a1.txt");
 
-    let result = test_repo.in_dir(|| super::run(Some("nonexistent-branch".to_string()), false));
+    let result =
+        test_repo.in_dir(|| super::run(Some("nonexistent-branch".to_string()), false, false));
     assert!(result.is_err(), "merging nonexistent branch should error");
 }
 
@@ -169,7 +171,8 @@ fn merge_conflict_continue_weaves_branch() {
     let pre_merge_head = test_repo.head_oid();
 
     // Merge pauses — must not return Err.
-    let result = test_repo.in_dir(|| super::run(Some("feature-conflict".to_string()), false));
+    let result =
+        test_repo.in_dir(|| super::run(Some("feature-conflict".to_string()), false, false));
     assert!(
         result.is_ok(),
         "merge should return Ok on conflict: {:?}",
@@ -232,7 +235,7 @@ fn merge_conflict_abort_restores_state() {
 
     let pre_merge_head = test_repo.head_oid();
 
-    let result = test_repo.in_dir(|| super::run(Some("feature-abort".to_string()), false));
+    let result = test_repo.in_dir(|| super::run(Some("feature-abort".to_string()), false, false));
     assert!(
         result.is_ok(),
         "merge should return Ok on conflict: {:?}",
@@ -284,7 +287,9 @@ fn woven_in_other_worktree() -> (TestRepo, std::path::PathBuf) {
     let path = test_repo.add_worktree("work-foo", &["-b", "integration-foo", "origin/main"]);
     crate::git::run_git(&path, &["branch", "-q", "-u", "origin/main"]).unwrap();
     test_repo
-        .in_dir_path(&path, || super::run(Some("feature-a".to_string()), false))
+        .in_dir_path(&path, || {
+            super::run(Some("feature-a".to_string()), false, false)
+        })
         .unwrap();
     (test_repo, path)
 }
@@ -294,7 +299,7 @@ fn merge_refuses_branch_woven_in_other_worktree() {
     let (test_repo, _path) = woven_in_other_worktree();
     let head = test_repo.head_oid();
 
-    let result = test_repo.in_dir(|| super::run(Some("feature-a".to_string()), false));
+    let result = test_repo.in_dir(|| super::run(Some("feature-a".to_string()), false, false));
 
     let err = result.unwrap_err().to_string();
     assert!(err.contains("integration-foo"), "got: {err}");
@@ -311,7 +316,7 @@ fn merge_refuses_other_worktree_integration_branch() {
     let (test_repo, _path) = woven_in_other_worktree();
     let head = test_repo.head_oid();
 
-    let result = test_repo.in_dir(|| super::run(Some("integration-foo".to_string()), false));
+    let result = test_repo.in_dir(|| super::run(Some("integration-foo".to_string()), false, false));
 
     let err = result.unwrap_err().to_string();
     assert!(err.contains("checked out in the worktree"), "got: {err}");
@@ -348,7 +353,7 @@ fn merge_of_a_remote_branch_creates_its_local_branch() {
     remote_only_branch(&test_repo, "feature-r", "r.txt", "r");
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
 
     let info = repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
@@ -364,7 +369,7 @@ fn a_refused_merge_of_a_remote_branch_deletes_its_local_branch() {
     test_repo.write_file("r.txt", "untracked");
     let head = test_repo.head_oid();
 
-    let result = test_repo.in_dir(|| super::run(Some("origin/feature-r".to_string()), true));
+    let result = test_repo.in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false));
 
     assert!(result.is_err());
     assert!(!test_repo.branch_exists("feature-r"));
@@ -382,7 +387,7 @@ fn aborting_a_paused_merge_of_a_remote_branch_deletes_its_local_branch() {
     let head = test_repo.head_oid();
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
     assert!(crate::git::merge_is_in_progress(test_repo.repo.path()));
 
@@ -434,7 +439,7 @@ fn merge_keeps_staged_and_unstaged_changes() {
     let status = dirty_work(&test_repo);
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
 
     assert_eq!(test_repo.head_commit().parent_count(), 2);
@@ -459,7 +464,7 @@ fn merge_keeps_unstaged_change_to_a_merged_file() {
     test_repo.write_file("m.txt", "1\n2\n3\n4\n5 local\n");
 
     test_repo
-        .in_dir(|| super::run(Some("feature-m".to_string()), false))
+        .in_dir(|| super::run(Some("feature-m".to_string()), false, false))
         .unwrap();
 
     assert_eq!(test_repo.head_commit().parent_count(), 2);
@@ -504,7 +509,7 @@ fn dirty_work_overlapping(test_repo: &TestRepo) -> String {
 
 fn merge_feature_m(test_repo: &TestRepo) {
     test_repo
-        .in_dir(|| super::run(Some("feature-m".to_string()), false))
+        .in_dir(|| super::run(Some("feature-m".to_string()), false, false))
         .unwrap();
 }
 
@@ -591,7 +596,7 @@ fn merge_leaves_a_moved_submodule_alone() {
     assert!(status.contains(" M sub"), "{status}");
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
 
     assert_eq!(test_repo.head_commit().parent_count(), 2);
@@ -617,7 +622,7 @@ fn merge_keeps_your_version_of_a_conflicted_binary() {
     test_repo.write_file("b.bin", "a\0mine\n");
 
     test_repo
-        .in_dir(|| super::run(Some("feature-b".to_string()), false))
+        .in_dir(|| super::run(Some("feature-b".to_string()), false, false))
         .unwrap();
 
     assert!(state_exists(&test_repo));
@@ -661,7 +666,7 @@ fn merge_keeps_work_inside_a_submodule_with_submodule_recurse() {
     test_repo.stage_files(&["w.txt"]);
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
 
     assert_eq!(test_repo.head_commit().parent_count(), 2);
@@ -679,7 +684,7 @@ fn merge_refuses_during_a_cherry_pick() {
     test_repo.stage_files(&["w.txt"]);
 
     let err = test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap_err();
 
     assert!(err.to_string().contains("cherry-pick"), "{err}");
@@ -695,7 +700,7 @@ fn merge_continue_does_not_redo_a_replay_already_in_the_tree() {
     conflicting_branch(&test_repo);
     let status = dirty_work(&test_repo);
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     test_repo.write_file("shared.txt", "resolved");
     test_repo.stage_files(&["shared.txt"]);
@@ -728,7 +733,7 @@ fn merge_refuses_a_staged_submodule_change() {
     let head = test_repo.head_oid();
 
     let err = test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap_err();
 
     assert!(err.to_string().contains("`sub`"), "{err}");
@@ -747,7 +752,7 @@ fn merge_abort_gets_past_a_file_staged_then_edited_while_paused() {
     let status = dirty_work(&test_repo);
     let head = test_repo.head_oid();
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     test_repo.write_file("u.txt", "staged");
     test_repo.stage_files(&["u.txt"]);
@@ -772,7 +777,7 @@ fn merge_abort_returns_to_the_start_of_the_transaction() {
     let head = test_repo.head_oid();
 
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     test_repo.write_file("u.txt", "edited while paused");
     crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
@@ -794,7 +799,7 @@ fn merge_continue_replays_over_an_edit_made_while_paused() {
     test_repo.write_file("t.txt", "local\n");
 
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     assert_eq!(test_repo.read_file("t.txt"), "t\n", "set aside");
     test_repo.write_file("shared.txt", "resolved");
@@ -830,7 +835,7 @@ fn merge_finished_with_raw_git_still_replays_or_aborts() {
         let head = test_repo.head_oid();
 
         test_repo
-            .in_dir(|| super::run(Some("feature-c".to_string()), false))
+            .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
             .unwrap();
         test_repo.write_file("shared.txt", "resolved");
         test_repo.stage_files(&["shared.txt"]);
@@ -891,7 +896,7 @@ fn merge_conflict_continue_restores_staging() {
     let status = dirty_work(&test_repo);
 
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     test_repo.write_file("shared.txt", "resolved");
     test_repo.stage_files(&["shared.txt"]);
@@ -909,7 +914,7 @@ fn merge_conflict_abort_restores_staging() {
     let head = test_repo.head_oid();
 
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
 
@@ -928,7 +933,7 @@ fn merge_refused_by_git_restores_staging() {
     let head = test_repo.head_oid();
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap_err();
 
     assert_eq!(test_repo.head_oid(), head);
@@ -946,7 +951,7 @@ fn merge_refused_before_setting_aside_leaves_work_alone() {
     let lock = test_repo.repo.path().join("index.lock");
     std::fs::write(&lock, "").unwrap();
 
-    let result = test_repo.in_dir(|| super::run(Some("origin/feature-r".to_string()), true));
+    let result = test_repo.in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false));
     std::fs::remove_file(&lock).unwrap();
 
     result.unwrap_err();
@@ -972,7 +977,7 @@ fn merge_keeps_a_change_staged_then_undone_in_the_tree() {
     assert_eq!(test_repo.status_porcelain(), "MM s.txt\n");
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
 
     assert_eq!(test_repo.head_commit().parent_count(), 2);
@@ -988,7 +993,7 @@ fn merge_aborted_with_raw_git_is_not_reported_done() {
     let status = dirty_work(&test_repo);
     let head = test_repo.head_oid();
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     crate::git::merge_abort(&test_repo.workdir()).unwrap();
 
@@ -1025,7 +1030,7 @@ fn merge_keeps_the_state_when_setting_aside_fails_part_way() {
         .share_mode(FILE_SHARE_READ)
         .open(test_repo.workdir().join("z.txt"))
         .unwrap();
-    let result = test_repo.in_dir(|| super::run(Some("origin/feature-r".to_string()), true));
+    let result = test_repo.in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false));
     drop(lock);
 
     result.unwrap_err();
@@ -1115,7 +1120,7 @@ fn merge_refuses_unresolved_conflicts() {
     make_unmerged(&test_repo, "q.txt");
 
     let err = test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap_err();
 
     assert!(err.to_string().contains("unresolved conflicts"), "{err}");
@@ -1152,7 +1157,7 @@ fn merge_refuses_a_change_to_a_file_the_branch_deletes() {
         let head = test_repo.head_oid();
 
         let err = test_repo
-            .in_dir(|| super::run(Some("feature-d".to_string()), false))
+            .in_dir(|| super::run(Some("feature-d".to_string()), false, false))
             .unwrap_err();
 
         assert!(err.to_string().contains("`d.txt`"), "{err}");
@@ -1169,7 +1174,7 @@ fn merge_continue_finishes_a_state_from_an_older_loom() {
     let test_repo = TestRepo::new_with_remote();
     conflicting_branch(&test_repo);
     test_repo
-        .in_dir(|| super::run(Some("feature-c".to_string()), false))
+        .in_dir(|| super::run(Some("feature-c".to_string()), false, false))
         .unwrap();
     let path = test_repo.repo.path().join("loom/state.json");
     let mut state: serde_json::Value =
@@ -1198,7 +1203,7 @@ fn merge_with_both_sides_adding_a_file_pauses_and_aborts() {
     let head = test_repo.head_oid();
 
     test_repo
-        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true))
+        .in_dir(|| super::run(Some("origin/feature-r".to_string()), true, false))
         .unwrap();
 
     assert!(state_exists(&test_repo));
@@ -1224,7 +1229,7 @@ fn merge_refuses_a_branch_head_already_holds() {
     let head = test_repo.head_oid();
 
     let err = test_repo
-        .in_dir(|| super::run(Some("origin/old".to_string()), true))
+        .in_dir(|| super::run(Some("origin/old".to_string()), true, false))
         .unwrap_err();
 
     assert!(err.to_string().contains("already in"), "{err}");
@@ -1250,7 +1255,7 @@ fn the_picker_leaves_out_a_remote_branch_head_already_holds() {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             ui::install(tx, ui::test_words);
-            let result = super::run(None, true);
+            let result = super::run(None, true, false);
             ui::uninstall();
             result
         });
@@ -1283,7 +1288,7 @@ fn merge_accepts_branch_already_upstream_in_other_worktree() {
     let (test_repo, _path) = woven_in_other_worktree();
     test_repo.push_branch_to_remote_main("feature-a");
 
-    let result = test_repo.in_dir(|| super::run(Some("feature-a".to_string()), false));
+    let result = test_repo.in_dir(|| super::run(Some("feature-a".to_string()), false, false));
     assert!(result.is_ok(), "merge failed: {:?}", result.err());
 }
 
@@ -1306,7 +1311,7 @@ fn merge_refuses_a_file_removed_from_the_index_but_kept_on_disk() {
     let head = test_repo.head_oid();
 
     let err = test_repo
-        .in_dir(|| super::run(Some("feature-a".to_string()), false))
+        .in_dir(|| super::run(Some("feature-a".to_string()), false, false))
         .unwrap_err()
         .to_string();
 
@@ -1315,4 +1320,274 @@ fn merge_refuses_a_file_removed_from_the_index_but_kept_on_disk() {
     assert!(!state_exists(&test_repo));
     assert_eq!(test_repo.status_porcelain(), status);
     assert_eq!(test_repo.read_file("foo.txt"), "my local edits\n");
+}
+
+// ── pull requests ────────────────────────────────────────────────────────
+
+/// A commit on origin/main writing `file`, pushed to `dst` on the remote and
+/// left under no local ref.
+fn push_to_remote(test_repo: &TestRepo, dst: &str, file: &str) -> git2::Oid {
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("scratch", &base.to_string());
+    test_repo.switch_branch("scratch");
+    let tip = test_repo.commit(file, file);
+    test_repo.switch_branch("integration");
+    test_repo.delete_branch("scratch");
+    let workdir = test_repo.workdir();
+    crate::git::run_git(&workdir, &["push", "-q", "origin", &format!("{tip}:{dst}")]).unwrap();
+    if let Some(branch) = dst.strip_prefix("refs/heads/") {
+        let tracking = format!("refs/remotes/origin/{branch}");
+        crate::git::run_git(&workdir, &["update-ref", "-d", &tracking]).unwrap();
+    }
+    tip
+}
+
+fn merge_pull_request(test_repo: &TestRepo, head: super::PrHead) -> anyhow::Result<()> {
+    super::merge_pick(
+        &test_repo.repo,
+        &test_repo.workdir(),
+        test_repo.repo.path(),
+        super::Pick::PullRequest(head),
+    )
+}
+
+fn is_woven(test_repo: &TestRepo, branch: &str) -> bool {
+    let info = repo::gather_repo_info(&test_repo.repo, false, 1).unwrap();
+    info.branches.iter().any(|b| b.name == branch)
+}
+
+#[test]
+fn a_pull_request_on_no_remote_merges_through_pr_n() {
+    let test_repo = TestRepo::new_with_remote();
+    let tip = push_to_remote(&test_repo, "refs/pull/7/head", "p.txt");
+
+    merge_pull_request(
+        &test_repo,
+        super::PrHead::Pull {
+            number: 7,
+            remote: "origin".to_string(),
+        },
+    )
+    .unwrap();
+
+    assert!(is_woven(&test_repo, "pr/7"));
+    assert_eq!(test_repo.get_branch_target("pr/7"), tip);
+    let local = test_repo
+        .repo
+        .find_branch("pr/7", git2::BranchType::Local)
+        .unwrap();
+    assert!(local.upstream().is_err());
+}
+
+/// The remote-tracking ref is missing, as for a branch pushed since the last
+/// fetch: the merge fetches it.
+#[test]
+fn a_pull_request_on_a_remote_merges_through_a_branch_tracking_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let tip = push_to_remote(&test_repo, "refs/heads/feature-p", "p.txt");
+
+    merge_pull_request(
+        &test_repo,
+        super::PrHead::Remote {
+            number: 7,
+            remote: "origin".to_string(),
+            branch: "feature-p".to_string(),
+        },
+    )
+    .unwrap();
+
+    assert!(is_woven(&test_repo, "feature-p"));
+    assert_eq!(test_repo.get_branch_target("feature-p"), tip);
+    let local = test_repo
+        .repo
+        .find_branch("feature-p", git2::BranchType::Local)
+        .unwrap();
+    let upstream = local.upstream().unwrap();
+    assert_eq!(upstream.name().unwrap(), Some("origin/feature-p"));
+}
+
+#[test]
+fn a_pull_request_head_already_holds_is_refused_untouched() {
+    let test_repo = TestRepo::new_with_remote();
+    let held = test_repo.find_remote_branch_target("origin/main");
+    let workdir = test_repo.workdir();
+    let dst = format!("{held}:refs/pull/3/head");
+    crate::git::run_git(&workdir, &["push", "-q", "origin", &dst]).unwrap();
+    let head = test_repo.head_oid();
+
+    let err = merge_pull_request(
+        &test_repo,
+        super::PrHead::Pull {
+            number: 3,
+            remote: "origin".to_string(),
+        },
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(
+        err.contains("already in the integration branch's history"),
+        "{err}"
+    );
+    assert!(!test_repo.branch_exists("pr/3"));
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+fn pull_7() -> super::PrHead {
+    super::PrHead::Pull {
+        number: 7,
+        remote: "origin".to_string(),
+    }
+}
+
+#[test]
+fn aborting_a_paused_pull_request_merge_deletes_its_local_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    push_to_remote(&test_repo, "refs/pull/7/head", "shared.txt");
+    test_repo.write_file("shared.txt", "integration");
+    test_repo.stage_files(&["shared.txt"]);
+    test_repo.commit_staged("Integration change");
+    let head = test_repo.head_oid();
+
+    merge_pull_request(&test_repo, pull_7()).unwrap();
+    assert!(crate::git::merge_is_in_progress(test_repo.repo.path()));
+
+    crate::resume::abort_cmd(&test_repo.workdir(), test_repo.repo.path()).unwrap();
+
+    assert!(!test_repo.branch_exists("pr/7"));
+    assert_eq!(test_repo.head_oid(), head);
+}
+
+/// An untracked file the merge would overwrite makes git refuse it, after
+/// `pr/7` is created.
+#[test]
+fn a_pull_request_merge_git_refuses_deletes_its_local_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    push_to_remote(&test_repo, "refs/pull/7/head", "r.txt");
+    test_repo.write_file("r.txt", "untracked");
+    let head = test_repo.head_oid();
+
+    assert!(merge_pull_request(&test_repo, pull_7()).is_err());
+
+    assert!(!test_repo.branch_exists("pr/7"));
+    assert_eq!(test_repo.head_oid(), head);
+    assert_eq!(test_repo.read_file("r.txt"), "untracked");
+}
+
+#[test]
+fn a_pull_request_needs_a_github_integration_remote() {
+    let test_repo = TestRepo::new_with_remote();
+
+    for number in [Some("7".to_string()), None] {
+        let err = test_repo
+            .in_dir(|| super::run(number, false, true))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("on GitHub"), "{err}");
+    }
+}
+
+#[test]
+fn a_pull_request_is_named_by_its_number() {
+    let test_repo = TestRepo::new_with_remote();
+
+    let err = test_repo
+        .in_dir(|| super::run(Some("feature".to_string()), false, true))
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        err.contains("`feature` is not a pull request number"),
+        "{err}"
+    );
+}
+
+fn pull_request(number: u64, head_repo: Option<&str>, branch: &str, oid: &str) -> PullRequest {
+    PullRequest {
+        number,
+        title: format!("Title {number}"),
+        head_branch: branch.to_string(),
+        head_oid: oid.to_string(),
+        head_repo: head_repo.map(str::to_string),
+    }
+}
+
+fn track(test_repo: &TestRepo, branch: &str, remote: &str) {
+    test_repo.create_branch(branch);
+    test_repo.set_config(&format!("branch.{branch}.remote"), remote);
+    test_repo.set_config(
+        &format!("branch.{branch}.merge"),
+        &format!("refs/heads/{branch}"),
+    );
+}
+
+/// `narrow` fetches `main` only (`git remote add -t main`): a branch tracking
+/// another of its branches would have no upstream ref.
+#[test]
+fn the_picker_offers_pull_requests_neither_local_nor_held() {
+    let test_repo = TestRepo::new_with_remote();
+    let workdir = test_repo.workdir();
+    let add = |args: &[&str]| crate::git::run_git(&workdir, args).unwrap();
+    add(&[
+        "remote",
+        "add",
+        "alice",
+        "https://github.com/alice/repo.git",
+    ]);
+    add(&[
+        "remote",
+        "add",
+        "-t",
+        "main",
+        "narrow",
+        "https://github.com/n/repo.git",
+    ]);
+    test_repo.delete_branch("main");
+    track(&test_repo, "feature-a", "origin");
+    track(&test_repo, "dev", "origin");
+    test_repo.create_branch("pr/6");
+    let info = repo::gather_commit_graph(&test_repo.repo).unwrap();
+    let held = test_repo.head_oid().to_string();
+    let unknown = "1111111111111111111111111111111111111111";
+    let remotes = [
+        ("origin".to_string(), "owner/repo".to_string()),
+        ("alice".to_string(), "alice/repo".to_string()),
+        ("narrow".to_string(), "n/repo".to_string()),
+    ];
+    let prs = [
+        pull_request(1, Some("owner/repo"), "feature-a", unknown),
+        pull_request(2, Some("owner/repo"), "feature-b", &held),
+        pull_request(3, Some("Alice/repo"), "fix", unknown),
+        pull_request(4, Some("bob/repo"), "patch-1", unknown),
+        pull_request(5, None, "gone", unknown),
+        pull_request(6, Some("bob/repo"), "again", unknown),
+        pull_request(7, Some("alice/repo"), "dev", unknown),
+        pull_request(8, Some("owner/repo"), "main", unknown),
+        pull_request(9, Some("n/repo"), "topic", unknown),
+    ];
+
+    let candidates =
+        super::pr_candidates(&test_repo.repo, &workdir, &info, &remotes, "origin", &prs).unwrap();
+
+    let pull = |number| super::PrHead::Pull {
+        number,
+        remote: "origin".to_string(),
+    };
+    assert_eq!(
+        candidates,
+        [
+            (
+                "#3 Title 3 (Alice:fix)".to_string(),
+                super::PrHead::Remote {
+                    number: 3,
+                    remote: "alice".to_string(),
+                    branch: "fix".to_string(),
+                },
+            ),
+            ("#4 Title 4 (bob:patch-1)".to_string(), pull(4)),
+            ("#5 Title 5 (gone)".to_string(), pull(5)),
+            ("#7 Title 7 (alice:dev)".to_string(), pull(7)),
+            ("#9 Title 9 (n:topic)".to_string(), pull(9)),
+        ]
+    );
 }
