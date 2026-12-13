@@ -416,7 +416,8 @@ fn other_integrations(
 ) -> Result<Vec<OtherIntegration>> {
     let mut result = Vec::new();
     for checkout in git::git_worktree::worktree_checkouts(workdir)? {
-        if checkout.branch == current {
+        // A branch a rebase there only updates is one woven into it.
+        if checkout.branch == current || checkout.updated_by_rebase {
             continue;
         }
         let Ok(local) = repo.find_branch(&checkout.branch, BranchType::Local) else {

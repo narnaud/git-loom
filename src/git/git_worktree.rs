@@ -24,8 +24,9 @@ pub struct Worktree {
     pub prunable: bool,
 }
 
-/// A local branch checked out in a worktree, as git counts it: its HEAD, or
-/// the branch a rebase or bisect there started from (HEAD detached).
+/// A local branch checked out in a worktree, as git counts it: its HEAD, the
+/// branch a rebase or bisect there started from (HEAD detached), or a branch
+/// a rebase there updates.
 ///
 /// Bare and prunable (directory gone) worktrees are excluded.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,6 +34,9 @@ pub struct WorktreeCheckout {
     pub path: PathBuf,
     /// Branch name without the `refs/heads/` prefix.
     pub branch: String,
+    /// Held only because a rebase there updates it as it finishes
+    /// (`rebase-merge/update-refs`): that worktree is on another branch.
+    pub updated_by_rebase: bool,
 }
 
 /// Every registered worktree, the main one first, as git lists them.
@@ -67,9 +71,10 @@ pub fn worktree_checkouts(workdir: &Path) -> Result<Vec<WorktreeCheckout>> {
         .flat_map(|w| {
             busy_branches(&w.path)
                 .into_iter()
-                .map(|branch| WorktreeCheckout {
+                .map(|(branch, updated_by_rebase)| WorktreeCheckout {
                     path: w.path.clone(),
                     branch,
+                    updated_by_rebase,
                 })
         })
         .collect();
@@ -84,10 +89,11 @@ pub fn worktree_checkouts(workdir: &Path) -> Result<Vec<WorktreeCheckout>> {
 }
 
 /// The branches a rebase (`rebase-merge/head-name`, `rebase-apply/head-name`)
-/// or a bisect (`BISECT_START`) in the worktree at `path` started from: git
-/// refuses to check them out or delete them elsewhere, and finishing the
+/// or a bisect (`BISECT_START`) in the worktree at `path` started from, then
+/// those a rebase there updates (`rebase-merge/update-refs`, flagged `true`):
+/// git refuses to check them out or delete them elsewhere, and finishing the
 /// rebase or bisect writes them back.
-fn busy_branches(path: &Path) -> Vec<String> {
+fn busy_branches(path: &Path) -> Vec<(String, bool)> {
     let Ok(repo) = git2::Repository::open(path) else {
         return Vec::new();
     };
@@ -101,7 +107,18 @@ fn busy_branches(path: &Path) -> Vec<String> {
         .filter_map(|file| read(file)?.strip_prefix("refs/heads/").map(str::to_string));
     // A bisect started on a branch records its short name.
     let bisecting = read("BISECT_START").filter(|name| !name.is_empty());
-    rebasing.chain(bisecting).collect()
+    // Lines of three, the ref then its old and new object names, which never
+    // start like a ref.
+    let update_refs = read("rebase-merge/update-refs").unwrap_or_default();
+    let updated = update_refs
+        .lines()
+        .filter_map(|line| line.strip_prefix("refs/heads/"))
+        .map(|branch| (branch.to_string(), true));
+    rebasing
+        .chain(bisecting)
+        .map(|branch| (branch, false))
+        .chain(updated)
+        .collect()
 }
 
 fn checkouts(worktrees: Vec<Worktree>) -> Vec<WorktreeCheckout> {
@@ -112,6 +129,7 @@ fn checkouts(worktrees: Vec<Worktree>) -> Vec<WorktreeCheckout> {
             Some(WorktreeCheckout {
                 path: w.path,
                 branch: w.branch?,
+                updated_by_rebase: false,
             })
         })
         .collect()
@@ -203,9 +221,18 @@ pub fn ensure_not_checked_out_elsewhere(
 
     match blocked.as_slice() {
         [] => Ok(()),
+        [one] if one.updated_by_rebase => bail!(
+            "Cannot rewrite branch `{}` — a rebase at `{}` updates it as it finishes\n\
+             That rebase could no longer write it. Finish it there with `loom continue` or \
+             `loom abort`, then retry",
+            one.branch,
+            one.path.display()
+        ),
+        // Ending a rebase or bisect checks out the branch it started from again.
         [one] => bail!(
             "Cannot rewrite branch `{}` — it is checked out at `{}`\n\
-             That worktree's index and files would stay at the old tip. Check out \
+             That worktree's index and files would stay at the old tip. End any rebase or \
+             bisect there (`loom continue`, `loom abort`, `git bisect reset`) and check out \
              another branch there (or remove the worktree), then retry",
             one.branch,
             one.path.display()
@@ -213,12 +240,20 @@ pub fn ensure_not_checked_out_elsewhere(
         many => {
             let list: Vec<String> = many
                 .iter()
-                .map(|c| format!("  `{}` at `{}`", c.branch, c.path.display()))
+                .map(|c| {
+                    let updated = if c.updated_by_rebase {
+                        " (a rebase there updates it)"
+                    } else {
+                        ""
+                    };
+                    format!("  `{}` at `{}`{updated}", c.branch, c.path.display())
+                })
                 .collect();
             bail!(
                 "Cannot rewrite branches that are checked out in other worktrees:\n{}\n\
-                 Their indexes and files would stay at the old tips. Check out other \
-                 branches there (or remove the worktrees), then retry",
+                 Their indexes and files would stay at the old tips. End any rebase or bisect \
+                 there (`loom continue`, `loom abort`, `git bisect reset`) and check out other \
+                 branches where they are checked out (or remove the worktrees), then retry",
                 list.join("\n")
             )
         }

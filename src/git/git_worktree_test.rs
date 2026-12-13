@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{WorktreeCheckout, parse_worktree_list};
-use crate::core::test_helpers::{TestRepo, mentions_path};
+use crate::core::test_helpers::{BREAK_FIRST, TestRepo, mentions_path};
 use crate::core::weave;
 use crate::core::weave::Weave;
 use crate::git::{self, RebaseOutcome};
@@ -50,10 +50,12 @@ prunable gitdir file points to non-existent location
             WorktreeCheckout {
                 path: PathBuf::from("/repo"),
                 branch: "main".to_string(),
+                updated_by_rebase: false,
             },
             WorktreeCheckout {
                 path: PathBuf::from("/repo-wt"),
                 branch: "feature".to_string(),
+                updated_by_rebase: false,
             },
         ]
     );
@@ -268,11 +270,8 @@ fn separate_git_dir_named_dot_git_is_exempt() {
     ensure_not_checked_out_elsewhere(&work, &["integration".to_string()]).unwrap();
 }
 
-/// Prepend a `break` to the todo, so the rebase stops before its first step.
-const BREAK_FIRST: &str =
-    "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f";
-
-/// `branch` is listed once, at `wt`, and a rewrite moving it is refused.
+/// `branch` is listed once, at `wt`, and a rewrite moving it is refused with
+/// the advice that frees it.
 fn assert_checked_out_at(t: &TestRepo, newbase: &str, branch: &str, wt: &Path) {
     let checkouts = super::worktree_checkouts(&t.workdir()).unwrap();
     let listed: Vec<_> = checkouts.iter().filter(|c| c.branch == branch).collect();
@@ -281,6 +280,7 @@ fn assert_checked_out_at(t: &TestRepo, newbase: &str, branch: &str, wt: &Path) {
         listed[0].path.canonicalize().unwrap(),
         wt.canonicalize().unwrap()
     );
+    assert!(!listed[0].updated_by_rebase);
 
     let old_tip = t.get_branch_target(branch);
     let err = weave_rebase(t, newbase).unwrap_err().to_string();
@@ -289,7 +289,82 @@ fn assert_checked_out_at(t: &TestRepo, newbase: &str, branch: &str, wt: &Path) {
         "{err}"
     );
     assert!(mentions_path(&err, wt), "{err}");
+    assert!(
+        err.contains(
+            "End any rebase or bisect there (`loom continue`, `loom abort`, `git bisect \
+             reset`) and check out another branch there (or remove the worktree), then retry"
+        ),
+        "{err}"
+    );
     assert_eq!(t.get_branch_target(branch), old_tip);
+}
+
+/// `feature`, woven into `integration`, gets a `top` branch at `wt`, whose
+/// rebase is paused with `feature` in its `update-refs`.
+fn rebase_updating_feature(t: &TestRepo) -> PathBuf {
+    let wt = add_worktree(t, "wt", &["-b", "top"], "feature");
+    std::fs::write(wt.join("t1.txt"), "T1").unwrap();
+    git::run_git(&wt, &["add", "t1.txt"]).unwrap();
+    git::run_git(&wt, &["commit", "-q", "-m", "T1"]).unwrap();
+    let rebase = ["-c", BREAK_FIRST, "rebase", "-i", "--update-refs", "HEAD~2"];
+    git::run_git(&wt, &rebase).unwrap();
+    wt
+}
+
+/// Every loom rebase passes `--update-refs`, so a worktree paused in a loom
+/// operation holds each branch woven into its integration branch this way.
+#[test]
+fn a_branch_a_rebase_elsewhere_updates_counts_as_checked_out() {
+    let (t, newbase) = setup_weave_repo();
+    let wt = rebase_updating_feature(&t);
+
+    let checkouts = super::worktree_checkouts(&t.workdir()).unwrap();
+    let listed: Vec<_> = checkouts.iter().filter(|c| c.branch == "feature").collect();
+    assert_eq!(listed.len(), 1, "{checkouts:?}");
+    assert!(listed[0].updated_by_rebase);
+
+    let old_tip = t.get_branch_target("feature");
+    let err = weave_rebase(&t, &newbase).unwrap_err().to_string();
+    assert!(
+        err.contains("Cannot rewrite branch `feature` — a rebase at `"),
+        "{err}"
+    );
+    assert!(mentions_path(&err, &wt), "{err}");
+    assert!(
+        err.ends_with(
+            "That rebase could no longer write it. Finish it there with `loom continue` or \
+             `loom abort`, then retry"
+        ),
+        "{err}"
+    );
+    assert_eq!(t.get_branch_target("feature"), old_tip);
+}
+
+#[test]
+fn branches_held_in_different_ways_are_listed_together() {
+    let (t, _newbase) = setup_weave_repo();
+    let wt = rebase_updating_feature(&t);
+    let other = add_worktree(&t, "other", &[], "newbase");
+
+    let branches = ["feature".to_string(), "newbase".to_string()];
+    let err = ensure_not_checked_out_elsewhere(&t.workdir(), &branches)
+        .unwrap_err()
+        .to_string();
+
+    // git lists linked worktrees in directory order, which varies.
+    let line = |branch: &str| {
+        let prefix = format!("  `{branch}` at `");
+        err.lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("{err}"))
+    };
+    assert!(mentions_path(line("feature"), &wt), "{err}");
+    assert!(
+        line("feature").ends_with("` (a rebase there updates it)"),
+        "{err}"
+    );
+    assert!(mentions_path(line("newbase"), &other), "{err}");
+    assert!(line("newbase").ends_with('`'), "{err}");
 }
 
 /// A rebase detaches HEAD in its worktree, yet git counts the branch it

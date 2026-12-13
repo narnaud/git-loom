@@ -1,5 +1,5 @@
 use crate::core::repo;
-use crate::core::test_helpers::TestRepo;
+use crate::core::test_helpers::{BREAK_FIRST, TestRepo};
 
 /// Merging a non-woven local branch weaves it into integration.
 #[test]
@@ -304,6 +304,31 @@ fn merge_refuses_branch_woven_in_other_worktree() {
         "got: {err}"
     );
     assert_eq!(test_repo.head_oid(), head);
+}
+
+/// A rebase paused in `work-foo` detaches its HEAD and updates `feature-a`:
+/// `integration-foo` stays that worktree's integration branch, and
+/// `feature-a`, given an upstream, must not pass for one.
+#[test]
+fn a_worktree_paused_mid_rebase_keeps_only_its_integration_branch() {
+    let (test_repo, path) = woven_in_other_worktree();
+    let push = ["push", "-q", "-u", "origin", "feature-a"];
+    crate::git::run_git(&test_repo.workdir(), &push).unwrap();
+    let rebase = [
+        "-c",
+        BREAK_FIRST,
+        "rebase",
+        "-i",
+        "--update-refs",
+        "origin/main",
+    ];
+    crate::git::run_git(&path, &rebase).unwrap();
+
+    let others =
+        super::other_integrations(&test_repo.repo, &test_repo.workdir(), "integration").unwrap();
+
+    let branches: Vec<_> = others.iter().map(|o| o.branch.as_str()).collect();
+    assert_eq!(branches, ["integration-foo"]);
 }
 
 #[test]
