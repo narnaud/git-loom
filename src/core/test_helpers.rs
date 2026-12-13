@@ -24,6 +24,11 @@ pub fn mentions_path(output: &str, path: &Path) -> bool {
     output.replace('\\', "/").contains(&wanted)
 }
 
+/// A `-c` value that prepends a `break` to a `git rebase -i` todo, so the
+/// rebase stops before its first step.
+pub const BREAK_FIRST: &str =
+    "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f";
+
 /// A test repository wrapper with convenient helper methods.
 pub struct TestRepo {
     pub repo: Repository,
