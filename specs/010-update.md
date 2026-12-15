@@ -112,9 +112,14 @@ git-loom update [<branch>] [--yes]
    TUI menu (Spec 020); without a prompt (`--yes`, the config below, agent
    mode) the two kinds are listed as warnings instead.
    Use `--yes`, or set `loom.pruneGoneBranches` to `true` in git config, to
-   skip the prompt. Branches are force-deleted (`git branch -D`); each one
-   prints a success message with the tip it had, so it can be revived. If a
-   branch cannot be deleted (checked out in another worktree, for instance),
+   skip the prompt. Branches are force-deleted as `git branch -D` deletes
+   them, but only while still at the tip they had when listed: `git
+   update-ref -d` with that tip, then the `branch.<name>` config. A branch
+   that moved since is skipped: `"Skipped branch '<name>' — it moved after it
+   was checked (was <short>)"`. Each deleted one prints a success message
+   with the tip it had, so it can be revived. If a branch cannot be deleted
+   (checked out in a worktree as Spec 004 counts it, a rebase or bisect
+   there included, for instance),
    a warning is printed instead: `"Skipped branch '<name>' — could not delete
    it (run 'loom trace' for the git error)"` — the remaining branches are
    still processed.

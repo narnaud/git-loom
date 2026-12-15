@@ -84,7 +84,8 @@ pub fn worktree_checkouts(workdir: &Path) -> Result<Vec<WorktreeCheckout>> {
 }
 
 /// The branches a rebase (`rebase-merge/head-name`, `rebase-apply/head-name`)
-/// or a bisect (`BISECT_START`) in the worktree at `path` started from: git
+/// or a bisect (`BISECT_START`) in the worktree at `path` started from, and
+/// the branches a rebase still has to update (`rebase-merge/update-refs`): git
 /// refuses to check them out or delete them elsewhere, and finishing the
 /// rebase or bisect writes them back.
 fn busy_branches(path: &Path) -> Vec<String> {
@@ -101,7 +102,15 @@ fn busy_branches(path: &Path) -> Vec<String> {
         .filter_map(|file| read(file)?.strip_prefix("refs/heads/").map(str::to_string));
     // A bisect started on a branch records its short name.
     let bisecting = read("BISECT_START").filter(|name| !name.is_empty());
-    rebasing.chain(bisecting).collect()
+    // One `refs/heads/<name>` line per branch, each followed by two object ids.
+    let updating = read("rebase-merge/update-refs")
+        .into_iter()
+        .flat_map(|text| {
+            text.lines()
+                .filter_map(|line| line.strip_prefix("refs/heads/").map(str::to_string))
+                .collect::<Vec<_>>()
+        });
+    rebasing.chain(updating).chain(bisecting).collect()
 }
 
 fn checkouts(worktrees: Vec<Worktree>) -> Vec<WorktreeCheckout> {

@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::run_git;
+use crate::core::msg;
 
 /// Validate a branch name using `git check-ref-format`.
 ///
@@ -47,6 +48,73 @@ pub fn branch_delete(workdir: &Path, name: &str) -> Result<()> {
     run_git(workdir, &["branch", "-D", name])
         .with_context(|| format!("Failed to delete branch '{}'", name))?;
 
+    Ok(())
+}
+
+/// Delete local branch `name` only while it is at `oid`, as `git branch -D`
+/// does otherwise: the ref by compare-and-swap, then its `branch.<name>`
+/// config. Refused for a branch checked out in any worktree, or queued for
+/// update by a rebase there, which `update-ref` would delete regardless. The
+/// config of a branch recreated meanwhile is kept, and a config cleanup that
+/// fails after the ref is gone only warns.
+pub fn branch_delete_at(workdir: &Path, name: &str, oid: &str) -> Result<()> {
+    if super::git_worktree::worktree_checkouts(workdir)?
+        .iter()
+        .any(|c| c.branch == name)
+    {
+        bail!("Branch `{name}` is checked out or being rebased in a worktree");
+    }
+    run_git(
+        workdir,
+        &[
+            "update-ref",
+            "--no-deref",
+            "-d",
+            &format!("refs/heads/{name}"),
+            oid,
+        ],
+    )
+    .with_context(|| {
+        format!(
+            "Failed to delete branch '{}' (run `loom trace` for the git error)",
+            name
+        )
+    })?;
+    // As `git branch -D` does, keep the config of a branch recreated since.
+    let recreated = git2::Repository::discover(workdir)
+        .is_ok_and(|repo| repo.find_reference(&format!("refs/heads/{name}")).is_ok());
+    if !recreated && let Err(e) = remove_branch_config(workdir, name) {
+        msg::warn(&format!(
+            "Removed branch `{name}` but could not remove its config: {e:#}"
+        ));
+    }
+    Ok(())
+}
+
+/// Remove the `branch.<name>` config section, if the local config has one.
+/// `branch.<name>.child.remote` belongs to branch `<name>.child`, not to `<name>`.
+fn remove_branch_config(workdir: &Path, name: &str) -> Result<()> {
+    let mut configured = false;
+    git2::Repository::discover(workdir)?
+        .config()?
+        .open_level(git2::ConfigLevel::Local)?
+        .snapshot()?
+        .entries(None)?
+        .for_each(|entry| {
+            configured |= entry
+                .name()
+                .ok()
+                .and_then(|n| n.strip_prefix("branch."))
+                .and_then(|rest| rest.rsplit_once('.'))
+                .is_some_and(|(subsection, _)| subsection == name)
+        })?;
+    if configured {
+        run_git(
+            workdir,
+            &["config", "--remove-section", &format!("branch.{name}")],
+        )
+        .context("Failed to remove the branch config section")?;
+    }
     Ok(())
 }
 
