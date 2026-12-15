@@ -2186,3 +2186,28 @@ fn update_refuses_a_branch_whose_remote_is_gone() {
         "`origin/feature-a` is gone: the remote no longer has it"
     );
 }
+
+/// `gone` moved to a new commit after it was listed: it is kept, and `done`,
+/// still where it was listed, is removed.
+#[test]
+fn removal_skips_a_branch_that_moved_since_it_was_listed() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at_commit("gone", base);
+    test_repo.create_branch_at_commit("done", base);
+    let moved = test_repo.commit("G2", "g2.txt");
+    test_repo
+        .repo
+        .reference("refs/heads/gone", moved, true, "test")
+        .unwrap();
+    let (gone_name, done_name) = ("gone".to_string(), "done".to_string());
+
+    super::remove_branches(
+        &test_repo.workdir(),
+        &test_repo.repo,
+        &[(&gone_name, Some(base)), (&done_name, Some(base))],
+    );
+
+    assert_eq!(test_repo.get_branch_target("gone"), moved);
+    assert!(!test_repo.branch_exists("done"));
+}

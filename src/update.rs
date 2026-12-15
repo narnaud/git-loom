@@ -434,7 +434,12 @@ fn post_update(workdir: &Path, repo: &git2::Repository, ctx: &UpdateContext) -> 
         .filter(|name| !gone.contains(name) && repo.find_branch(name, BranchType::Local).is_ok())
         .cloned()
         .collect();
-    let to_remove: Vec<&String> = merged.iter().chain(gone.iter()).collect();
+    // The tip each had when listed: the question may stay open for a while.
+    let to_remove: Vec<(&String, Option<Oid>)> = merged
+        .iter()
+        .chain(gone.iter())
+        .map(|name| (name, repo.refname_to_id(&format!("refs/heads/{name}")).ok()))
+        .collect();
     if !to_remove.is_empty() {
         let auto = ctx.skip_confirm || repo::prune_gone_branches(repo);
         // Post-mutation prompt: the pull-rebase already succeeded, so agent
@@ -467,31 +472,41 @@ fn post_update(workdir: &Path, repo: &git2::Repository, ctx: &UpdateContext) -> 
             true
         };
         if confirmed {
-            for name in to_remove {
-                // Capture the tip before deletion so users can revive the branch.
-                let short_id = repo
-                    .revparse_single(name)
-                    .ok()
-                    .map(|obj| git::short_hash(&obj.id().to_string()).to_string());
-                match git::branch_delete(workdir, name) {
-                    Ok(()) => match &short_id {
-                        Some(id) => {
-                            msg::success(&format!("Removed branch `{}` (was {})", name, id))
-                        }
-                        None => msg::success(&format!("Removed branch `{}`", name)),
-                    },
-                    Err(_) => {
-                        msg::warn(&format!(
-                            "Skipped branch `{}` — could not delete it (run `loom trace` for the git error)",
-                            name
-                        ));
-                    }
-                }
-            }
+            remove_branches(workdir, repo, &to_remove);
         }
     }
 
     Ok(())
+}
+
+/// Delete each listed branch, except one that moved since it was listed.
+fn remove_branches(workdir: &Path, repo: &Repository, listed: &[(&String, Option<Oid>)]) {
+    for (name, listed_tip) in listed {
+        // Capture the tip before deletion so users can revive the branch.
+        let tip = repo.refname_to_id(&format!("refs/heads/{name}")).ok();
+        let short_id = tip.map(|id| git::short_hash(&id.to_string()).to_string());
+        // A branch that took new commits since it was listed may hold
+        // work: keep it.
+        if tip != *listed_tip {
+            msg::warn(&format!(
+                "Skipped branch `{}` — it moved since it was listed",
+                name
+            ));
+            continue;
+        }
+        match git::branch_delete(workdir, name) {
+            Ok(()) => match &short_id {
+                Some(id) => msg::success(&format!("Removed branch `{}` (was {})", name, id)),
+                None => msg::success(&format!("Removed branch `{}`", name)),
+            },
+            Err(_) => {
+                msg::warn(&format!(
+                    "Skipped branch `{}` — could not delete it (run `loom trace` for the git error)",
+                    name
+                ));
+            }
+        }
+    }
 }
 
 /// On a Gerrit remote, ask the server what it holds for each feature branch,

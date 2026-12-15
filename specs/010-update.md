@@ -118,6 +118,10 @@ git-loom update [<branch>] [--yes]
    a warning is printed instead: `"Skipped branch '<name>' — could not delete
    it (run 'loom trace' for the git error)"` — the remaining branches are
    still processed.
+   Each branch's tip is recorded when it is listed. Right before its delete,
+   a branch that no longer has that tip (new commits landed while the
+   question was open) is skipped with a warning: `"Skipped branch '<name>' —
+   it moved since it was listed"`.
 
 **What stays the same:**
 - Feature branch refs are kept in sync via `--update-refs`
