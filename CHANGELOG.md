@@ -5,20 +5,20 @@
 
 ### Features ✨
 
-* **tui:** drag the pane border to resize ([66d1bb4](https://github.com/narnaud/git-loom/commit/66d1bb45f8bfc4a7649ae1ff5a927dc7f07f4d8c))
-* **tui:** mark the pane border with a grip ([f71aa99](https://github.com/narnaud/git-loom/commit/f71aa9921a459be7913dc1215bef1bb399fa8ba4))
-* **tui:** scroll the diff sideways with the wheel ([99a672a](https://github.com/narnaud/git-loom/commit/99a672a7a290754c09f9711c1fd42440bfac5638))
+* **tui:** drag the pane border to resize ([66d1bb4](https://github.com/narnaud/git-loom/commit/66d1bb45f8bfc4a7649ae1ff5a927dc7f07f4d8c)) by @jangmarker
+* **tui:** mark the pane border with a grip ([f71aa99](https://github.com/narnaud/git-loom/commit/f71aa9921a459be7913dc1215bef1bb399fa8ba4)) by @jangmarker
+* **tui:** scroll the diff sideways with the wheel ([99a672a](https://github.com/narnaud/git-loom/commit/99a672a7a290754c09f9711c1fd42440bfac5638)) by @jangmarker
 
 
 ### Bug Fixes 🐞
 
-* **deps:** bump openssl-sys to 0.9.118 to build with OpenSSL 4 ([2b25804](https://github.com/narnaud/git-loom/commit/2b2580402d2023f9b80a7ccc377c742fbecddefb))
-* **tui:** keep a diff wheel scroll to one axis ([2256872](https://github.com/narnaud/git-loom/commit/2256872cfbca0fb10a3c9870e4076409ea2b71cf))
+* **deps:** bump openssl-sys to 0.9.118 to build with OpenSSL 4 ([2b25804](https://github.com/narnaud/git-loom/commit/2b2580402d2023f9b80a7ccc377c742fbecddefb)) by @frankosterfeld
+* **tui:** keep a diff wheel scroll to one axis ([2256872](https://github.com/narnaud/git-loom/commit/2256872cfbca0fb10a3c9870e4076409ea2b71cf)) by @jangmarker
 
 
 ### Changes
 
-* **tui:** clamp the split in one place ([9fd2fde](https://github.com/narnaud/git-loom/commit/9fd2fdeda67838f0178591ecf33c7e25162353e8))
+* **tui:** clamp the split in one place ([9fd2fde](https://github.com/narnaud/git-loom/commit/9fd2fdeda67838f0178591ecf33c7e25162353e8)) by @jangmarker
 
 ## [1.4.0](https://github.com/narnaud/git-loom/compare/v1.3.0...v1.4.0) (2026-12-13)
 
