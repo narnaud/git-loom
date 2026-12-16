@@ -2536,7 +2536,14 @@ impl ShellApp for App<'_> {
         }
     }
 
-    fn handle_mouse(&mut self, pane: PaneId, kind: MouseEventKind, pos: Position, area: Rect) {
+    fn handle_mouse(
+        &mut self,
+        pane: PaneId,
+        kind: MouseEventKind,
+        modifiers: KeyModifiers,
+        pos: Position,
+        area: Rect,
+    ) {
         if let (Some(paused), PaneId::Left) = (&mut self.paused, pane) {
             match kind {
                 MouseEventKind::Down(MouseButton::Left) => {
@@ -2594,9 +2601,17 @@ impl ShellApp for App<'_> {
                 MouseEventKind::ScrollDown => self.move_cursor(1),
                 _ => {}
             },
-            PaneId::Right => match kind {
-                MouseEventKind::ScrollUp => self.diff.scroll_by(-3),
-                MouseEventKind::ScrollDown => self.diff.scroll_by(3),
+            // Shift+wheel is how terminals scroll sideways with a mouse that
+            // has no horizontal wheel.
+            PaneId::Right => match (kind, modifiers.contains(KeyModifiers::SHIFT)) {
+                (MouseEventKind::ScrollLeft, _) | (MouseEventKind::ScrollUp, true) => {
+                    self.diff.scroll_across(-SIDEWAYS_STEP)
+                }
+                (MouseEventKind::ScrollRight, _) | (MouseEventKind::ScrollDown, true) => {
+                    self.diff.scroll_across(SIDEWAYS_STEP)
+                }
+                (MouseEventKind::ScrollUp, false) => self.diff.scroll_by(-3),
+                (MouseEventKind::ScrollDown, false) => self.diff.scroll_by(3),
                 _ => {}
             },
         }

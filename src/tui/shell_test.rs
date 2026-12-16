@@ -16,6 +16,7 @@ struct StubApp {
     theme: TuiTheme,
     keys: Vec<(PaneId, KeyCode)>,
     mouse: Vec<(PaneId, MouseEventKind)>,
+    mouse_modifiers: Vec<KeyModifiers>,
     notice: Option<String>,
     mode_hint: Option<String>,
     cleared: usize,
@@ -38,6 +39,7 @@ impl StubApp {
             theme: TuiTheme::from_graph_theme(&Theme::dark()),
             keys: Vec::new(),
             mouse: Vec::new(),
+            mouse_modifiers: Vec::new(),
             notice: None,
             mode_hint: None,
             cleared: 0,
@@ -82,8 +84,16 @@ impl ShellApp for StubApp {
         KeyResult::Handled
     }
 
-    fn handle_mouse(&mut self, pane: PaneId, kind: MouseEventKind, _pos: Position, _area: Rect) {
+    fn handle_mouse(
+        &mut self,
+        pane: PaneId,
+        kind: MouseEventKind,
+        modifiers: KeyModifiers,
+        _pos: Position,
+        _area: Rect,
+    ) {
         self.mouse.push((pane, kind));
+        self.mouse_modifiers.push(modifiers);
     }
 
     fn render_pane(&mut self, frame: &mut Frame, _pane: PaneId, area: Rect, focused: bool) {
@@ -304,6 +314,25 @@ fn wheel_does_not_move_focus() {
         shell.app.mouse,
         vec![(PaneId::Right, MouseEventKind::ScrollDown)]
     );
+}
+
+#[test]
+fn shift_wheel_reaches_the_app_unchanged() {
+    let mut shell = Shell::new(StubApp::new());
+    render(&mut shell, 80, 12);
+    let left = shell.areas()[0];
+
+    shell.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: left.x + 1,
+        row: left.y + 1,
+        modifiers: KeyModifiers::SHIFT,
+    }));
+    assert_eq!(
+        shell.app.mouse,
+        vec![(PaneId::Left, MouseEventKind::ScrollUp)]
+    );
+    assert_eq!(shell.app.mouse_modifiers, vec![KeyModifiers::SHIFT]);
 }
 
 #[test]

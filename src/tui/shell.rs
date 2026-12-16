@@ -128,7 +128,14 @@ pub(crate) trait ShellApp {
 
     /// Mouse event inside `pane`'s rect. The shell has already hit-tested and
     /// moved focus on mouse-down; `area` is the pane rect for offset math.
-    fn handle_mouse(&mut self, pane: PaneId, kind: MouseEventKind, pos: Position, area: Rect);
+    fn handle_mouse(
+        &mut self,
+        pane: PaneId,
+        kind: MouseEventKind,
+        modifiers: KeyModifiers,
+        pos: Position,
+        area: Rect,
+    );
 
     /// Full pane content including its Block — titles stay app-owned.
     fn render_pane(&mut self, frame: &mut Frame, pane: PaneId, area: Rect, focused: bool);
@@ -536,7 +543,8 @@ impl<A: ShellApp> Shell<A> {
                 if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
                     self.focus = pane;
                 }
-                self.app.handle_mouse(pane, mouse.kind, pos, area);
+                self.app
+                    .handle_mouse(pane, mouse.kind, mouse.modifiers, pos, area);
                 None
             }
             Event::Resize(..) => {
