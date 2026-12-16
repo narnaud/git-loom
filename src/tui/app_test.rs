@@ -5346,6 +5346,34 @@ fn horizontal_and_shift_wheel_scroll_the_diff_sideways() {
     );
 }
 
+#[test]
+fn a_diff_wheel_event_scrolls_only_on_the_axis_of_most_recent_events() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    let t0 = Instant::now();
+    let ms = |n| t0 + Duration::from_millis(n);
+    let (down, right) = (MouseEventKind::ScrollDown, MouseEventKind::ScrollRight);
+
+    for (kind, at) in [(down, 0), (down, 20), (down, 40), (right, 60), (down, 80)] {
+        app.wheel_diff(kind, KeyModifiers::NONE, ms(at));
+    }
+    assert_eq!((app.diff.across(), app.diff.scroll()), (0, 12));
+
+    // A stray sideways touch-down starting the next scroll.
+    for (kind, at) in [(right, 300), (down, 320), (down, 340)] {
+        app.wheel_diff(kind, KeyModifiers::NONE, ms(at));
+    }
+    assert_eq!((app.diff.across(), app.diff.scroll()), (2, 15));
+
+    for at in (600..760).step_by(20) {
+        app.wheel_diff(down, KeyModifiers::NONE, ms(at));
+    }
+    for at in (760..860).step_by(20) {
+        app.wheel_diff(right, KeyModifiers::NONE, ms(at));
+    }
+    assert_eq!((app.diff.across(), app.diff.scroll()), (4, 39));
+}
+
 // ── Pane layout ──────────────────────────────────────────────────────────
 
 fn local_config(repo: &crate::core::test_helpers::TestRepo) -> String {

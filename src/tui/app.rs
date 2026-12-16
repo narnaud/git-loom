@@ -9,9 +9,9 @@
 //! runs before any action, as a nested shell on the same terminal.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
@@ -174,7 +174,6 @@ struct Paused {
 
 /// Rows above the files in the paused view: the headline and a gap.
 const PAUSED_HEADER_ROWS: usize = 2;
-const SIDEWAYS_STEP: i32 = 2;
 
 impl Paused {
     fn load(workdir: &std::path::Path, git_dir: &std::path::Path) -> Option<Paused> {
@@ -408,6 +407,7 @@ struct App<'a> {
     mode: Mode,
     /// Right-pane scroll state.
     diff: DiffPane,
+    diff_wheel: WheelScroll,
     /// Diff lines cached per row key.
     diff_cache: HashMap<String, Vec<Line<'static>>>,
     /// Row key to put the cursor on after the next reload, for an action that
@@ -463,6 +463,7 @@ impl<'a> App<'a> {
             context,
             mode: Mode::Normal,
             diff: DiffPane::new(),
+            diff_wheel: WheelScroll::default(),
             diff_cache: HashMap::new(),
             next_cursor: None,
             fallback_cursor: None,
@@ -1076,6 +1077,31 @@ impl<'a> App<'a> {
         };
         if let Some(action) = action {
             self.start_action(action);
+        }
+    }
+
+    /// Scrolls the diff for a wheel event on the main axis of the ongoing
+    /// scroll.
+    fn wheel_diff(&mut self, kind: MouseEventKind, modifiers: KeyModifiers, now: Instant) {
+        // Shift+wheel is how terminals scroll sideways with a mouse that has
+        // no horizontal wheel.
+        let shift = modifiers.contains(KeyModifiers::SHIFT);
+        let (axis, delta) = match kind {
+            MouseEventKind::ScrollLeft => (Axis::Sideways, -SIDEWAYS_STEP),
+            MouseEventKind::ScrollRight => (Axis::Sideways, SIDEWAYS_STEP),
+            MouseEventKind::ScrollUp if shift => (Axis::Sideways, -SIDEWAYS_STEP),
+            MouseEventKind::ScrollDown if shift => (Axis::Sideways, SIDEWAYS_STEP),
+            MouseEventKind::ScrollUp => (Axis::Vertical, -3),
+            MouseEventKind::ScrollDown => (Axis::Vertical, 3),
+            _ => return,
+        };
+        if !self.diff_wheel.admit(axis, now) {
+            return;
+        }
+        if axis == Axis::Sideways {
+            self.diff.scroll_across(delta);
+        } else {
+            self.diff.scroll_by(delta);
         }
     }
 
@@ -2601,19 +2627,7 @@ impl ShellApp for App<'_> {
                 MouseEventKind::ScrollDown => self.move_cursor(1),
                 _ => {}
             },
-            // Shift+wheel is how terminals scroll sideways with a mouse that
-            // has no horizontal wheel.
-            PaneId::Right => match (kind, modifiers.contains(KeyModifiers::SHIFT)) {
-                (MouseEventKind::ScrollLeft, _) | (MouseEventKind::ScrollUp, true) => {
-                    self.diff.scroll_across(-SIDEWAYS_STEP)
-                }
-                (MouseEventKind::ScrollRight, _) | (MouseEventKind::ScrollDown, true) => {
-                    self.diff.scroll_across(SIDEWAYS_STEP)
-                }
-                (MouseEventKind::ScrollUp, false) => self.diff.scroll_by(-3),
-                (MouseEventKind::ScrollDown, false) => self.diff.scroll_by(3),
-                _ => {}
-            },
+            PaneId::Right => self.wheel_diff(kind, modifiers, Instant::now()),
         }
         self.prime_diff();
     }
@@ -3090,6 +3104,48 @@ fn status_spans(index: char, worktree: char, theme: &TuiTheme) -> Vec<Span<'stat
 }
 
 // ── Diff pane content ────────────────────────────────────────────────────
+
+const SIDEWAYS_STEP: i32 = 2;
+/// A wheel gap this long ends a scroll: terminals report no gesture start or
+/// end.
+const WHEEL_PAUSE: Duration = Duration::from_millis(150);
+/// Recent events of a scroll whose majority axis is its main one.
+const WHEEL_WINDOW: usize = 8;
+
+/// Direction a diff wheel event scrolls.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Axis {
+    Vertical,
+    Sideways,
+}
+
+/// The ongoing diff wheel scroll, which keeps to its main axis: a trackpad
+/// swipe mixes in stray events of the other one.
+#[derive(Default)]
+struct WheelScroll {
+    last: Option<Instant>,
+    /// Axes of the last `WHEEL_WINDOW` events, newest last.
+    axes: VecDeque<Axis>,
+}
+
+impl WheelScroll {
+    /// Records an event; it scrolls only if its axis holds a strict majority.
+    fn admit(&mut self, axis: Axis, now: Instant) -> bool {
+        if self
+            .last
+            .is_none_or(|last| now.duration_since(last) >= WHEEL_PAUSE)
+        {
+            self.axes.clear();
+        }
+        self.last = Some(now);
+        if self.axes.len() == WHEEL_WINDOW {
+            self.axes.pop_front();
+        }
+        self.axes.push_back(axis);
+        let same = self.axes.iter().filter(|&&a| a == axis).count();
+        2 * same > self.axes.len()
+    }
+}
 
 /// A trace log as `loom trace` colors it.
 fn trace_lines(content: &str, theme: &TuiTheme) -> Vec<Line<'static>> {
