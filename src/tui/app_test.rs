@@ -5315,6 +5315,37 @@ fn left_and_right_scroll_the_diff_when_it_has_focus() {
     );
 }
 
+#[test]
+fn horizontal_and_shift_wheel_scroll_the_diff_sideways() {
+    let theme = make_theme();
+    let mut app = make_app(make_snapshot(), &theme);
+    let at = (Position::default(), Rect::default());
+    let wheel = |app: &mut App, kind, modifiers| {
+        app.handle_mouse(PaneId::Right, kind, modifiers, at.0, at.1)
+    };
+    wheel(&mut app, MouseEventKind::ScrollRight, KeyModifiers::NONE);
+    assert_eq!(app.diff.across(), 2);
+    wheel(&mut app, MouseEventKind::ScrollDown, KeyModifiers::SHIFT);
+    assert_eq!((app.diff.across(), app.diff.scroll()), (4, 0));
+    wheel(&mut app, MouseEventKind::ScrollUp, KeyModifiers::SHIFT);
+    wheel(&mut app, MouseEventKind::ScrollLeft, KeyModifiers::NONE);
+    assert_eq!(app.diff.across(), 0);
+
+    let before = app.tree.cursor();
+    app.handle_mouse(
+        PaneId::Left,
+        MouseEventKind::ScrollDown,
+        KeyModifiers::SHIFT,
+        at.0,
+        at.1,
+    );
+    assert_ne!(
+        app.tree.cursor(),
+        before,
+        "Shift+wheel over the tree moves its cursor"
+    );
+}
+
 // ── Pane layout ──────────────────────────────────────────────────────────
 
 fn local_config(repo: &crate::core::test_helpers::TestRepo) -> String {

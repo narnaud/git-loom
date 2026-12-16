@@ -502,7 +502,14 @@ impl ShellApp for HunkSelectorApp {
         }
     }
 
-    fn handle_mouse(&mut self, pane: PaneId, kind: MouseEventKind, pos: Position, area: Rect) {
+    fn handle_mouse(
+        &mut self,
+        pane: PaneId,
+        kind: MouseEventKind,
+        _modifiers: KeyModifiers,
+        pos: Position,
+        area: Rect,
+    ) {
         match pane {
             PaneId::Left => match kind {
                 MouseEventKind::Down(MouseButton::Left) => {
