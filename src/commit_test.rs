@@ -212,6 +212,52 @@ fn a_commit_failing_after_it_is_created_puts_back_the_staging() {
     assert!(status.contains("A  kept.txt"), "{status}");
 }
 
+/// `on-line` sits on the integration line, so the weave built once the commit
+/// exists has no section to move it to: the commit must not stay behind.
+#[test]
+fn a_commit_the_weave_cannot_move_is_taken_back_off_head() {
+    let test_repo = TestRepo::new_with_remote();
+    let before = test_repo.commit("A1", "a1.txt");
+    test_repo.create_branch("on-line");
+    test_repo.write_file("file.txt", "content");
+
+    let err = test_repo
+        .in_dir(|| {
+            run(
+                Some("on-line".to_string()),
+                Some("Message".to_string()),
+                vec!["file.txt".to_string()],
+            )
+        })
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("not found in weave graph"), "{err}");
+    assert_eq!(test_repo.head_oid(), before);
+    assert_eq!(test_repo.status_porcelain(), "A  file.txt\n");
+    assert!(test_repo.branch_exists("on-line"));
+}
+
+#[test]
+fn take_back_restores_head_and_deletes_the_created_branch() {
+    let test_repo = TestRepo::new_with_remote();
+    let before = test_repo.head_oid();
+    test_repo.write_file("file.txt", "content");
+    test_repo.stage_files(&["file.txt"]);
+    test_repo.commit_staged("Message");
+    test_repo.create_branch_at("made", &before.to_string());
+
+    super::take_back(
+        &test_repo.workdir(),
+        &before.to_string(),
+        Some(&"made".to_string()),
+    );
+
+    assert_eq!(test_repo.head_oid(), before);
+    assert_eq!(test_repo.status_porcelain(), "A  file.txt\n");
+    assert!(!test_repo.branch_exists("made"));
+}
+
 /// A failure between staging and the commit puts the set-aside work back too:
 /// which files were staged is state git keeps no second copy of.
 #[test]
