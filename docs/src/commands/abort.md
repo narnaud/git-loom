@@ -26,6 +26,8 @@ After aborting a [`merge`](merge.md), the merge is undone and your uncommitted c
 
 If the abort can't complete — another git process is holding the repository, for example — loom says so and keeps the paused operation, so you can run `loom abort` again.
 
+An `update` whose rebase already finished cannot be aborted. loom refuses with `The update has already landed`, and `loom continue` finishes it.
+
 > [!WARNING]
 > Never delete the paused-operation state under `.git/loom/` to get unstuck: it is what `loom abort` uses to restore your changes. If loom reports it as corrupted, move it aside and keep it — anything the command had set aside can then only be recovered from it by hand — and run `loom abort` if git still has a rebase in progress.
 
