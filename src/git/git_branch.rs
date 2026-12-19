@@ -30,6 +30,20 @@ pub fn branch_create(workdir: &Path, name: &str, commit_hash: &str) -> Result<()
     Ok(())
 }
 
+/// Make `name` track `upstream`, a full `refs/remotes/` name: libgit2's
+/// `set_upstream` takes a short one, which a local branch of that name wins.
+///
+/// Wraps `git branch --set-upstream-to=<upstream> <name>`.
+pub fn branch_set_upstream(workdir: &Path, name: &str, upstream: &str) -> Result<()> {
+    run_git(
+        workdir,
+        &["branch", &format!("--set-upstream-to={upstream}"), name],
+    )
+    .with_context(|| format!("Failed to set the upstream of branch '{}'", name))?;
+
+    Ok(())
+}
+
 /// Create or move a branch to a specific commit (force).
 ///
 /// Wraps `git branch -f <name> <commit_hash>`.

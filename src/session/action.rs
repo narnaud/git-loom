@@ -255,7 +255,7 @@ pub(crate) fn execute_action(
         Action::Drop { targets } => drop::run(targets, false),
         Action::Absorb { files } => absorb::run(false, files, vec![]),
         Action::Reword { target, message } => reword::run(target, message, vec![]),
-        Action::Merge => merge::run(None, true),
+        Action::Merge => merge::run(None, true, false),
         Action::Unmerge { branch } => unmerge::run(branch),
         Action::Update => update::run(None, false),
         Action::UpdateBranch { branch } => update::run(Some(branch), false),

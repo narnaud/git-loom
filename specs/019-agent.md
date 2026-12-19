@@ -298,7 +298,7 @@ mentions the skipped action in `messages`).
 | `push` PR title (GitHub/Azure, multi-commit layer, no `--title` for it) | post-mutation | branch is already pushed → that PR is not created, report `ok`; its `push.prs` entry is `not_created` with the `hint` `Re-run with `loom push <branch> --title <title>`` (Spec 011). Every other PR is created as in a terminal; no browser is ever opened |
 | `update` gone-branch prune confirmation | post-mutation | the pull-rebase already succeeded → skip pruning, report `ok`; `messages` notes the skipped branches and `loom update -y` |
 | `branch` name prompt (no name) | pre-flight | `needs_input` (text); hint: `loom branch <name>` |
-| `merge` / `unmerge` / `switch` pickers | pre-flight | `needs_input` (select) listing candidates; hint: `loom merge <branch>` etc. |
+| `merge` / `unmerge` / `switch` pickers | pre-flight | `needs_input` (select) listing candidates; hint: `loom merge <branch>` etc.; `merge --pr` lists pull requests, hint: `loom merge --pr <number>` (Spec 005) |
 | `init` upstream picker (several candidates) | pre-flight | `needs_input` (select) listing the remote branches |
 | `init` GitHub fork offer (Spec 009) | pre-flight | not asked, the offer being optional: `init` tracks what it would anyway, and `messages` names the parent and the commands that track it |
 

@@ -184,17 +184,16 @@ pub fn extract_gh_repo(repo: &Repository, remote: &str) -> Option<String> {
         .then(|| path.trim_end_matches(".git").to_string())
 }
 
+/// The host of `remote`'s URL, lowercased, without user or port.
+pub fn url_host(repo: &Repository, remote: &str) -> Option<String> {
+    let remote = repo.find_remote(remote).ok()?;
+    let host = host_port(remote.url().ok()?).split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 /// Whether `remote`'s URL points at github.com itself.
 pub fn on_github_com(repo: &Repository, remote: &str) -> bool {
-    let Some(url) = repo
-        .find_remote(remote)
-        .ok()
-        .and_then(|r| r.url().ok().map(str::to_string))
-    else {
-        return false;
-    };
-    let host = host_port(&url).split(':').next().unwrap_or("");
-    host.eq_ignore_ascii_case("github.com")
+    url_host(repo, remote).is_some_and(|host| host == "github.com")
 }
 
 /// Whether `url` is an `ssh://` URL on 29418, the port Gerrit serves SSH on.
@@ -388,6 +387,78 @@ fn github_tokens(json: &str, owner: &str) -> Vec<String> {
         .into_iter()
         .map(|(_, _, token)| token.to_string())
         .collect()
+}
+
+/// A GitHub pull request, as `gh pr list`/`gh pr view` report it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub head_branch: String,
+    pub head_oid: String,
+    /// `owner/repo` holding `head_branch`; `None` once that fork is deleted.
+    pub head_repo: Option<String>,
+    /// Its `state` is `OPEN`. A closed one's `head_branch` may be deleted or
+    /// reused; only its pull ref still holds its head.
+    pub open: bool,
+}
+
+/// Where to get `gh`.
+pub const GH_INSTALL_URL: &str = "https://cli.github.com";
+
+const PR_FIELDS: &str =
+    "number,title,state,headRefName,headRefOid,headRepository,headRepositoryOwner";
+
+/// The open pull requests of `gh_repo` (`owner/repo`), newest first, up to
+/// 100; `None` when `gh` cannot list them.
+pub fn github_open_prs(gh: &Gh, gh_repo: &str) -> Option<Vec<PullRequest>> {
+    let json = run_gh(
+        gh,
+        &[
+            "pr", "list", "--repo", gh_repo, "--limit", "100", "--json", PR_FIELDS,
+        ],
+        None,
+    )?;
+    parse_pull_requests(&json)
+}
+
+/// Pull request `number` of `gh_repo`, whatever its state; `None` when `gh`
+/// cannot read it.
+pub fn github_pr(gh: &Gh, gh_repo: &str, number: u64) -> Option<PullRequest> {
+    let json = run_gh(
+        gh,
+        &[
+            "pr",
+            "view",
+            &number.to_string(),
+            "--repo",
+            gh_repo,
+            "--json",
+            PR_FIELDS,
+        ],
+        None,
+    )?;
+    parse_pull_request(&serde_json::from_str(json.trim()).ok()?)
+}
+
+fn parse_pull_requests(json: &str) -> Option<Vec<PullRequest>> {
+    let prs: Vec<serde_json::Value> = serde_json::from_str(json.trim()).ok()?;
+    Some(prs.iter().filter_map(parse_pull_request).collect())
+}
+
+fn parse_pull_request(pr: &serde_json::Value) -> Option<PullRequest> {
+    let head_repo = pr["headRepositoryOwner"]["login"]
+        .as_str()
+        .zip(pr["headRepository"]["name"].as_str())
+        .map(|(owner, name)| format!("{owner}/{name}"));
+    Some(PullRequest {
+        number: pr["number"].as_u64()?,
+        title: pr["title"].as_str()?.to_string(),
+        head_branch: pr["headRefName"].as_str()?.to_string(),
+        head_oid: pr["headRefOid"].as_str()?.to_string(),
+        head_repo,
+        open: pr["state"].as_str() == Some("OPEN"),
+    })
 }
 
 /// Run `gh` with `args`, trace-log it, and return stdout on

@@ -106,7 +106,7 @@ branches, and autostash), then `Rollback::apply_abort()` applies populated field
 | --- | --- |
 | `reset_mixed_to` | mixed reset; `commit` |
 | `reset_hard_to` | hard reset to pre-fixup HEAD, `absorb`; to pre-merge HEAD, `merge` (never through `roll_back_failed_rebase`) |
-| `delete_branches` | remove temp refs; `commit`, fold files/commit/relative, `merge` (remote pick's tracking branch) |
+| `delete_branches` | remove temp refs; `commit`, fold files/commit/relative, `merge` (the local branch a remote or pull request pick created) |
 | `saved_staged_patch` | restore index; `absorb`, `commit`, `drop`, `fold`, `merge`, `reword`, `swap`, `update` |
 | `saved_worktree_patch` | restore worktree; `absorb`, `merge` |
 

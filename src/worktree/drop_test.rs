@@ -45,7 +45,7 @@ fn drop_deletes_branch_whose_commits_live_on_feature_branches() {
     test_repo.switch_branch("integration");
     test_repo
         .in_dir_path(&path, || {
-            crate::merge::run(Some("feature-a".to_string()), false)
+            crate::merge::run(Some("feature-a".to_string()), false, false)
         })
         .unwrap();
 

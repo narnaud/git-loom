@@ -4725,7 +4725,7 @@ fn a_merge_paused_on_its_replay_headlines_the_conflicts() {
     repo.commit_staged("Change m");
     repo.switch_branch("integration");
     repo.write_file("m.txt", "1 local\n");
-    repo.in_dir(|| crate::merge::run(Some("feature-m".to_string()), false))
+    repo.in_dir(|| crate::merge::run(Some("feature-m".to_string()), false, false))
         .unwrap();
     let theme = make_theme();
     let app = paused_app(&repo, &theme);

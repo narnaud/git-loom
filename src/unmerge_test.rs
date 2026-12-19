@@ -225,7 +225,7 @@ fn unmerge_refuses_a_stacked_branch_until_its_outer_one_is_out() {
     test_repo.create_branch_at("lo", &lo_tip.to_string());
     test_repo.create_branch_at("lo2", &lo_tip.to_string());
     test_repo
-        .in_dir(|| crate::merge::run(Some("hi".to_string()), false))
+        .in_dir(|| crate::merge::run(Some("hi".to_string()), false, false))
         .unwrap();
 
     for name in ["lo", "lo2"] {
@@ -257,7 +257,7 @@ fn the_picker_leaves_out_stacked_branches() {
     test_repo.switch_branch("integration");
     test_repo.create_branch_at("lo", &lo_tip.to_string());
     test_repo
-        .in_dir(|| crate::merge::run(Some("hi".to_string()), false))
+        .in_dir(|| crate::merge::run(Some("hi".to_string()), false, false))
         .unwrap();
 
     let kinds = test_repo.in_dir(|| {
