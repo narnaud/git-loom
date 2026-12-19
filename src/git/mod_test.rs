@@ -260,3 +260,99 @@ fn a_path_that_is_not_utf8_counts_as_on_disk_where_bytes_cannot_name_a_file() {
     assert!(!super::is_on_disk(dir.path(), b"missing.txt"));
     assert_eq!(super::is_on_disk(dir.path(), b"caf\xe9.txt"), !cfg!(unix));
 }
+
+/// `update-ref` deletes a checked-out branch; `branch_delete_at` does not.
+#[test]
+fn branch_delete_at_refuses_a_branch_checked_out_in_a_worktree() {
+    let test_repo = crate::core::test_helpers::TestRepo::new_with_remote();
+    let tip = test_repo.head_oid();
+    test_repo.create_branch_at("busy", &tip.to_string());
+    test_repo.add_worktree("wt-busy", &["busy"]);
+
+    assert!(super::branch_delete_at(&test_repo.workdir(), "busy", &tip.to_string()).is_err());
+    assert!(test_repo.branch_exists("busy"));
+}
+
+/// `git branch -D` refuses a branch a paused `rebase --update-refs` in another
+/// worktree still has to update; `update-ref -d` does not, so loom must.
+#[test]
+fn branch_delete_at_refuses_a_branch_a_rebase_elsewhere_will_update() {
+    let t = crate::core::test_helpers::TestRepo::new_with_remote();
+    let base = t.head_oid().to_string();
+    t.create_branch_at("feat1", &base);
+    t.switch_branch("feat1");
+    t.commit("F1", "f1.txt");
+    let feat1 = t.head_oid().to_string();
+    t.create_branch_at("feat2", &feat1);
+    t.switch_branch("feat2");
+    t.commit("F2", "f2.txt");
+    t.switch_branch("integration");
+    let wt = t.add_worktree("wt-rebase", &["feat2"]);
+    let editor = "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f";
+    super::run_git(&wt, &["-c", editor, "rebase", "-i", "--update-refs", &base]).unwrap();
+
+    assert!(super::branch_delete_at(&t.workdir(), "feat1", &feat1).is_err());
+    assert!(t.branch_exists("feat1"));
+}
+
+/// A branch that became a symbolic ref after it was vetted must not take the
+/// branch it points at down with it.
+#[test]
+fn branch_delete_at_does_not_follow_a_symbolic_ref() {
+    let t = crate::core::test_helpers::TestRepo::new_with_remote();
+    let tip = t.head_oid().to_string();
+    t.create_branch_at("g-topic", &tip);
+    super::run_git(
+        &t.workdir(),
+        &[
+            "symbolic-ref",
+            "refs/heads/g-topic",
+            "refs/heads/integration",
+        ],
+    )
+    .unwrap();
+
+    let _ = super::branch_delete_at(&t.workdir(), "g-topic", &tip);
+    assert!(t.branch_exists("integration"));
+}
+
+/// `branch.g-topic.child.*` is branch `g-topic.child`'s config, not `g-topic`'s.
+#[test]
+fn branch_delete_at_leaves_the_config_of_a_dotted_sibling_alone() {
+    let t = crate::core::test_helpers::TestRepo::new_with_remote();
+    let tip = t.head_oid().to_string();
+    t.create_branch_at("g-topic", &tip);
+    t.create_branch_at("g-topic.child", &tip);
+    let dir = t.workdir();
+    super::run_git(&dir, &["config", "branch.g-topic.child.remote", "origin"]).unwrap();
+
+    super::branch_delete_at(&dir, "g-topic", &tip).unwrap();
+    assert!(!t.branch_exists("g-topic"));
+    assert_eq!(
+        super::run_git_stdout(&dir, &["config", "branch.g-topic.child.remote"])
+            .unwrap()
+            .trim(),
+        "origin"
+    );
+
+    super::run_git(&dir, &["config", "branch.g-topic.remote", "origin"]).unwrap();
+    t.create_branch_at("g-topic", &tip);
+    super::branch_delete_at(&dir, "g-topic", &tip).unwrap();
+    super::run_git(&dir, &["config", "--get", "branch.g-topic.remote"]).unwrap_err();
+    super::run_git(&dir, &["config", "--get", "branch.g-topic.child.remote"]).unwrap();
+}
+
+/// The branch is gone once `update-ref` succeeds, so a config cleanup that
+/// fails after it is not a failed deletion.
+#[test]
+fn branch_delete_at_succeeds_when_only_the_config_cleanup_fails() {
+    let t = crate::core::test_helpers::TestRepo::new_with_remote();
+    let tip = t.head_oid().to_string();
+    t.create_branch_at("g-topic", &tip);
+    let dir = t.workdir();
+    super::run_git(&dir, &["config", "branch.g-topic.remote", "origin"]).unwrap();
+    std::fs::write(dir.join(".git/config.lock"), "").unwrap();
+
+    super::branch_delete_at(&dir, "g-topic", &tip).unwrap();
+    assert!(!t.branch_exists("g-topic"));
+}

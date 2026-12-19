@@ -48,7 +48,7 @@ git loom update
 # ✓ Removed branch `feature-y` (was 711d082)
 ```
 
-A removed branch's message gives its last commit, so you can bring it back with `git branch <name> <commit>`. A branch that can't be deleted, such as one checked out in another worktree, is skipped with a warning.
+A removed branch's message gives its last commit, so you can bring it back with `git branch <name> <commit>`. A branch that can't be deleted, such as one checked out in another worktree or being rebased or bisected there, is skipped with a warning. A branch that moved after it was checked, while the question was open, is kept and reported.
 
 A branch you pushed and then advanced elsewhere, from another machine, a colleague's push or an update to your pull request, is refreshed by naming it:
 

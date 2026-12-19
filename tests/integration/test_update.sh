@@ -759,4 +759,25 @@ OUT=$(cd "$WORK" && PATH="$TMPROOT/bin:$PATH" NO_COLOR=1 GIT_TERMINAL_PROMPT=0 "
 assert_exit_ok "$CODE" "gerrit_update_https_ok"
 assert_not_contains "$OUT" "Gerrit" "gerrit_update_https_silent"
 
+describe "update keeps a gone branch another worktree is rebasing"
+setup_repo_with_remote
+create_feature_branch g-feat
+switch_to g-feat
+commit_file "Feat one" "feat1.txt"
+commit_file "Feat two" "feat2.txt"
+git -C "$WORK" push -q -u origin g-feat
+switch_to integration
+git -C "$WORK" worktree add -q "$TMPROOT/wt-g-feat" g-feat
+git -C "$TMPROOT/wt-g-feat" -c 'sequence.editor=f() { { echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"; }; f' \
+    rebase -q -i HEAD~1 > /dev/null 2>&1
+feat_tip=$(branch_oid g-feat)
+git -C "$WORK" push -q origin --delete g-feat
+out=$(gl update -y 2>&1)
+assert_exit_ok $? "rebasing_elsewhere_update_ok"
+assert_contains "$out" "Skipped branch g-feat — Branch g-feat is checked out or being rebased in a worktree" "rebasing_elsewhere_skipped"
+assert_eq "$(branch_oid g-feat)" "$feat_tip" "rebasing_elsewhere_kept"
+CODE=0
+git -C "$TMPROOT/wt-g-feat" rebase --continue > /dev/null 2>&1 || CODE=$?
+assert_exit_ok "$CODE" "rebasing_elsewhere_finishes"
+
 pass

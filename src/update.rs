@@ -426,15 +426,26 @@ fn post_update(workdir: &Path, repo: &git2::Repository, ctx: &UpdateContext) -> 
     // Propose removing local branches that are fully merged upstream or
     // whose remote tracking branch was pruned
     let gone = find_branches_with_gone_upstream(repo, &ctx.branch_name)?;
+    // Each branch is vetted at the tip it has now, and only deleted while
+    // still there: one moved while the question was open may hold new work.
+    let tips: HashMap<String, Oid> = repo
+        .branches(Some(BranchType::Local))?
+        .filter_map(|b| b.ok())
+        .filter_map(|(b, _)| Some((b.name().ok()??.to_string(), b.get().target()?)))
+        .collect();
     // The merged list predates the rebase; a branch may be gone by now
     // (deleted by hand during a conflict pause)
     let merged: Vec<String> = ctx
         .merged_branches
         .iter()
-        .filter(|name| !gone.contains(name) && repo.find_branch(name, BranchType::Local).is_ok())
+        .filter(|name| !gone.contains(name) && tips.contains_key(*name))
         .cloned()
         .collect();
-    let to_remove: Vec<&String> = merged.iter().chain(gone.iter()).collect();
+    let to_remove: Vec<(&String, Oid)> = merged
+        .iter()
+        .chain(gone.iter())
+        .filter_map(|name| Some((name, *tips.get(name)?)))
+        .collect();
     if !to_remove.is_empty() {
         let auto = ctx.skip_confirm || repo::prune_gone_branches(repo);
         // Post-mutation prompt: the pull-rebase already succeeded, so agent
@@ -467,31 +478,29 @@ fn post_update(workdir: &Path, repo: &git2::Repository, ctx: &UpdateContext) -> 
             true
         };
         if confirmed {
-            for name in to_remove {
-                // Capture the tip before deletion so users can revive the branch.
-                let short_id = repo
-                    .revparse_single(name)
-                    .ok()
-                    .map(|obj| git::short_hash(&obj.id().to_string()).to_string());
-                match git::branch_delete(workdir, name) {
-                    Ok(()) => match &short_id {
-                        Some(id) => {
-                            msg::success(&format!("Removed branch `{}` (was {})", name, id))
-                        }
-                        None => msg::success(&format!("Removed branch `{}`", name)),
-                    },
-                    Err(_) => {
-                        msg::warn(&format!(
-                            "Skipped branch `{}` — could not delete it (run `loom trace` for the git error)",
-                            name
-                        ));
-                    }
-                }
-            }
+            remove_branches(workdir, repo, &to_remove);
         }
     }
 
     Ok(())
+}
+
+/// Delete each branch while it is still at the tip it was vetted at; one
+/// that moved since is skipped and reported.
+fn remove_branches(workdir: &Path, repo: &Repository, vetted: &[(&String, Oid)]) {
+    for (name, tip) in vetted {
+        // The tip, so users can revive the branch.
+        let short_id = git::short_hash(&tip.to_string()).to_string();
+        let now = || repo.refname_to_id(&format!("refs/heads/{name}")).ok();
+        match git::branch_delete_at(workdir, name, &tip.to_string()) {
+            Ok(()) => msg::success(&format!("Removed branch `{}` (was {})", name, short_id)),
+            Err(_) if now().is_some_and(|at| at != *tip) => msg::warn(&format!(
+                "Skipped branch `{}` — it moved after it was checked (was {})",
+                name, short_id
+            )),
+            Err(e) => msg::warn(&format!("Skipped branch `{}` — {}", name, e)),
+        }
+    }
 }
 
 /// On a Gerrit remote, ask the server what it holds for each feature branch,

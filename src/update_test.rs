@@ -2186,3 +2186,31 @@ fn update_refuses_a_branch_whose_remote_is_gone() {
         "`origin/feature-a` is gone: the remote no longer has it"
     );
 }
+
+/// `gone` moved to a new commit while the removal question was open: it
+/// keeps it, and `done`, still where it was vetted, goes with its config.
+#[test]
+fn removal_skips_a_branch_that_moved_after_it_was_vetted() {
+    let test_repo = TestRepo::new_with_remote();
+    let base = test_repo.find_remote_branch_target("origin/main");
+    let vetted = test_repo.branch_with_commits("gone", base, &["G1"]);
+    let moved = test_repo.branch_with_commits("scratch", vetted, &["G2"]);
+    test_repo
+        .repo
+        .reference("refs/heads/gone", moved, true, "test")
+        .unwrap();
+    let done = test_repo.branch_with_commits("done", base, &["D1"]);
+    test_repo.set_config("branch.done.remote", "origin");
+    let (gone_name, done_name) = ("gone".to_string(), "done".to_string());
+
+    super::remove_branches(
+        &test_repo.workdir(),
+        &test_repo.repo,
+        &[(&gone_name, vetted), (&done_name, done)],
+    );
+
+    assert_eq!(test_repo.get_branch_target("gone"), moved);
+    assert!(!test_repo.branch_exists("done"));
+    let config = test_repo.repo.config().unwrap().snapshot().unwrap();
+    assert!(config.get_string("branch.done.remote").is_err());
+}
