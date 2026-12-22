@@ -362,7 +362,8 @@ enum Command {
         #[arg(short = 'a', long = "all")]
         all: bool,
 
-        /// Merge a GitHub pull request, fetched into a local `pr/<NUMBER>`
+        /// Merge a pull request (GitHub), merge request (GitLab) or change
+        /// (Gerrit), fetched into a local `pr/<NUMBER>`
         #[arg(long, value_name = "NUMBER", conflicts_with_all = ["all", "branch"])]
         pr: Option<u64>,
     },

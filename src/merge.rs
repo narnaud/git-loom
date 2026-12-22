@@ -28,8 +28,9 @@ pub fn run(branch: Option<String>, all: bool) -> Result<()> {
     merge(branch, all, false)
 }
 
-/// Merge GitHub pull request `number`, as the `pr/<number>` its head is
-/// fetched into: a local branch like any other from there on.
+/// Merge pull request `number` — a GitLab merge request, a Gerrit change —
+/// as the `pr/<number>` its head is fetched into: a local branch like any
+/// other from there on.
 pub fn run_pull_request(number: u64) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "merge")?;
@@ -616,25 +617,65 @@ fn pick_branch(
 
 // ── pull requests ────────────────────────────────────────────────────────
 
-/// Fetch GitHub pull request `number`'s head, which GitHub serves as
-/// `refs/pull/<n>/head`, into a new local `pr/<number>` tracking nothing, and
-/// name it; refused when that branch exists, as the fetch would move it.
+/// The ref `remote` serves the head of pull request `number` as, and what its
+/// forge calls it; refused on a forge with no such ref.
+fn pull_request_ref(
+    repo: &Repository,
+    workdir: &Path,
+    remote: &str,
+    number: u64,
+) -> Result<(String, String)> {
+    match remote::detect_remote_type(repo, remote) {
+        RemoteType::GitHub => Ok((
+            format!("refs/pull/{number}/head"),
+            format!("pull request #{number}"),
+        )),
+        RemoteType::GitLab => Ok((
+            format!("refs/merge-requests/{number}/head"),
+            format!("merge request !{number}"),
+        )),
+        RemoteType::Gerrit => {
+            // One ref per patch set, `refs/changes/<nn>/<n>/<patch set>`: the
+            // head is the highest.
+            let patch_sets = format!("refs/changes/{:02}/{number}/", number % 100);
+            let listed =
+                git::run_git_stdout(workdir, &["ls-remote", remote, &format!("{patch_sets}*")])
+                    .with_context(|| format!("Could not look up change {number} on `{remote}`"))?;
+            let latest = listed
+                .lines()
+                .filter_map(|line| {
+                    line.split_once('\t')?
+                        .1
+                        .strip_prefix(&patch_sets)?
+                        .parse()
+                        .ok()
+                })
+                .max()
+                .map(|latest: u64| format!("{patch_sets}{latest}"))
+                .ok_or_else(|| anyhow!("Change {number} was not found on `{remote}`"))?;
+            Ok((latest, format!("change {number}")))
+        }
+        _ => bail!("`--pr` needs an integration remote on GitHub, GitLab or Gerrit"),
+    }
+}
+
+/// Fetch the head of pull request `number` into a new local `pr/<number>`
+/// tracking nothing, and name it; refused when that branch exists, as the
+/// fetch would move it.
 fn fetch_pull_request(repo: &Repository, workdir: &Path, number: u64) -> Result<String> {
     let info = repo::gather_commit_graph(repo)?;
-    let remote = remote::integration_remote(repo, &info.upstream.remote)
-        .ok()
-        .filter(|remote| remote::detect_remote_type(repo, remote) == RemoteType::GitHub)
-        .ok_or_else(|| anyhow!("`--pr` needs an integration remote on GitHub"))?;
+    let remote = remote::integration_remote(repo, &info.upstream.remote)?;
     let local = format!("pr/{number}");
     if repo.find_branch(&local, BranchType::Local).is_ok() {
         bail!(
             "`{local}` already exists\n\
-             Merge it with `loom merge {local}`, or delete it to fetch pull request #{number} again"
+             Merge it with `loom merge {local}`, or delete it to fetch it again"
         );
     }
-    let refspec = format!("refs/pull/{number}/head:refs/heads/{local}");
+    let (head, label) = pull_request_ref(repo, workdir, &remote, number)?;
+    let refspec = format!("{head}:refs/heads/{local}");
     let spinner = msg::spinner();
-    spinner.start(&format!("Fetching pull request #{number}..."));
+    spinner.start(&format!("Fetching {label}..."));
     let args = ["fetch", "--no-progress", "--no-tags", &remote, &refspec];
     if let Err(e) = git::run_git(workdir, &args) {
         spinner.error("Fetch failed");
@@ -645,11 +686,9 @@ fn fetch_pull_request(repo: &Repository, workdir: &Path, number: u64) -> Result<
         } else {
             ""
         };
-        return Err(e.context(format!(
-            "Could not fetch pull request #{number} from `{remote}`{hint}"
-        )));
+        return Err(e.context(format!("Could not fetch {label} from `{remote}`{hint}")));
     }
-    spinner.stop(&format!("Fetched pull request #{number}"));
+    spinner.stop(&format!("Fetched {label}"));
     Ok(local)
 }
 
