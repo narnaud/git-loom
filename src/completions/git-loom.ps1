@@ -257,7 +257,7 @@ $_gitLoomCompleter = {
             $subFlags = @(
                 @{ Name = '-a'; Description = 'Also show remote branches' },
                 @{ Name = '--all'; Description = 'Also show remote branches' },
-                @{ Name = '--pr'; Description = 'Merge a GitHub pull request' }
+                @{ Name = '--pr'; Description = 'Merge a pull request' }
             )
         }
         'worktree' {

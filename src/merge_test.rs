@@ -1430,13 +1430,96 @@ fn a_pull_request_woven_in_another_worktree_is_refused() {
 }
 
 #[test]
-fn a_pull_request_needs_a_github_integration_remote() {
+fn a_pull_request_needs_a_forge_serving_its_head() {
     let test_repo = TestRepo::new_with_remote();
+
+    for remote_type in ["plain", "azure"] {
+        test_repo.set_config("loom.remoteType", remote_type);
+        let err = test_repo
+            .in_dir(|| super::run_pull_request(7))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("GitHub, GitLab or Gerrit"), "{err}");
+    }
+}
+
+#[test]
+fn a_gitlab_merge_request_merges_through_pr_n() {
+    let test_repo = TestRepo::new_with_remote();
+    let tip = push_to_remote(&test_repo, "refs/merge-requests/7/head", "p.txt");
+    test_repo.set_config("loom.remoteType", "gitlab");
+
+    test_repo.in_dir(|| super::run_pull_request(7)).unwrap();
+
+    assert!(is_woven(&test_repo, "pr/7"));
+    assert_eq!(test_repo.get_branch_target("pr/7"), tip);
+}
+
+/// Patch set 10 is the head: the order is numeric, and `meta` is no patch set.
+#[test]
+fn a_gerrit_change_merges_its_latest_patch_set() {
+    let test_repo = TestRepo::new_with_remote();
+    push_to_remote(&test_repo, "refs/changes/07/1207/9", "old.txt");
+    push_to_remote(&test_repo, "refs/changes/07/1207/meta", "meta.txt");
+    push_to_remote(&test_repo, "refs/changes/07/207/11", "other.txt");
+    let tip = push_to_remote(&test_repo, "refs/changes/07/1207/10", "p.txt");
+    test_repo.set_config("loom.remoteType", "gerrit");
+
+    test_repo.in_dir(|| super::run_pull_request(1207)).unwrap();
+
+    assert!(is_woven(&test_repo, "pr/1207"));
+    assert_eq!(test_repo.get_branch_target("pr/1207"), tip);
+}
+
+#[test]
+fn a_gerrit_change_the_remote_does_not_have_is_refused() {
+    let test_repo = TestRepo::new_with_remote();
+    test_repo.set_config("loom.remoteType", "gerrit");
 
     let err = test_repo
         .in_dir(|| super::run_pull_request(7))
         .unwrap_err()
         .to_string();
 
-    assert!(err.contains("on GitHub"), "{err}");
+    assert!(err.contains("Change 7 was not found on `origin`"), "{err}");
+}
+
+#[test]
+fn a_failed_pull_request_lookup_or_fetch_under_the_tui_hints_at_credentials() {
+    use crate::core::ui;
+
+    let test_repo = TestRepo::new_with_remote();
+    test_repo
+        .repo
+        .remote_set_url("origin", "/nonexistent/remote.git")
+        .unwrap();
+
+    for (remote_type, failure) in [
+        ("gerrit", "Could not look up change 7"),
+        ("github", "Could not fetch pull request #7"),
+    ] {
+        test_repo.set_config("loom.remoteType", remote_type);
+        let message = test_repo.in_dir(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(move || {
+                    ui::install(tx, ui::test_words);
+                    let result = super::run_pull_request(7);
+                    ui::uninstall();
+                    result
+                });
+                for _ in rx {}
+                worker.join().unwrap().unwrap_err().to_string()
+            })
+        });
+        assert!(message.starts_with(failure), "{message}");
+        assert!(message.contains("credentials"), "{message}");
+
+        let outside_tui = test_repo
+            .in_dir(|| super::run_pull_request(7))
+            .unwrap_err()
+            .to_string();
+        assert!(outside_tui.starts_with(failure), "{outside_tui}");
+        assert!(!outside_tui.contains("credentials"), "{outside_tui}");
+    }
 }
