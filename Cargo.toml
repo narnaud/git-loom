@@ -38,7 +38,7 @@ clap = { version = "4", features = [ "derive" ] }
 colored = "3"
 inquire = "0.9"
 # ssh/https were default features until git2 0.21; keep them so vendored-openssl stays functional
-git2 = { version = "0.21", features = [ "ssh", "https" ] }
+git2 = { version = "0.22", features = [ "ssh", "https" ] }
 serde = { version = "1", features = [ "derive" ] }
 serde_json = { version = "1", features = [ "raw_value" ] }
 shell-escape = "0.1"
