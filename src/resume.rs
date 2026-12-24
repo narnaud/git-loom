@@ -245,6 +245,13 @@ pub fn abort_cmd(workdir: &Path, git_dir: &Path) -> Result<()> {
         return abort_without_state(workdir, git_dir);
     };
 
+    // Git already ended the operation, landed or not, and no reset takes it
+    // back: only the saved state is left to clear (Spec 014).
+    let ended_by_git = !git::rebase_is_in_progress(git_dir)
+        && !git::merge_is_in_progress(git_dir)
+        && state.rollback.reset_mixed_to.is_empty()
+        && state.rollback.reset_hard_to.is_empty();
+
     // A failed abort leaves the rebase running: rolling back on top of it
     // (`reset --hard`, branch deletions) would make the mess worse, and the
     // state file is the only record of what to undo — so keep both and stop.
@@ -262,10 +269,17 @@ pub fn abort_cmd(workdir: &Path, git_dir: &Path) -> Result<()> {
         .context(ROLLBACK_FAILED_HINT)?;
     delete(git_dir)?;
 
-    crate::core::msg::success(&format!(
-        "Aborted `loom {}` and restored original state",
-        state.command
-    ));
+    crate::core::msg::success(&if ended_by_git {
+        format!(
+            "Cleared the paused `loom {}` — no rebase or merge was in progress, so history was left as is",
+            state.command
+        )
+    } else {
+        format!(
+            "Aborted `loom {}` and restored original state",
+            state.command
+        )
+    });
     Ok(())
 }
 
