@@ -303,7 +303,10 @@ loom abort
    rollback reports success and the state file goes with it — which is why the
    patch has to be parked rather than warned about.
 4. Deletes the state file.
-5. Reports success.
+5. Reports success. With no rebase or merge in progress and no reset recorded,
+   git already ended the operation, landed or not: the message says the paused
+   operation was cleared and history left as is, never that the original state
+   was restored.
 
 A command whose own rebase fails undoes itself the same way and removes its
 state, so nothing later reports a paused operation. The exception is a rebase

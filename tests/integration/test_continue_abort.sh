@@ -127,7 +127,23 @@ assert_no_state_file "state_file_removed_after_abort"
 new_head="$(head_hash)"
 assert_eq "$OLD_HEAD" "$new_head" "update_abort_head_restored"
 
+assert_contains "$OUT" "restored original state" "update_abort_restored_msg"
 assert_log_not_contains "Upstream change" "update_abort_upstream_gone"
+
+describe "update: finished with git rebase --continue, abort → claims no restore"
+setup_conflict
+gl_capture update
+echo "resolved content" > "$WORK/conflict.txt"
+git -C "$WORK" add conflict.txt
+GIT_EDITOR=true git -C "$WORK" rebase --continue >/dev/null 2>&1
+landed_head="$(head_hash)"
+
+gl_capture abort
+assert_exit_ok "$CODE" "update_landed_abort_ok"
+assert_contains "$OUT" "history was left as is" "update_landed_abort_msg"
+assert_not_contains "$OUT" "restored original state" "update_landed_abort_no_restore_claim"
+assert_eq "$landed_head" "$(head_hash)" "update_landed_abort_head_kept"
+assert_no_state_file "update_landed_abort_state_gone"
 
 # ── Stray rebase: git has a rebase in progress but no loom state file ─────────
 
