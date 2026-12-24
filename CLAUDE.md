@@ -23,16 +23,7 @@ integration branch and rewrites/manages them without leaving that branch.
   rules (`targets.rs`), diff text, paused operation, auto-reload (`watch.rs`,
   `tree_watch.rs` for the working tree).
 - `src/tui/`: status tree, shell, hunk selector, widgets, theme.
-- `src/gui/` (feature `gui`, Slint): the window. `state.rs` decides what it
-  shows and `board.rs` in what order, with no window, `commands.rs` what
-  its menus and buttons offer, `forms.rs` what its dialogs ask, `hunks.rs`
-  which hunks its picker keeps, `drag.rs` what a drag does where it is let
-  go, `paused.rs` what a paused operation leaves to stage and `diff.rs` how
-  a diff reads as files, hunks and numbered lines; `window.rs` copies that
-  onto the window as `model.rs` words it;
-  `ui/*.slint` draws it, and alone gives anything a size or a place: Rust
-  lays nothing out, and no `.slint` file sets a `font-size`; `mod.rs`
-  starts it.
+- `src/gui/` (feature `gui`, Slint): the window; see `src/gui/CLAUDE.md`.
 - `src/agent/`: `agent install`; embedded source is `skills/git-loom/SKILL.md`.
 - Tests are sibling `*_test.rs` files; shared fixtures are in
   `src/core/test_helpers.rs`; integration tests are in `tests/integration/`.
@@ -42,37 +33,10 @@ integration branch and rewrites/manages them without leaving that branch.
 Specs are compact AI context. Read the relevant spec before changing behavior;
 keep it terse and normative, and do not duplicate rules, docs, or examples.
 
-| Spec | Feature |
-| --- | --- |
-| `specs/001-status.md` | Branch-aware status / commit graph display |
-| `specs/002-shortid.md` | Short ID generation and collision resolution; persistent commit identity (`Change-Id`) |
-| `specs/003-reword.md` | Commit reword / branch rename via short IDs |
-| `specs/004-weave.md` | Weave: structured graph model for topology-aware rebase |
-| `specs/005-branch.md` | Branch creation and weaving into integration branches |
-| `specs/006-commit.md` | Commit to feature branches from the integration branch |
-| `specs/007-fold.md` | Fold: amend files, fixup commits, move commits between branches; hunk-level fold with `-p` |
-| `specs/008-drop.md` | Drop commits or branches from history |
-| `specs/009-init.md` | Initialize a new integration branch tracking a remote |
-| `specs/010-update.md` | Pull-rebase integration branch and update submodules |
-| `specs/011-push.md` | Push a feature branch and its stack to remote (plain, GitHub stacked PRs, GitLab, Azure, Gerrit) |
-| `specs/012-absorb.md` | Absorb: auto-distribute changes into originating commits |
-| `specs/013-split.md` | Split a commit into two commits by file or by hunk (`-p`) |
-| `specs/014-continue-abort.md` | Continue or abort a paused loom operation |
-| `specs/015-swap.md` | Swap two commits or two branch sections |
-| `specs/016-diff.md` | Diff: short-ID–aware wrapper around git diff |
-| `specs/017-switch.md` | Switch to any branch for testing without merging |
-| `specs/018-add.md` | Stage files using short IDs, paths, or `zz`; hunk-level staging with `-p` |
-| `specs/019-agent.md` | Agent integration: `agent install` skill install and `--agent` machine-readable mode |
-| `specs/020-tui.md` | Interactive status TUI: tree + diff panes, with actions |
-| `specs/021-git-args.md` | Forwarding arguments to git after a `--` separator |
-| `specs/022-worktree.md` | Worktrees, each holding its own integration branch |
-| `specs/023-mtime.md` | Working-tree mtimes kept across a rebase for files whose bytes are unchanged |
-| `specs/024-gui.md` | GUI: the `git-loom-gui` window on the integration branch |
+One per command or topic, `specs/NNN-<topic>.md`; `002-shortid.md` also covers
+persistent commit identity (`Change-Id`).
 
 ## Commands
-
-`cargo build`; `cargo run`; `cargo test [name]`; `cargo clippy`; `cargo fmt`;
-`cargo check`.
 
 Integration suite: `bash test-integration.sh` builds the binary and runs every
 `tests/integration/test_*.sh` concurrently (`LOOM_TEST_JOBS=1` runs them one
