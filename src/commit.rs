@@ -197,31 +197,33 @@ pub fn run(
         && let Err(e) =
             create_branch_at_merge_base(&workdir, &branch_name, info.upstream.merge_base_oid)
     {
-        // `-b feature/x` next to a `feature` branch fails only here: take the
-        // commit back so a retry still finds its changes staged.
-        if let Err(reset) = git::reset_soft(&workdir, &saved_head) {
-            msg::warn(&format!(
-                "could not take the commit back off HEAD: {reset}\n\
-                 `git reset --soft {saved_head}` does"
-            ));
-        }
+        // `-b feature/x` next to a `feature` branch fails only here.
+        take_back(&workdir, &saved_head, None);
         return Err(e);
     }
 
-    // Empty branches (pointing at merge-base) need a branch section and
-    // merge entry created in the Weave before moving the commit there.
-    let branch_is_empty =
-        is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
-
-    let head_oid = repo::head_oid(&repo)?;
-
-    let mut graph = Weave::from_repo_with_info(&repo, &info)?;
-
-    if branch_is_empty {
-        graph.add_empty_branch_section(&branch_name);
-    }
-
-    graph.move_commit(head_oid, &branch_name)?;
+    // The graph is built again with the commit and the branch in it, and may
+    // refuse them now: both go, so a retry finds the changes staged.
+    let planned = (|| -> Result<_> {
+        // Empty branches (pointing at merge-base) need a branch section and
+        // merge entry created in the Weave before moving the commit there.
+        let branch_is_empty =
+            is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
+        let head_oid = repo::head_oid(&repo)?;
+        let mut graph = Weave::from_repo_with_info(&repo, &info)?;
+        if branch_is_empty {
+            graph.add_empty_branch_section(&branch_name);
+        }
+        graph.move_commit(head_oid, &branch_name)?;
+        Ok((head_oid, graph))
+    })();
+    let (head_oid, graph) = match planned {
+        Ok(planned) => planned,
+        Err(e) => {
+            take_back(&workdir, &saved_head, branch_is_new.then_some(&branch_name));
+            return Err(e);
+        }
+    };
 
     let todo = graph.to_todo();
 
@@ -276,6 +278,25 @@ pub fn run(
     }
 
     Ok(())
+}
+
+/// Take a commit that cannot go on back off HEAD, its changes staged again,
+/// and delete `created`, the branch made for it; a failure only warns.
+fn take_back(workdir: &Path, saved_head: &str, created: Option<&String>) {
+    if let Err(reset) = git::reset_soft(workdir, saved_head) {
+        msg::warn(&format!(
+            "could not take the commit back off HEAD: {reset}\n\
+             `git reset --soft {saved_head}` does"
+        ));
+    }
+    if let Some(branch) = created
+        && git::branch_delete(workdir, branch).is_err()
+    {
+        msg::warn(&format!(
+            "Could not delete `{branch}`, created for this commit\n\
+             Delete it with `git branch -D {branch}`"
+        ));
+    }
 }
 
 /// Resume a `commit` operation after a conflict has been resolved.
