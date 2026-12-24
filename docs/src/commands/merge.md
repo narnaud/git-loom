@@ -22,7 +22,7 @@ git loom merge --pr <number>
 | Option | Description |
 |--------|-------------|
 | `-a, --all` | Also list remote branches that have no local branch |
-| `--pr <number>` | Merge a GitHub pull request instead of a branch |
+| `--pr <number>` | Merge a pull request (GitHub), merge request (GitLab) or change (Gerrit) instead of a branch |
 
 ## What It Does
 
@@ -34,9 +34,9 @@ The merge is one transaction: your staged and unstaged changes are set aside, th
 
 ### Pull requests
 
-`--pr` merges a pull request of the GitHub remote the integration branch tracks. It fetches the pull request's `refs/pull/<number>/head` into a local `pr/<number>`, which tracks nothing: `loom update` leaves it as fetched, and `loom push` would publish it as a new branch of your own. From there `pr/<number>` is a branch like any other: when you are done with it, `git loom drop pr/<number>` takes it out and deletes it. To test a newer version of the pull request, drop it and merge the pull request again.
+`--pr` merges a pull request of the remote the integration branch tracks: a GitHub pull request, a GitLab merge request, or a Gerrit change, of which it takes the latest patch set. Azure DevOps is not supported. It fetches the pull request's head into a local `pr/<number>`, which tracks nothing: `loom update` leaves it as fetched, and `loom push` would publish it as a new branch of your own. From there `pr/<number>` is a branch like any other: when you are done with it, `git loom drop pr/<number>` takes it out and deletes it. To test a newer version of the pull request, drop it and merge the pull request again.
 
-It needs no `gh`, and takes a closed pull request too. It refuses a pull request whose `pr/<number>` already exists (merge that branch by its name), and one the integration branch already holds. A pull request stacked on another brings that other's commits too.
+It needs no `gh` or `glab`, and takes a closed pull request too. It refuses a pull request whose `pr/<number>` already exists (merge that branch by its name), and one the integration branch already holds. A pull request stacked on another brings that other's commits too.
 
 ## Examples
 
