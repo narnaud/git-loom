@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.5.0](https://github.com/narnaud/git-loom/compare/v1.4.0...v1.5.0) (2026-12-24)
+
+
+### Features ✨
+
+* **merge:** merge a GitHub pull request with --pr ([9bf3602](https://github.com/narnaud/git-loom/commit/9bf36022c5cfb8e7c154f5c6d3220a34f54d476a))
+* **tui:** drag the pane border to resize ([66d1bb4](https://github.com/narnaud/git-loom/commit/66d1bb45f8bfc4a7649ae1ff5a927dc7f07f4d8c))
+* **tui:** mark the pane border with a grip ([f71aa99](https://github.com/narnaud/git-loom/commit/f71aa9921a459be7913dc1215bef1bb399fa8ba4))
+* **tui:** scroll the diff sideways with the wheel ([99a672a](https://github.com/narnaud/git-loom/commit/99a672a7a290754c09f9711c1fd42440bfac5638))
+
+
+### Bug Fixes 🐞
+
+* **deps:** bump openssl-sys to 0.9.118 to build with OpenSSL 4 ([2b25804](https://github.com/narnaud/git-loom/commit/2b2580402d2023f9b80a7ccc377c742fbecddefb))
+* **tui:** keep a diff wheel scroll to one axis ([2256872](https://github.com/narnaud/git-loom/commit/2256872cfbca0fb10a3c9870e4076409ea2b71cf))
+* **update:** skip a merged or gone branch that moved since it was listed ([aeb0030](https://github.com/narnaud/git-loom/commit/aeb0030673338ac5fb4b547dea519157608faf44))
+
+
+### Changes
+
+* **tui:** clamp the split in one place ([9fd2fde](https://github.com/narnaud/git-loom/commit/9fd2fdeda67838f0178591ecf33c7e25162353e8))
+
+
+### Other
+
+* **deps:** bump chrono from 0.4.45 to 0.4.46 ([53f841e](https://github.com/narnaud/git-loom/commit/53f841e6368c018fa7d66ceefa10f4a3a98a15e7))
+* **deps:** bump serde from 1.0.229 to 1.0.230 ([77125b5](https://github.com/narnaud/git-loom/commit/77125b554c75a1c6ddbef513e77cb36665319052))
+
 ## [1.4.0](https://github.com/narnaud/git-loom/compare/v1.3.0...v1.4.0) (2026-12-13)
 
 
