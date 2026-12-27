@@ -105,6 +105,8 @@ __git_loom_candidates() {
             if [[ -z $nested && $cur != -* ]]; then
                 echo "new list ls drop rm path"
                 return
+            elif [[ $nested == drop || $nested == rm ]]; then
+                flags="-y --yes"
             fi
             ;;
     esac

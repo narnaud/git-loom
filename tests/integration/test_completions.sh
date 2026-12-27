@@ -25,6 +25,7 @@ complete_bash() {
 assert_eq "$(complete_bash loom tr)" "trace" "bash_command"
 assert_eq "$(complete_bash loom gu)" "gui" "bash_gui_command"
 assert_eq "$(complete_bash loom wt '')" "new list ls drop rm path" "bash_worktree_subs"
+assert_eq "$(complete_bash loom wt drop -)" "-y --yes -h --help" "bash_worktree_drop_flags"
 assert_eq "$(complete_bash loom unm)" "unmerge" "bash_unmerge_command"
 assert_eq "$(complete_bash loom branch '')" "" "bash_branch_no_subs"
 assert_eq "$(complete_bash loom merge -)" "-a --all --pr -h --help" "bash_merge_flags"

@@ -282,6 +282,12 @@ $_gitLoomCompleter = {
                 }
             }
             $subFlags = @()
+            if ($worktreeSubcommand -in 'drop', 'rm') {
+                $subFlags = @(
+                    @{ Name = '-y'; Description = 'Skip confirmation prompt' },
+                    @{ Name = '--yes'; Description = 'Skip confirmation prompt' }
+                )
+            }
         }
     }
 

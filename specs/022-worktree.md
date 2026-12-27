@@ -28,7 +28,7 @@ is its directory name.
 ```bash
 git-loom worktree new <name>
 git-loom worktree [list]
-git-loom worktree drop <worktree>
+git-loom worktree drop <worktree> [-y]
 git-loom worktree path [<worktree>]
 ```
 
@@ -70,6 +70,15 @@ removing anything, on the main or the current worktree, a worktree with
 uncommitted or untracked changes (or whose status fails), one with a paused
 loom operation, rebase or merge, or a detached HEAD holding commits on no
 branch, tag or remote-tracking ref.
+
+Submodule clones, in the worktree's git dir or its directory, go with it, and
+git removes such a worktree only with `--force`. After every refusal above,
+confirm it, naming what would be lost (unpushed commits, branches, stashes),
+then pass `--force`; no other worktree is asked about or forced, one whose
+submodules were never cloned included. `-y` skips the question, no refusal; the
+status check runs again after a yes. That check counts changes in a submodule,
+whatever the worktree's `ignore` settings; a submodule's own `ignore` settings
+can still hide those of one nested in it.
 
 Ignored files go with the directory, as with `git worktree remove`.
 

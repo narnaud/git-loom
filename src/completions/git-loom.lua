@@ -72,8 +72,8 @@ local worktree_matcher = clink.argmatcher()
         "new"  .. plain_matcher,
         "list" .. plain_matcher,
         "ls"   .. plain_matcher,
-        "drop" .. plain_matcher,
-        "rm"   .. plain_matcher,
+        "drop" .. drop_matcher,
+        "rm"   .. drop_matcher,
         "path" .. plain_matcher
     )
     :addflags("--help", "-h")

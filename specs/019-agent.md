@@ -292,6 +292,7 @@ mentions the skipped action in `messages`).
 | `reword` commit editor (no `-m`) | pre-flight | `needs_input` (text); hint: pass `-m <message>` |
 | `reword` branch-rename prompt (no `-m`) | pre-flight | `needs_input` (text); hint: `loom reword <target> -m <new-name>` |
 | `drop` confirmations | pre-flight | `needs_confirmation`; hint: `loom drop <target> -y` |
+| `worktree drop` submodules confirmation | pre-flight | `needs_confirmation`; hint: `loom worktree drop <name> -y` |
 | `push` branch picker (no branch) | pre-flight | `needs_input` (select) listing woven branches; hint: `loom push <branch>` |
 | `push` remote type menu (no `loom.remoteType`, nothing detected) | pre-flight | `needs_input` (select) with every type; hint: `git config loom.remoteType <github\|gitlab\|azure\|gerrit\|plain>`, then re-run |
 | `push` Gerrit `wip/` prefix choice (`--no-pr`) | pre-flight | `needs_input` (select) with the three choices; no flag exists to answer it — ask the user, then rename with `loom reword` or re-run interactively |

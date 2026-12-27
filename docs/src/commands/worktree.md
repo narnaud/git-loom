@@ -11,7 +11,7 @@ Each worktree holds its own integration branch, tracking the same upstream. Ever
 ```
 git loom worktree new <name>
 git loom worktree [list]
-git loom worktree drop <worktree>
+git loom worktree drop <worktree> [-y]
 git loom worktree path [<worktree>]
 ```
 
@@ -61,6 +61,8 @@ git loom wt
 Removes a worktree, named by short ID, name, branch or path. Its integration branch is deleted too, unless it holds commits found nowhere else; then it is kept, with a warning. Woven feature branches stay.
 
 `drop` refuses the main checkout, the worktree you are in, and a worktree with uncommitted changes or a paused operation. Ignored files are deleted with the worktree.
+
+Cloned submodules are deleted too, with their unpushed commits, branches and stashes, so `drop` asks first when there are any; `-y` skips the question. Uncommitted changes in a submodule count as changes in the worktree, except in a nested submodule that its parent submodule is configured to ignore.
 
 ```bash
 git loom wt drop ho
