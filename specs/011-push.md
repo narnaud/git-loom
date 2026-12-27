@@ -73,6 +73,8 @@ git-loom push [branch] [--no-pr] [-f|--force] [--title <title>] [--draft]
 A feature branch is **stacked** on another when its oldest commit's parent is
 the other branch's tip — the same tip adjacency the status graph uses to draw
 `│├─` between branches (spec 001). Stacks can be several branches deep.
+A branch on the merge-base is never part of a stack: it owns no commit, and any
+local branch may be left there. It is pushed only when named, and alone.
 
 A stack is **linear**: the weave replays the feature branches one after
 another, so a branch built on another branch's tip either continues that stack

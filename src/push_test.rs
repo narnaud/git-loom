@@ -473,6 +473,33 @@ fn plan_push_drops_a_gone_middle_layer() {
     assert_eq!(plan.layers, vec![layer("a", "main"), layer("c", "a")]);
 }
 
+/// `stack_info` with `e` on the merge-base, the parent of `a`'s only commit.
+fn stack_on_a_base_branch() -> RepoInfo {
+    let mut info = stack_info(Some(RemoteStatus::Different), None, None);
+    let a1 = info.commits.last_mut().expect("the graph has commits");
+    a1.parent_oid = Some(info.upstream.merge_base_oid);
+    info.branches
+        .push(branch("e", 0xAA, Some(RemoteStatus::Different)));
+    info
+}
+
+#[test]
+fn plan_push_leaves_out_a_branch_on_the_base() {
+    let info = stack_on_a_base_branch();
+    let plan = super::plan_push(&info, "b", "main");
+    assert_eq!(plan.layers, vec![layer("a", "main"), layer("b", "a")]);
+    assert!(super::refuse_hidden(&info, "b", "e").is_ok());
+}
+
+#[test]
+fn plan_push_of_a_branch_on_the_base_pushes_it_alone() {
+    let info = stack_on_a_base_branch();
+    let plan = super::plan_push(&info, "e", "main");
+    assert_eq!(plan.layers, vec![layer("e", "main")]);
+    assert!(plan.republish.is_empty());
+    assert!(plan.not_pushed.is_empty());
+}
+
 #[test]
 fn plan_push_keeps_the_requested_branch_when_it_is_gone() {
     let info = with_remote(

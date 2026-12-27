@@ -65,9 +65,8 @@ pub struct BranchGroup {
     /// Several names when branches are co-located, alphabetically last first.
     pub names: Vec<BranchName>,
     /// The group directly below this one in the stack, else null: the edge a
-    /// stacked push follows, even where the branch below owns no commits and
-    /// the tree draws no `││` (spec 011). Null too when that branch is hidden
-    /// from this graph.
+    /// stacked push follows (spec 011). A branch on the merge-base is never
+    /// one. Null too when that branch is hidden from this graph.
     pub stacked_on: Option<String>,
     /// The branch below is hidden by `loom.hideBranchPattern`, so `push`
     /// refuses this group (spec 011).
