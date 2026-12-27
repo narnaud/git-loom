@@ -48,12 +48,15 @@ pub fn is_dirty(path: &std::path::Path) -> bool {
 /// `--no-optional-locks`: a status in another worktree must not take its index
 /// lock and fail a command running there. The explicit modes keep
 /// `status.showUntrackedFiles` and submodule `ignore` settings from hiding what
-/// `git worktree remove` would delete.
+/// `git worktree remove` would delete; only `-c` reaches the status git runs in
+/// each submodule.
 pub fn check_dirty(path: &std::path::Path) -> Result<bool> {
     let out = git::run_git_stdout(
         path,
         &[
             "--no-optional-locks",
+            "-c",
+            "status.showUntrackedFiles=normal",
             "status",
             "--porcelain",
             "--untracked-files=normal",

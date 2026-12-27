@@ -232,6 +232,11 @@ _git-loom() {
                     'rm:Alias of drop'
                     'path:Print a worktree path'
                 )
+            elif [[ $nested == (drop|rm) ]]; then
+                flags=(
+                    '-y:Skip confirmation prompt'
+                    '--yes:Skip confirmation prompt'
+                )
             fi ;;
     esac
 

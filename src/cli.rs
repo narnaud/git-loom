@@ -507,6 +507,9 @@ enum WorktreeAction {
     Drop {
         /// Worktree short ID, name, branch, or path
         worktree: String,
+        /// Skip confirmation prompt
+        #[arg(short, long)]
+        yes: bool,
     },
 
     /// Print a worktree's path
@@ -644,7 +647,7 @@ pub fn run() -> ! {
         Some(Command::Worktree { action }) => match action {
             Some(WorktreeAction::New { name }) => worktree::new::run(name),
             None | Some(WorktreeAction::List) => worktree::list::run(&theme),
-            Some(WorktreeAction::Drop { worktree }) => worktree::drop::run(worktree),
+            Some(WorktreeAction::Drop { worktree, yes }) => worktree::drop::run(worktree, yes),
             Some(WorktreeAction::Path { worktree }) => worktree::path::run(worktree),
         },
         Some(Command::Branch {

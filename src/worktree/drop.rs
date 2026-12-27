@@ -5,8 +5,9 @@ use crate::core::{msg, repo, transaction};
 use crate::git;
 
 /// Remove a linked worktree and, when nothing but weave merges would go with
-/// it, the `integration-<name>` branch it holds (Spec 022).
-pub fn run(target: String) -> Result<()> {
+/// it, the `integration-<name>` branch it holds (Spec 022). Confirms
+/// when submodules cloned in it go too, unless `skip_confirm`.
+pub fn run(target: String, skip_confirm: bool) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "drop a worktree")?;
     let entry = super::resolve(workdir, &target)?;
@@ -21,14 +22,9 @@ pub fn run(target: String) -> Result<()> {
             entry.name
         );
     }
-    if super::list::check_dirty(&entry.path)? {
-        bail!(
-            "Worktree `{}` has uncommitted or untracked changes\n\
-             Commit, stash or remove them there, then retry",
-            entry.name
-        );
-    }
+    ensure_clean(&entry)?;
     ensure_idle(&entry)?;
+    let has_submodules = has_submodule_clones(&entry)?;
 
     // Counted before the removal, which leaves the branch in place but is the
     // point of no return. Any other checked-out branch is the user's own, or a
@@ -43,9 +39,26 @@ pub fn run(target: String) -> Result<()> {
         }
     };
 
+    if has_submodules && !skip_confirm {
+        let prompt = format!(
+            "Drop worktree `{}` and its submodules, with their unpushed commits, branches and stashes?",
+            entry.name
+        );
+        let hint = format!("re-run with: loom worktree drop {} -y", entry.name);
+        if !msg::confirm(&prompt, &hint)? {
+            return Err(msg::cancelled());
+        }
+        // Changed while the question was open: git's `--force` checks nothing.
+        ensure_clean(&entry)?;
+    }
+
     let path = entry.path.display().to_string();
-    git::run_git(workdir, &["worktree", "remove", &path])
-        .context("Failed to remove the worktree")?;
+    let mut args = vec!["worktree", "remove"];
+    if has_submodules {
+        args.push("--force");
+    }
+    args.push(&path);
+    git::run_git(workdir, &args).context("Failed to remove the worktree")?;
     msg::success(&format!("Removed worktree `{path}`"));
 
     match (&entry.branch, unique) {
@@ -61,6 +74,27 @@ pub fn run(target: String) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+fn ensure_clean(entry: &super::Entry) -> Result<()> {
+    if super::list::check_dirty(&entry.path)? {
+        bail!(
+            "Worktree `{}` has uncommitted or untracked changes\n\
+             Commit, stash or remove them there, then retry",
+            entry.name
+        );
+    }
+    Ok(())
+}
+
+/// Whether a submodule is cloned in the worktree's git dir or directory: git
+/// then removes the worktree only with `--force`.
+fn has_submodule_clones(entry: &super::Entry) -> Result<bool> {
+    let clones = Repository::open(&entry.path)?.path().join("modules");
+    Ok(clones.exists()
+        || git::index_gitlinks(&entry.path)?
+            .iter()
+            .any(|link| entry.path.join(link).join(".git").exists()))
 }
 
 /// Refuse a detached HEAD holding commits no branch, tag or remote holds: they are
