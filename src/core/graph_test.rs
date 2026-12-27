@@ -1212,8 +1212,8 @@ fn stack_parents_maps_every_stacked_name() {
         commit(0x01, "a", Some(0xAA)),
     ];
     info.branches = vec![
-        // A three-high stack, a co-located pair on its middle, a branch at
-        // the merge base below it all, and one parallel branch.
+        // A three-high stack, a co-located pair on its middle, and a
+        // branch at the merge base below it all, which is no parent.
         BranchInfo {
             name: "feature-bottom".to_string(),
             tip_oid: oid(0x02),
@@ -1243,8 +1243,6 @@ fn stack_parents_maps_every_stacked_name() {
 
     let parents = graph::stack_parents(&info);
     let expected: std::collections::HashMap<String, String> = [
-        ("feature-bottom", "feature-base"),
-        ("feature-bottom-v2", "feature-base"),
         ("feature-middle", "feature-bottom"),
         ("feature-top", "feature-middle"),
     ]

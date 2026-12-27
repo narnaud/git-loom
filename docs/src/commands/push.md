@@ -63,6 +63,8 @@ git loom push b
 - `c` was pushed before and has changed since, so it is pushed again to keep the remote consistent.
 - `d` was never pushed, so it is left for you to push.
 
+An empty branch on the commit the stack starts from is not part of it. It is pushed only when you name it.
+
 On GitHub the pull requests are linked into a [stack](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs), and a PR whose base is wrong is retargeted. In a fork, every PR targets the upstream branch instead, since GitHub can't stack across forks. When the bottom PR merges, `git loom update` drops its commits and the stack shrinks.
 
 To build a stack, start a branch on another with [`branch b --on a`](branch.md), or split a branch in two with `branch part-1 --on <commit>`.

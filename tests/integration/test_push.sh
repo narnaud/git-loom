@@ -117,6 +117,33 @@ assert_contains "$OUT" 'Re-pushed above a: b' "republish_hint"
 assert_eq "$(remote_oid a)" "$(branch_oid a)" "republish_a_oid"
 assert_eq "$(remote_oid b)" "$(branch_oid b)" "republish_b_oid"
 
+describe "a branch on the base is not pushed with the one above it"
+build_stack
+create_feature_branch "g-base-copy"
+gl_capture push b
+assert_exit_ok "$CODE" "base_branch_ok"
+assert_contains "$OUT" "Pushed a, b to origin" "base_branch_msg"
+remote_has g-base-copy && fail "base branch: g-base-copy should not be on the remote"
+git -C "$WORK" branch -m g-base-copy local-g-base-copy
+gl_capture push b
+assert_exit_ok "$CODE" "base_branch_hidden_ok"
+remote_has local-g-base-copy && fail "base branch: local-g-base-copy should not be on the remote"
+gl_capture push local-g-base-copy
+assert_exit_fail "$CODE" "base_branch_hidden_named"
+git -C "$WORK" branch -m local-g-base-copy g-base-copy
+b_before="$(remote_oid b)"
+gl reword "$(commit_sid_from_status "A1")" -m "A1 reworded" > /dev/null
+gl_capture push g-base-copy
+assert_exit_ok "$CODE" "base_branch_named_ok"
+remote_has g-base-copy || fail "base branch: g-base-copy was named, so it should be on the remote"
+assert_eq "$(remote_oid b)" "$b_before" "base_branch_named_leaves_b"
+base_sid="$(gl status | grep -F "[g-base-copy]" | awk '{print $2}')"
+git -C "$WORK" push --quiet origin --delete g-base-copy
+gl_capture push "$base_sid"
+assert_exit_ok "$CODE" "base_branch_short_id_ok"
+remote_has g-base-copy || fail "base branch: its short ID was named, so it should be on the remote"
+assert_eq "$(remote_oid b)" "$b_before" "base_branch_short_id_leaves_b"
+
 describe "an undetected remote type is asked about, saving nothing unanswered"
 build_stack
 git -C "$WORK" config --unset loom.remoteType

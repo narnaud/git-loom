@@ -147,11 +147,9 @@ fn stacked_on_names_a_colocated_group_as_a_stacked_push_does() {
     assert_matches_stack_parent(&info, &j);
 }
 
-/// A branch sitting at the merge base owns no commits, so it renders as an
-/// empty section far from the branch above it and no `││` is drawn — but a
-/// stacked push still walks the edge, so `stacked_on` must report it.
+/// A push of `feature-a` would otherwise publish `feature-new` with it.
 #[test]
-fn stacked_on_reports_a_branch_below_that_owns_no_commits() {
+fn stacked_on_is_null_above_a_branch_on_the_merge_base() {
     let mut info = base_info();
     info.commits = vec![commit(0x01, "A", Some(0xAA))];
     info.branches = vec![
@@ -164,7 +162,7 @@ fn stacked_on_reports_a_branch_below_that_owns_no_commits() {
     assert_eq!(groups[0]["names"][0]["name"], "feature-new");
     assert_eq!(groups[0]["stacked_on"], Value::Null);
     assert_eq!(groups[1]["names"][0]["name"], "feature-a");
-    assert_eq!(groups[1]["stacked_on"], "feature-new");
+    assert_eq!(groups[1]["stacked_on"], Value::Null);
     assert_matches_stack_parent(&info, &j);
 }
 

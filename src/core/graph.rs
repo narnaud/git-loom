@@ -292,10 +292,6 @@ fn canonical_name<'a>(info: &'a RepoInfo, branch: &'a str) -> &'a str {
 ///
 /// Co-located tips resolve to their canonical name, like the status graph; a
 /// co-located name resolves to the same parent as its canonical one.
-///
-/// Lets a caller holding only the section list answer what that list cannot:
-/// an empty branch below a stack owns no commits, so section adjacency misses
-/// the edge (Spec 011).
 pub(crate) fn stack_parents(info: &RepoInfo) -> HashMap<String, String> {
     let index = StackIndex::new(info);
     info.branches
@@ -307,7 +303,9 @@ pub(crate) fn stack_parents(info: &RepoInfo) -> HashMap<String, String> {
 /// The one assignment pass every stack-parent lookup shares, so a whole-graph
 /// query stays linear instead of re-assigning commits per branch.
 struct StackIndex<'a> {
-    /// Branch tip → canonical name, the first branch listed at that tip.
+    /// Branch tip → canonical name, the first branch listed at that tip. Tips
+    /// on the merge-base are left out: any local branch may sit there, and
+    /// nothing is stacked on it.
     canonical: HashMap<git2::Oid, &'a str>,
     /// Canonical owner → the oldest commit it owns.
     oldest: HashMap<String, &'a CommitInfo>,
@@ -317,6 +315,9 @@ impl<'a> StackIndex<'a> {
     fn new(info: &'a RepoInfo) -> Self {
         let mut canonical: HashMap<git2::Oid, &str> = HashMap::new();
         for b in &info.branches {
+            if b.tip_oid == info.upstream.merge_base_oid {
+                continue;
+            }
             canonical.entry(b.tip_oid).or_insert(b.name.as_str());
         }
         // `info.commits` is newest first, so the last commit seen for an owner
