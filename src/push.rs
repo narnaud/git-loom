@@ -1523,10 +1523,12 @@ struct GitlabPush<'a> {
 /// branch, so layers go out one push at a time, bottom first. GitLab prints the
 /// same link for a new MR and an existing one, so a branch that was not on the
 /// remote before reads as created. A layer the push leaves unchanged gets no
-/// line: the server prints nothing for it. Pushing the upstream target branch
-/// itself falls back to a plain push.
+/// line: the server prints nothing for it. It goes without options, see
+/// [`remote_is_current`]. Pushing the upstream target branch itself falls back
+/// to a plain push.
 fn push_gitlab(ctx: &PrContext, report: &mut PushReport) -> Result<()> {
     let PrContext {
+        repo,
         workdir,
         remote,
         plan,
@@ -1548,16 +1550,20 @@ fn push_gitlab(ctx: &PrContext, report: &mut PushReport) -> Result<()> {
         let draft = ctx.draft_for(layer);
         let mut args = vec!["push"];
         args.extend_from_slice(force_args(force));
-        if !republish {
-            args.extend_from_slice(&["-o", "merge_request.create"]);
+        // A forced push may overwrite a remote that moved since the last fetch.
+        if force || !remote_is_current(repo, remote, &layer.branch) {
+            if !republish {
+                args.extend_from_slice(&["-o", "merge_request.create"]);
+            }
+            if let Some(title_opt) = &title_opt {
+                args.extend_from_slice(&["-o", title_opt]);
+            }
+            if draft {
+                args.extend_from_slice(&["-o", "merge_request.draft"]);
+            }
+            args.extend_from_slice(&["-o", &target_opt]);
         }
-        if let Some(title_opt) = &title_opt {
-            args.extend_from_slice(&["-o", title_opt]);
-        }
-        if draft {
-            args.extend_from_slice(&["-o", "merge_request.draft"]);
-        }
-        args.extend_from_slice(&["-o", &target_opt, "-u", remote, &layer.branch]);
+        args.extend_from_slice(&["-u", remote, &layer.branch]);
         match run_push_capture(workdir, &args) {
             Ok(stderr) => pushed.push(GitlabPush {
                 layer,
@@ -1584,6 +1590,15 @@ fn push_gitlab(ctx: &PrContext, report: &mut PushReport) -> Result<()> {
     report.pushed(plan, []);
     report_gitlab_mrs(info, &pushed, report);
     Ok(())
+}
+
+/// Whether `remote`'s tracking ref is already at `branch`'s tip. Push options
+/// must not go with such a push: with no ref to update the server exits without
+/// reading them, and git can die writing them to the closed pipe.
+fn remote_is_current(repo: &Repository, remote: &str, branch: &str) -> bool {
+    let oid = |name: String| repo.refname_to_id(&name).ok();
+    let tip = oid(format!("refs/heads/{branch}"));
+    tip.is_some() && tip == oid(format!("refs/remotes/{remote}/{branch}"))
 }
 
 /// Report the MR GitLab printed for each pushed layer; see [`push_gitlab`].

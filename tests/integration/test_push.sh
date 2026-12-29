@@ -319,6 +319,9 @@ gl_capture_json --agent push b --draft
 assert_exit_ok "$CODE" "gitlab_draft_again_ok"
 assert_contains "$(json_line)" '{"branch":"b","base":"a","state":"updated","url":"https://gitlab.example.com/g/r/-/merge_requests/b","draft":true}' "gitlab_draft_agent_json"
 assert_contains "$(json_line)" "Marked as draft" "gitlab_draft_marked"
+# Options on an up-to-date push race the server's exit and fail it at random.
+trace="$(gl trace)"
+assert_contains "$trace" "--force-if-includes -u origin a" "gitlab_unchanged_no_opts"
 
 # ── GERRIT (the refspec checked on the bare remote) ───────────────────────────
 
