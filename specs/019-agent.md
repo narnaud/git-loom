@@ -294,6 +294,7 @@ mentions the skipped action in `messages`).
 | `drop` confirmations | pre-flight | `needs_confirmation`; hint: `loom drop <target> -y` |
 | `worktree drop` submodules confirmation | pre-flight | `needs_confirmation`; hint: `loom worktree drop <name> -y` |
 | `push` branch picker (no branch) | pre-flight | `needs_input` (select) listing woven branches; hint: `loom push <branch>` |
+| `diff --remote` branch picker (no branch) | pre-flight | `needs_input` (select) listing the woven branches not hidden; hint: `loom diff --remote <branch>`, then the file tokens and `-- <git args>` of the invocation |
 | `push` remote type menu (no `loom.remoteType`, nothing detected) | pre-flight | `needs_input` (select) with every type; hint: `git config loom.remoteType <github\|gitlab\|azure\|gerrit\|plain>`, then re-run |
 | `push` Gerrit `wip/` prefix choice (`--no-pr`) | pre-flight | `needs_input` (select) with the three choices; no flag exists to answer it — ask the user, then rename with `loom reword` or re-run interactively |
 | `push` PR title (GitHub/Azure, multi-commit layer, no `--title` for it) | post-mutation | branch is already pushed → that PR is not created, report `ok`; its `push.prs` entry is `not_created` with the `hint` `Re-run with `loom push <branch> --title <title>`` (Spec 011). Every other PR is created as in a terminal; no browser is ever opened |

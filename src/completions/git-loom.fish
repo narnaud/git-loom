@@ -165,6 +165,7 @@ complete -c git-loom -n '__git_loom_is gui' -l layout -x -a 'stacked side-by-sid
 complete -c git-loom -n '__git_loom_is diff' -l staged -d 'Show staged changes (index vs HEAD)'
 complete -c git-loom -n '__git_loom_is diff' -l cached -d 'Alias of --staged'
 complete -c git-loom -n '__git_loom_is diff' -s a -l all -d 'Show all changes, staged and unstaged'
+complete -c git-loom -n '__git_loom_is diff' -l remote -d 'Show what you changed in a branch or commit since it was pushed'
 
 complete -c git-loom -n "__git_loom_is agent ''" -f -a install -d 'Install the loom skill for an AI agent'
 complete -c git-loom -n '__git_loom_is agent install' -f -a claude -d 'Claude Code'

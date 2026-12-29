@@ -216,7 +216,8 @@ $_gitLoomCompleter = {
                 @{ Name = '--staged'; Description = 'Show staged changes (index vs HEAD)' },
                 @{ Name = '--cached'; Description = 'Alias of --staged' },
                 @{ Name = '-a'; Description = 'Show all changes, staged and unstaged' },
-                @{ Name = '--all'; Description = 'Show all changes, staged and unstaged' }
+                @{ Name = '--all'; Description = 'Show all changes, staged and unstaged' },
+                @{ Name = '--remote'; Description = 'Show what you changed in a branch or commit since it was pushed' }
             )
         }
         'agent' {

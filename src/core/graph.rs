@@ -252,6 +252,11 @@ pub fn loose_commits(info: &RepoInfo) -> Vec<git2::Oid> {
         .collect()
 }
 
+/// The feature branch owning `commit`; `None` when it is loose.
+pub fn branch_of(info: &RepoInfo, commit: git2::Oid) -> Option<String> {
+    assign_commits_to_branches(info).remove(&commit)
+}
+
 /// OIDs of the commits the status graph attributes to `branch`, in topological
 /// order (newest first). Empty when `branch` is not a feature branch in the
 /// graph, or owns no commits of its own.

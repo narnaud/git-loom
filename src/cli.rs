@@ -432,6 +432,9 @@ enum Command {
         /// Show all changes, both staged and unstaged (working tree vs HEAD)
         #[arg(short = 'a', long = "all")]
         all: bool,
+        /// Show what you changed in a branch or commit since it was pushed
+        #[arg(long, conflicts_with_all = ["staged", "all"])]
+        remote: bool,
         /// Arguments forwarded verbatim to `git diff` (everything after `--`)
         #[arg(last = true, num_args = 0.., allow_hyphen_values = true, value_name = "GIT_ARG")]
         git_args: Vec<String>,
@@ -703,9 +706,16 @@ pub fn run() -> ! {
         Some(Command::Show { target, git_args }) => show::run(target, git_args),
         Some(Command::Diff {
             args,
+            remote: true,
+            git_args,
+            ..
+        }) => diff::run_remote(args, git_args),
+        Some(Command::Diff {
+            args,
             staged,
             all,
             git_args,
+            ..
         }) => diff::run(args, staged, all, git_args),
         Some(Command::Split {
             target,

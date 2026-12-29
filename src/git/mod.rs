@@ -140,7 +140,7 @@ pub fn reaches_from_head(workdir: &Path, rev: &str) -> bool {
 /// `merge --continue` (which has no `--no-edit`) from opening one and hanging.
 /// `GIT_SEQUENCE_EDITOR` falls back to it, so a captured `rebase -i` must set
 /// its own sequence editor (`weave` runs its own `Command` and sets both).
-fn captured_command(workdir: &Path, args: &[&str]) -> Command {
+pub(crate) fn captured_command(workdir: &Path, args: &[&str]) -> Command {
     let mut command = process::command("git");
     command
         .current_dir(workdir)

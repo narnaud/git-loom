@@ -204,6 +204,7 @@ _git-loom() {
                 '--cached:Alias of --staged'
                 '-a:Show all changes, staged and unstaged'
                 '--all:Show all changes, staged and unstaged'
+                '--remote:Show what you changed in a branch or commit since it was pushed'
             ) ;;
         agent)
             if [[ -z $nested ]]; then

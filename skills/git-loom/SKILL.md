@@ -113,6 +113,7 @@ The `graph` fields:
 | Pull-rebase | `git loom update -y`. `git loom update <branch>` first replaces a woven branch's commits with its remote branch's (another machine's or a teammate's push), whatever the local branch had; the report names the old tip. |
 | Push / PR | `git loom push <branch> [--title "<title>"] [--draft]` pushes and opens or updates its PR (see Pull requests); `--no-pr` skips PR/review creation. |
 | Diff/show | `git loom diff` / `git loom show`; short IDs work; Git options follow `--`. |
+| Changes since the push | `git loom diff --remote <branch-or-commit>`: local against what is pushed, without what a rebase brought in. |
 | Test branch | `git loom switch <branch>`. |
 | Worktrees | Each worktree holds its own integration branch and runs every command as the main one does. `git loom wt new <name>` creates `../<dir>-<name>` on `integration-<name>`; `git loom wt` (or `git loom wt list`) lists them; `git loom wt path <id>` prints a path; `git loom wt drop <id>` refuses dirty or paused worktrees and keeps a branch with unique commits; with cloned submodules it needs `-y`, which deletes their unpushed commits and stashes: ask the user first. `git loom init` in a plain git worktree names the branch the same way. |
 
