@@ -73,6 +73,8 @@ Without `-b`/`-l` when loose-mode name matching does not apply, show a picker of
 
 A new empty target MUST fork from the base, even when other sections exist, so branches remain parallel rather than stacking on integration merges.
 
+A target at the merge-base is empty only when no weave section has it at its tip: a branch that landed by fast-forward sits at the merge-base too.
+
 Create the commit at HEAD, then relocate it to the target via one Weave operation (Spec 004). The checkout remains on integration and all affected refs advance correctly.
 
 ## Hooks that fix files

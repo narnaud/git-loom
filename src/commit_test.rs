@@ -1549,3 +1549,112 @@ fn loose_commit_works_over_an_octopus_merge() {
 
     assert_eq!(t.head_commit().parent_id(0).unwrap(), octopus);
 }
+
+/// `lower` woven with A1, B1 on `upper`, stacked on it when `stacked`; then
+/// `lower` lands upstream by fast-forward, making its tip the merge-base.
+fn setup_with_landed_branch(stacked: bool) -> TestRepo {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+
+    test_repo.create_branch_at("lower", &base_oid.to_string());
+    test_repo.switch_branch("lower");
+    let a1 = test_repo.commit("A1", "a1.txt");
+    test_repo.switch_branch("integration");
+
+    let fork = if stacked { a1 } else { base_oid };
+    test_repo.create_branch_at("upper", &fork.to_string());
+    test_repo.switch_branch("upper");
+    test_repo.commit("B1", "b1.txt");
+    test_repo.switch_branch("integration");
+
+    if !stacked {
+        test_repo.merge_no_ff("lower");
+    }
+    test_repo.merge_no_ff("upper");
+
+    test_repo.push_branch_to_remote_main("lower");
+    test_repo.fetch_remote();
+
+    test_repo
+}
+
+/// Commit `new.txt` to `branch` and check the branch and HEAD both hold it.
+fn commit_to(test_repo: &TestRepo, branch: &str) {
+    test_repo.write_file("new.txt", "content");
+
+    test_repo
+        .in_dir(|| {
+            run(
+                Some(branch.to_string()),
+                Some("New".to_string()),
+                vec!["new.txt".to_string()],
+            )
+        })
+        .unwrap();
+
+    let tip = test_repo.find_commit(test_repo.get_branch_target(branch));
+    assert_eq!(tip.summary().unwrap().unwrap(), "New");
+    assert_eq!(test_repo.read_file("new.txt"), "content");
+}
+
+#[test]
+fn commit_to_a_landed_branch_keeps_the_commit() {
+    let test_repo = setup_with_landed_branch(false);
+    let landed = test_repo.get_branch_target("lower");
+
+    commit_to(&test_repo, "lower");
+
+    let tip = test_repo.find_commit(test_repo.get_branch_target("lower"));
+    assert_eq!(tip.parent_id(0).unwrap(), landed);
+}
+
+#[test]
+fn commit_to_a_branch_beside_a_landed_one_keeps_the_commit() {
+    let test_repo = setup_with_landed_branch(false);
+    let landed = test_repo.get_branch_target("lower");
+    test_repo.create_branch_at("beside", &landed.to_string());
+
+    commit_to(&test_repo, "beside");
+
+    let tip = test_repo.find_commit(test_repo.get_branch_target("beside"));
+    assert_eq!(tip.parent_id(0).unwrap(), landed);
+    assert_eq!(test_repo.get_branch_target("lower"), landed);
+}
+
+/// The branch leaves the stack: the section's tip is `upper`'s, not its own.
+#[test]
+fn commit_to_a_landed_lower_branch_keeps_the_commit() {
+    let test_repo = setup_with_landed_branch(true);
+    let upper = test_repo.get_branch_target("upper");
+
+    commit_to(&test_repo, "lower");
+
+    assert_eq!(test_repo.get_branch_target("upper"), upper);
+}
+
+/// Two stacks holding the same lower ref: it must not end up in one of them.
+#[test]
+fn commit_to_a_landed_branch_under_two_stacks_keeps_the_commit() {
+    let test_repo = setup_with_landed_branch(true);
+    let landed = test_repo.get_branch_target("lower");
+    test_repo.create_branch_at("other", &landed.to_string());
+    test_repo.switch_branch("other");
+    test_repo.commit("C1", "c1.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("other");
+
+    commit_to(&test_repo, "lower");
+}
+
+/// A branch made at a landed lower tip stays parallel to the stack on it.
+#[test]
+fn commit_to_a_branch_made_at_a_landed_lower_tip_leaves_the_stack_alone() {
+    let test_repo = setup_with_landed_branch(true);
+    let landed = test_repo.get_branch_target("lower");
+    let upper = test_repo.get_branch_target("upper");
+    test_repo.create_branch_at("late", &landed.to_string());
+
+    commit_to(&test_repo, "late");
+
+    assert_eq!(test_repo.get_branch_target("upper"), upper);
+}

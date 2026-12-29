@@ -170,6 +170,95 @@ assert_exit_ok $? "second_commit_ok"
 assert_log_contains "Second"  "second_commit_in_log"
 assert_log_contains "First"   "first_commit_preserved"
 
+# ── COMMIT TO A LANDED BRANCH ─────────────────────────────────────────────────
+# Landing by fast-forward makes the branch tip the merge-base, which used to
+# pass for "empty": the commit was reported and left on no branch.
+
+# g-landed and h-open woven side by side; g-landed then lands upstream.
+setup_landed_branch() {
+    setup_repo_with_remote
+    write_file "one.txt" "one"
+    gl commit -b g-landed -m "Landed work" one.txt > /dev/null
+    write_file "two.txt" "two"
+    gl commit -b h-open -m "Open work" two.txt > /dev/null
+    git -C "$WORK" push -q origin "g-landed:$BASE_BRANCH"
+    git -C "$WORK" fetch -q
+}
+
+assert_commit_on_landed() {
+    local label="$1" landed="$2"
+    assert_eq "After landing" "$(git -C "$WORK" log -1 --format=%s g-landed)" "${label}_on_branch"
+    assert_eq "$landed" "$(branch_oid g-landed~1)" "${label}_parent"
+    assert_log_contains "After landing" "${label}_in_log"
+    assert_file_content "after.txt" "after" "${label}_file"
+}
+
+describe "commit to a landed branch by name keeps the commit"
+setup_landed_branch
+landed=$(branch_oid g-landed)
+write_file "after.txt" "after"
+out=$(gl commit -b g-landed -m "After landing" after.txt)
+assert_exit_ok $? "landed_name_ok"
+assert_commit_on_landed "landed_name" "$landed"
+
+describe "commit to a landed branch by short ID keeps the commit"
+setup_landed_branch
+landed=$(branch_oid g-landed)
+sid=$(branch_sid_from_status "g-landed")
+write_file "after.txt" "after"
+out=$(gl commit -b "$sid" -m "After landing" after.txt)
+assert_exit_ok $? "landed_sid_ok"
+assert_commit_on_landed "landed_sid" "$landed"
+
+# h-upper stacked on g-landed; g-landed then lands upstream.
+setup_landed_lower() {
+    setup_repo_with_remote
+    write_file "one.txt" "one"
+    gl commit -b g-landed -m "Landed work" one.txt > /dev/null
+    gl branch h-upper --on g-landed > /dev/null
+    write_file "two.txt" "two"
+    gl commit -b h-upper -m "Upper work" two.txt > /dev/null
+    git -C "$WORK" push -q origin "g-landed:$BASE_BRANCH"
+    git -C "$WORK" fetch -q
+}
+
+assert_commit_kept() {
+    local label="$1" branch="$2"
+    assert_eq "After landing" "$(git -C "$WORK" log -1 --format=%s "$branch")" "${label}_on_branch"
+    assert_log_contains "After landing" "${label}_in_log"
+    assert_file_content "after.txt" "after" "${label}_file"
+}
+
+describe "commit to the landed lower branch of a stack keeps the commit"
+setup_landed_lower
+upper=$(branch_oid h-upper)
+write_file "after.txt" "after"
+out=$(gl commit -b g-landed -m "After landing" after.txt)
+assert_exit_ok $? "landed_lower_ok"
+assert_commit_kept "landed_lower" g-landed
+assert_eq "$upper" "$(branch_oid h-upper)" "landed_lower_upper"
+
+describe "commit to a landed branch under two stacks keeps the commit"
+setup_landed_lower
+git -C "$WORK" switch -q -c i-other g-landed
+commit_file "Other work" "three.txt"
+switch_to integration
+weave_branch "i-other"
+write_file "after.txt" "after"
+out=$(gl commit -b g-landed -m "After landing" after.txt)
+assert_exit_ok $? "two_stacks_ok"
+assert_commit_kept "two_stacks" g-landed
+
+describe "commit to a branch made at a landed lower tip leaves the stack alone"
+setup_landed_lower
+gl branch i-late > /dev/null
+upper=$(branch_oid h-upper)
+write_file "after.txt" "after"
+out=$(gl commit -b i-late -m "After landing" after.txt)
+assert_exit_ok $? "late_ok"
+assert_commit_kept "late" i-late
+assert_eq "$upper" "$(branch_oid h-upper)" "late_upper"
+
 # ── STAGING — ZZ TOKEN ────────────────────────────────────────────────────────
 
 describe "zz stages all unstaged changes before committing"

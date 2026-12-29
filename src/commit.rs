@@ -208,16 +208,16 @@ pub fn run(
         return Err(e);
     }
 
-    // Empty branches (pointing at merge-base) need a branch section and
-    // merge entry created in the Weave before moving the commit there.
-    let branch_is_empty =
-        is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
-
     let head_oid = repo::head_oid(&repo)?;
 
     let mut graph = Weave::from_repo_with_info(&repo, &info)?;
 
-    if branch_is_empty {
+    // An empty branch needs a section and a merge entry before the commit moves
+    // there. A landed one is at the merge-base too, but the weave has its section:
+    // a second one under that name would lose the commit.
+    if !graph.has_branch_section(&branch_name)
+        && is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?
+    {
         graph.add_empty_branch_section(&branch_name);
     }
 
