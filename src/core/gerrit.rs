@@ -1,5 +1,5 @@
 //! What Gerrit holds for each feature branch, saved for the status remote
-//! indicator (Specs 001 and 010).
+//! indicator (Specs 001 and 010) and `diff --remote` (Spec 016).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -85,8 +85,14 @@ pub fn ssh_server(repo: &Repository, remote: &str) -> Option<SshServer> {
     if !ssh_program(repo).is_openssh(repo) {
         return None;
     }
+    SshServer::parse(&push_url(repo, remote)?)
+}
+
+/// The URL `remote` pushes to, where Gerrit is: its fetch URL may be a mirror.
+pub fn push_url(repo: &Repository, remote: &str) -> Option<String> {
     let remote = repo.find_remote(remote).ok()?;
-    SshServer::parse(remote.pushurl().ok().flatten().or(remote.url().ok())?)
+    let url = remote.pushurl().ok().flatten().or(remote.url().ok())?;
+    Some(url.to_string())
 }
 
 /// Ask `server` what it holds for the Change-Ids of `branches` on

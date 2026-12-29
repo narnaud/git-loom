@@ -198,3 +198,21 @@ fn in_a_fork_workflow_the_branch_is_on_the_push_remote() {
     r.t.set_config("loom.pushRemote", "fork");
     assert_eq!(found(&r.t, None).unwrap().0.tip, r.old[1]);
 }
+
+#[test]
+fn on_gerrit_the_saved_revision_is_what_is_pushed_until_its_change_is_closed() {
+    let r = rewritten();
+    run(&r.t, &["update-ref", "-d", "refs/remotes/origin/feature"]);
+    r.t.set_config("loom.remoteType", "gerrit");
+    let key = crate::core::gerrit::key("feature");
+    r.t.set_config(&key, &r.old[1].to_string());
+
+    let branch = version(r.old_base, r.old[1]);
+    assert_eq!(found(&r.t, None).unwrap().0, branch);
+    let first = version(r.old_base, r.old[0]);
+    assert_eq!(found(&r.t, Some(r.new[0])).unwrap().0, first);
+
+    r.t.set_config(&key, crate::core::gerrit::CLOSED);
+    let err = found(&r.t, None).unwrap_err().to_string();
+    assert_eq!(err, "The Gerrit change of `feature` is merged or abandoned");
+}
