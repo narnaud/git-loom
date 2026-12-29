@@ -8,6 +8,7 @@ Show a diff, like `git diff`, naming files and commits by short ID.
 
 ```
 git loom diff [<arg>...] [--staged | --all] [-- <git args>...]
+git loom diff --remote [<branch>|<commit>] [<file>...] [-- <git args>...]
 ```
 
 ### Arguments
@@ -22,8 +23,9 @@ git loom diff [<arg>...] [--staged | --all] [-- <git args>...]
 |--------|-------------|
 | `--staged` (alias `--cached`) | Staged changes only |
 | `-a, --all` | Staged and unstaged changes together |
+| `--remote` | What you changed in a branch or commit since it was pushed |
 
-Without either, `diff` shows unstaged changes, like `git diff`.
+Without any, `diff` shows unstaged changes, like `git diff`.
 
 ### Git Options
 
@@ -57,6 +59,21 @@ git loom diff pop..hug       # between two commits
 git loom diff pop ma         # one file, since commit pop
 ```
 
+## Comparing with What Is Pushed
+
+`--remote` compares your local branch with the version on the remote, the one in its pull request. It leaves out what a rebase brought in, so you only see your own changes:
+
+```bash
+git loom diff --remote feature               # the whole branch
+git loom diff --remote pop                   # one commit of it
+git loom diff --remote feature src/main.rs   # one file of it
+```
+
+Without a branch or a commit, `loom` asks which branch. A stacked branch is compared without the branches below it. A single commit is found on the remote by its `Change-Id`.
+
+The remote version is the one from your last push or fetch. If the rebase conflicted, the diff also shows how the conflict was resolved, and a warning names the files.
+
 ## Prerequisites
 
 - For short IDs: on a branch with an upstream
+- For `--remote`: on an integration branch, with the branch woven into it

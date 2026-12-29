@@ -13,6 +13,7 @@ configuration is respected automatically.
 
 ```bash
 git-loom diff [args...] [--staged] [--all] [-- <git args>...]
+git-loom diff --remote [<branch>|<commit>] [<file>...] [-- <git args>...]
 ```
 
 **Alias:** `di`
@@ -35,8 +36,11 @@ git-loom diff [args...] [--staged] [--all] [-- <git args>...]
 - `-a`, `--all`: Show all changes, staged and unstaged combined (working tree
   vs `HEAD`).
 
-`--staged` and `--all` are mutually exclusive. With neither flag, the command
-shows unstaged changes only, exactly like `git diff`.
+- `--remote`: Show what the author changed since what is pushed, see
+  [Local Against Pushed](#local-against-pushed).
+
+`--staged`, `--all` and `--remote` are mutually exclusive. With none of them, the
+command shows unstaged changes only, exactly like `git diff`.
 
 Everything after a `--` separator goes to `git diff` untouched, so `--stat`,
 `-w`, `--name-only`, `--color-words`, `-U5` and the rest of the `git diff`
@@ -76,6 +80,50 @@ up and replaced with full hashes; anything that cannot be resolved (branch
 names, `HEAD`, tags, etc.) is passed through to git as-is. The resulting
 `<hash>..<hash>` range is forwarded to `git diff`.
 
+### Local Against Pushed
+
+`--remote` compares a woven branch with what is pushed of it, without what a
+rebase in between brought in. Neither a branch nor a commit asks for a branch
+among those not hidden (`needs_input` in agent mode); a second one is an error.
+`core::pushed::versions` finds both versions:
+
+- A branch is the commits it owns, as `loom status` lists them, so a stacked
+  one leaves out the branches below it. Its pushed version starts at the first
+  commit, from the pushed tip down, that is below the branch here, as itself or
+  by its Change-Id. Without one it starts where it left the upstream, and holds
+  what is pushed of the branches below.
+- A commit is compared alone, parent to commit, with the commit of the pushed
+  branch that has its Change-Id. No such commit, no Change-Id, or a loose commit
+  is an error. Of the names at the tip of its branch, the first that is pushed
+  counts.
+- What is pushed is the remote-tracking ref: the branch's upstream, else its own
+  name on the push remote (Spec 011). Nothing is fetched, no forge is asked. No
+  such ref is an error.
+
+`core::interdiff::between` then gives the two trees to diff:
+
+- The pushed commits are replayed one by one onto the base of the local version
+  (`git merge-tree`, in the object database only), as a rebase does, and the
+  resulting tree is diffed against the local tip: upstream may have the bottom
+  of the stack already. Equal base trees need no replay.
+- From the first commit that conflicts, the rest is merged as one onto what
+  replayed. A version holding a merge commit is merged as one from its base.
+- A conflicted text file is read as both sides' changes instead of between
+  markers: base lines either side removed are out, lines either side added are
+  in, in the order the local version has them. Blocks both sides added are taken
+  as they are when the local version has them whole, one after the other;
+  otherwise a line next in both is in once, so that it cannot hide the same line
+  added by the author. The diff therefore shows only what the resolution
+  dropped, brought back, or wrote anew, a line that combines the edits of both
+  sides included. A file both versions delete stays deleted, whatever upstream
+  changed in it. A binary file, link or submodule is taken from the pushed
+  version. The mode of a file is that of the side that changed it.
+- When anything conflicted, a warning on stderr names the files, only those
+  among the file tokens if there are any. Stdout holds the patch alone.
+
+No line of the difference between the two trees is ever filtered out. No ref and
+no configuration is written. File tokens and `-- <git args>` apply as usual.
+
 ### When an Unknown Option Is Given
 
 Before the `--` separator, loom rejects it: an option loom does not define is an
@@ -94,7 +142,8 @@ at the given commit.
 Single tokens (not ranges) are resolved using `resolve_arg()` with the accept
 list `[File, Commit]` — file resolution is tried before commit resolution.
 This means a short ID that matches both a file and a commit is interpreted as a
-file. See Spec 002 for the full resolution algorithm.
+file. See Spec 002 for the full resolution algorithm. With `--remote` the list
+is `[Branch, File, Commit]`, and a range is an error.
 
 Range endpoints use a lenient resolver: short ID and hash lookup are attempted,
 but if resolution fails the raw token is passed to git unchanged. This allows
@@ -113,6 +162,8 @@ branch names, `HEAD`, `HEAD~N`, and tags to work in ranges without error.
   (same requirement as `git-loom status`).
 - Short IDs are optional; full hashes and standard git references work without
   upstream tracking.
+- `--remote` always needs that upstream tracking: it reads the weave, whatever
+  names its target.
 
 ## Examples
 

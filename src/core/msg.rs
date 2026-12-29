@@ -213,6 +213,12 @@ pub fn warn_reported(message: &str) {
     print_message("!".yellow(), message, false, Level::Warn);
 }
 
+/// A warning beside a stdout that holds a patch: on stderr.
+pub fn warn_aside(message: &str) {
+    agent_mode::record_message(message);
+    print_message("!".yellow(), message, true, Level::Warn);
+}
+
 /// Print an error message with a red cross to stderr.
 /// Additional lines are treated as hints and prefixed with a blue arrow.
 /// Text between backticks is highlighted in yellow.

@@ -53,7 +53,7 @@ local status_matcher = clink.argmatcher()
 local show_matcher = plain_matcher
 
 local diff_matcher = clink.argmatcher()
-    :addflags("--staged", "--cached", "-a", "--all", "--help", "-h")
+    :addflags("--staged", "--cached", "-a", "--all", "--remote", "--help", "-h")
 
 local layout_matcher = clink.argmatcher()
     :addarg("stacked", "side-by-side")

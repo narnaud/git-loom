@@ -89,7 +89,7 @@ __git_loom_candidates() {
         status) flags="-f --files -n --context -a --all" ;;
         tui | gui) flags="--layout" ;;
         # Git's own options go after a `--`, so only loom's are listed.
-        diff) flags="--staged --cached -a --all" ;;
+        diff) flags="--staged --cached -a --all --remote" ;;
         agent)
             if [[ -z $nested && $cur != -* ]]; then
                 echo "install"
