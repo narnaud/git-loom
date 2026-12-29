@@ -410,6 +410,8 @@ git push --force-with-lease --force-if-includes \
     -o merge_request.target=<branch below> -u <remote> <branch>
 # --title adds -o merge_request.title=<title> to the named branch's push,
 # --draft adds -o merge_request.draft, which marks its MR new or not
+# a layer the remote already has, without --force: no option
+git push --force-with-lease --force-if-includes -u <remote> <branch>
 # ✓ Pushed `feature-a` to `origin`
 # ✓ PR created: https://gitlab.com/group/repo/-/merge_requests/42
 ```
@@ -419,7 +421,9 @@ so the server creates a merge request (or points to the existing one) as part of
 the push. No extra CLI tool is required. GitLab prints the same MR link for a
 new MR and an existing one, so it is reported as `PR created` when the branch
 was not on the remote before the push and `PR updated` otherwise; a layer the
-push leaves unchanged gets no line, the server printing nothing for it. The
+push leaves unchanged gets no line, the server printing nothing for it. Such a
+layer is pushed without options: with no ref to update the server exits without
+reading them, and git can fail on the closed pipe. The
 layers go out one push each and are named in one success line once all are
 through; a push that fails after some layers landed names those first, with
 their PR lines.
