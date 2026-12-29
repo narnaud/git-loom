@@ -71,7 +71,11 @@ git loom diff --remote feature src/main.rs   # one file of it
 
 Without a branch or a commit, `loom` asks which branch. A stacked branch is compared without the branches below it. A single commit is found on the remote by its `Change-Id`.
 
-The remote version is the one from your last push or fetch. If the rebase conflicted, the diff also shows how the conflict was resolved, and a warning names the files.
+The remote version is the one from your last push or fetch. On Gerrit it is the patch set of your last [`push`](push.md) or [`update`](update.md): run `update` first to compare with a patch set someone else uploaded. A change that is merged or abandoned has nothing to compare with.
+
+On Gerrit, `update` only looks at the changes whose commit is still in your branch. If you dropped the last commit you pushed, or folded it into another, the diff no longer shows it as removed after an `update`, and what you folded shows as new.
+
+If the rebase conflicted, the diff also shows how the conflict was resolved, and a warning names the files.
 
 ## Prerequisites
 

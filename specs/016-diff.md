@@ -97,8 +97,17 @@ among those not hidden (`needs_input` in agent mode); a second one is an error.
   is an error. Of the names at the tip of its branch, the first that is pushed
   counts.
 - What is pushed is the remote-tracking ref: the branch's upstream, else its own
-  name on the push remote (Spec 011). Nothing is fetched, no forge is asked. No
-  such ref is an error.
+  name on the push remote (Spec 011). No such ref is an error.
+- On Gerrit, where a review push leaves no ref, it is the revision in
+  `branch.<name>.loomGerritRevision`, as `push` or `update` saved it last
+  (Specs 010 and 011). A patch set that is not here is fetched by hash from the
+  push URL, for no ref: the remote may fetch from a mirror. Without a revision
+  the remote-tracking ref counts, as `push --no-pr` leaves one; without that
+  ref either, the error says so when the change is merged or abandoned.
+- Nothing else is fetched and no forge is asked: what someone else pushed
+  counts from the next fetch on, and on Gerrit from the next `update`. That one
+  saves the topmost change still in the branch: a commit dropped or folded away
+  here from above it is no longer compared.
 
 `core::interdiff::between` then gives the two trees to diff:
 

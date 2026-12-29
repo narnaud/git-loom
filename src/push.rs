@@ -2051,7 +2051,7 @@ fn push_gerrit(
         .map(|b| b.tip_oid)
         .collect();
     for b in info.branches.iter().filter(|b| tips.contains(&b.tip_oid)) {
-        // Only the status display depends on it; the push itself succeeded.
+        // Only `status` and `diff --remote` read it; the push itself succeeded.
         let _ = gerrit::save(workdir, &b.name, &b.tip_oid.to_string());
     }
 

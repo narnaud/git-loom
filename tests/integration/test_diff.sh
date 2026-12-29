@@ -18,11 +18,16 @@ rewrite_feature() {
 }
 
 # `feature` pushed as "old", then rewritten as "new" on an upstream that moved.
+# Usage: setup_pushed [gerrit]
 setup_pushed() {
     setup_repo_with_remote
-    git -C "$WORK" config loom.remoteType plain
+    git -C "$WORK" config loom.remoteType "${1:-plain}"
     rewrite_feature "old"
-    git -C "$WORK" push -q origin feature
+    if [[ "${1:-}" == gerrit ]]; then
+        gl push feature > /dev/null 2>&1
+    else
+        git -C "$WORK" push -q origin feature
+    fi
     PUSHED=$(branch_oid feature)
     switch_to "$BASE_BRANCH"
     commit_file "Upstream" "upstream.txt"
@@ -122,5 +127,31 @@ assert_not_contains "$OUT" "The rebase conflicted" "pushed_conflict_filter"
 gl_capture diff --remote feature .
 assert_exit_ok "$CODE" "pushed_conflict_whole_tree_ok"
 assert_contains "$OUT" "resolved in: mine.txt" "pushed_conflict_whole_tree"
+
+# ── GERRIT ────────────────────────────────────────────────────────────────────
+
+describe "on Gerrit, a branch or a commit is compared with the patch set last pushed"
+setup_pushed gerrit
+gl_capture diff --remote feature -- --no-ext-diff --no-color
+assert_exit_ok "$CODE" "gerrit_ok"
+assert_contains     "$OUT" "-old"         "gerrit_old"
+assert_contains     "$OUT" "+new"         "gerrit_new"
+assert_not_contains "$OUT" "upstream.txt" "gerrit_no_upstream"
+gl_capture diff --remote "$(commit_sid_from_status Mine)" -- --no-ext-diff --no-color
+assert_exit_ok "$CODE" "gerrit_commit_ok"
+assert_contains "$OUT" "-old" "gerrit_commit_old"
+
+describe "on Gerrit, a patch set that is not here is fetched from the push URL, not from a mirror"
+git clone -q --bare --no-local "$TMPROOT/remote.git" "$TMPROOT/mirror.git"
+git -C "$WORK" remote set-url origin "$TMPROOT/mirror.git"
+git -C "$WORK" remote set-url --push origin "$TMPROOT/remote.git"
+git -C "$WORK" reflog expire --expire=now --all
+git -C "$WORK" gc -q --prune=now
+git -C "$WORK" cat-file -e "$PUSHED" 2>/dev/null && fail "the patch set is still here"
+before="$(git -C "$WORK" for-each-ref; git -C "$WORK" config --list --local)"
+gl_capture diff --remote feature -- --no-ext-diff --no-color
+assert_exit_ok "$CODE" "gerrit_fetched_ok"
+assert_contains "$OUT" "-old" "gerrit_fetched_old"
+assert_eq "$before" "$(git -C "$WORK" for-each-ref; git -C "$WORK" config --list --local)" "gerrit_read_only"
 
 pass

@@ -6,10 +6,14 @@ use anyhow::{Context, Result};
 use git2::{Oid, Repository};
 
 use crate::core::changeid;
+use crate::core::gerrit;
 use crate::core::graph;
 use crate::core::interdiff::Version;
-use crate::core::remote::{detect_remote_type, integration_remote, resolve_push_remote};
+use crate::core::remote::{
+    RemoteType, detect_remote_type, integration_remote, resolve_push_remote,
+};
 use crate::core::repo::{self, CommitInfo, RepoInfo};
+use crate::git;
 
 /// The pushed and the local version of the commits the woven `branch` owns,
 /// or of its one `commit`, whose Change-Id finds the pushed one.
@@ -105,12 +109,24 @@ fn same_change(repo: &Repository, commit: Oid, tip: Oid, upstream: Oid) -> Resul
     Ok(None)
 }
 
-/// The tip of the remote-tracking ref of the first of `names` that has one: a
-/// branch's upstream, else its own name on the push remote.
+/// The tip pushed of the first of `names` that has one: on Gerrit, where a
+/// review push leaves no ref, the revision `push` or `update` saved last; else
+/// the remote-tracking ref, a branch's upstream or its own name on the push
+/// remote.
 fn pushed_tip(repo: &Repository, info: &RepoInfo, names: &[&str]) -> Result<Oid> {
     let integration = integration_remote(repo, &info.upstream.remote)?;
     let remote_type = detect_remote_type(repo, &integration);
     let push_remote = resolve_push_remote(repo, &integration, &remote_type);
+    let mut saved = None;
+    if remote_type == RemoteType::Gerrit {
+        let config = repo.config()?;
+        let mut keys = names.iter().map(|name| gerrit::key(name));
+        saved = keys.find_map(|key| config.get_string(&key).ok());
+    }
+    if let Some(tip) = saved.as_deref().and_then(|s| Oid::from_str(s).ok()) {
+        fetch_missing(repo, &push_remote, tip)?;
+        return Ok(tip);
+    }
     let tracking = |branch: &str| {
         let upstream = repo::upstream_remote_and_branch(repo, &format!("refs/heads/{branch}"));
         match upstream {
@@ -125,8 +141,38 @@ fn pushed_tip(repo: &Repository, info: &RepoInfo, names: &[&str]) -> Result<Oid>
     });
     pushed.with_context(|| {
         let branch = names[0];
+        if saved.as_deref() == Some(gerrit::CLOSED) {
+            return format!("The Gerrit change of `{branch}` is merged or abandoned");
+        }
         let (remote, _) = tracking(branch);
         format!("Nothing of `{branch}` is on `{remote}`\nPush it with `loom push {branch}`")
+    })
+}
+
+/// Fetch the patch set `tip` by hash unless it is here, for no ref, from the
+/// URL `remote` pushes to: a mirror it fetches from holds no patch set.
+fn fetch_missing(repo: &Repository, remote: &str, tip: Oid) -> Result<()> {
+    if repo.find_commit(tip).is_ok() {
+        return Ok(());
+    }
+    let dir = repo.workdir().unwrap_or(repo.path());
+    let url = gerrit::push_url(repo, remote);
+    let tip = tip.to_string();
+    let args = [
+        "fetch",
+        "--no-tags",
+        "--no-prune",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        // A URL starting with `-` is not an option.
+        "--end-of-options",
+        url.as_deref().unwrap_or(remote),
+        &tip,
+    ];
+    git::run_git(dir, &args).with_context(|| {
+        let short = git::short_hash(&tip);
+        format!("Could not fetch the patch set `{short}` from `{remote}`")
     })
 }
 

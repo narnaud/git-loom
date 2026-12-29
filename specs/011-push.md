@@ -478,8 +478,9 @@ names the refspec target, `%wip` included.
 
 It sets no upstream, so on success it saves each uploaded branch's tip (the
 requested branch and the downstack it carries as a relation chain) as
-`branch.<name>.loomGerritRevision`, for the status remote indicator (Spec 001).
-`loom update` refreshes it from the server (Spec 010).
+`branch.<name>.loomGerritRevision`, for the status remote indicator (Spec 001)
+and `diff --remote` (Spec 016). `loom update` refreshes it from the server
+(Spec 010).
 
 After pushing, stderr from the git push command is captured and scanned for
 review URLs. Lines starting with `remote:` that contain `http://` or `https://`
