@@ -220,6 +220,134 @@ fn restore_staged_after_rebase_keeps_what_the_autostash_left() {
     );
 }
 
+/// A repo at the point the autostash replay leaves: `f.txt` staged at
+/// `f_staged` and unstaged again, `n.txt` staged as `v1`, edited to `v2`, and
+/// in the index as `v2`. Returns the patch saved before.
+fn repo_with_new_file_edited_after_staging(f_staged: &str) -> (TestRepo, String) {
+    let t = TestRepo::new();
+    t.write_file("f.txt", BASE);
+    t.stage_files(&["f.txt"]);
+    t.commit_staged("base");
+
+    t.write_file("f.txt", f_staged);
+    t.write_file("n.txt", "v1\n");
+    t.stage_files(&["f.txt", "n.txt"]);
+    let patch = git::diff_cached(&t.workdir()).unwrap();
+
+    git::unstage_files(&t.workdir(), &["f.txt"]).unwrap();
+    t.write_file("n.txt", "v2\n");
+    t.stage_files(&["n.txt"]);
+    (t, patch)
+}
+
+/// The replay stages a new file at its working-tree version, over which the
+/// saved patch conflicts: the staged version was lost to a parked patch.
+#[test]
+fn restore_staged_after_rebase_restages_a_new_file_edited_since() {
+    let (t, patch) = repo_with_new_file_edited_after_staging("1\n2\n3\nMINE\n5\n6\n7\n");
+    let workdir = t.workdir();
+
+    git::restore_staged_after_rebase(&workdir, &patch);
+
+    assert_eq!(t.status_porcelain(), "M  f.txt\nAM n.txt\n");
+    assert_eq!(git::diff_cached(&workdir).unwrap(), patch);
+    assert_eq!(t.read_file("n.txt"), "v2\n");
+    assert!(!git::git_path(&workdir, "loom").unwrap().exists());
+}
+
+/// What is parked must replay with the printed command, so it leaves out a new
+/// file that is back already: git refuses one the working tree differs from.
+#[test]
+fn restore_staged_after_rebase_parks_only_what_did_not_go_back() {
+    let (t, patch) = repo_with_new_file_edited_after_staging("1\n2\n3\nMINE\n5\n6\n7\n");
+    let workdir = t.workdir();
+    t.write_file("f.txt", "1\n2\n3\nTHEIRS\n5\n6\n7\n");
+    git::run_git(&workdir, &["commit", "-m", "rewrite", "--", "f.txt"]).unwrap();
+
+    git::restore_staged_after_rebase(&workdir, &patch);
+
+    assert_eq!(t.status_porcelain(), "AM n.txt\n");
+    let parked = git::git_path(&workdir, "loom")
+        .unwrap()
+        .join("unrestored-staged-0.patch");
+    let parked = std::fs::read_to_string(parked).unwrap();
+    assert!(parked.contains("MINE") && !parked.contains("n.txt"));
+}
+
+/// The replay leaves a new submodule's entry as staged. Git still refuses it
+/// under a newer checkout, and the rest of the patch with it.
+#[test]
+fn restore_staged_after_rebase_skips_a_new_submodule_that_is_already_right() {
+    let t = TestRepo::new();
+    t.write_file("f.txt", BASE);
+    t.stage_files(&["f.txt"]);
+    t.commit_staged("base");
+    let workdir = t.workdir();
+    let (_, newer) = t.add_submodule("sub");
+    t.checkout_submodule("sub", newer);
+    t.write_file("f.txt", "1\n2\n3\nMINE\n5\n6\n7\n");
+    t.stage_files(&["f.txt"]);
+    let patch = git::diff_cached(&workdir).unwrap();
+    git::unstage_files(&workdir, &["f.txt"]).unwrap();
+
+    git::restore_staged_after_rebase(&workdir, &patch);
+
+    assert_eq!(t.status_porcelain(), "A  .gitmodules\nM  f.txt\nAM sub\n");
+    assert_eq!(git::diff_cached(&workdir).unwrap(), patch);
+}
+
+/// The index is unmerged when the replay conflicts, and the patch is parked
+/// unapplied: a new file has to be back by then, and left out of it.
+#[test]
+fn restore_staged_after_rebase_restages_a_new_file_beside_a_conflict() {
+    let t = TestRepo::new();
+    t.write_file("f.txt", BASE);
+    t.stage_files(&["f.txt"]);
+    t.commit_staged("base");
+    let workdir = t.workdir();
+    t.write_file("f.txt", "1\n2\n3\nMINE\n5\n6\n7\n");
+    t.write_file("n.txt", "v1\n");
+    t.stage_files(&["f.txt", "n.txt"]);
+    t.write_file("n.txt", "v2\n");
+    let patch = git::diff_cached(&workdir).unwrap();
+
+    // The autostash, a rebase that rewrote the same line, and the replay.
+    git::run_git(&workdir, &["stash", "push", "-q"]).unwrap();
+    t.write_file("f.txt", "1\n2\n3\nTHEIRS\n5\n6\n7\n");
+    t.stage_files(&["f.txt"]);
+    t.commit_staged("rewrite");
+    assert!(git::run_git(&workdir, &["stash", "apply", "-q"]).is_err());
+    assert_eq!(t.status_porcelain(), "UU f.txt\nA  n.txt\n");
+
+    git::restore_staged_after_rebase(&workdir, &patch);
+
+    assert_eq!(t.status_porcelain(), "UU f.txt\nAM n.txt\n");
+    let parked = git::git_path(&workdir, "loom")
+        .unwrap()
+        .join("unrestored-staged-0.patch");
+    let parked = std::fs::read_to_string(parked).unwrap();
+    assert!(parked.contains("MINE") && !parked.contains("n.txt"));
+}
+
+/// An index version the working tree no longer holds has no other copy.
+#[test]
+fn restore_staged_after_rebase_keeps_a_new_file_the_worktree_lacks() {
+    let (t, patch) = repo_with_new_file_edited_after_staging(BASE);
+    let workdir = t.workdir();
+    t.write_file("n.txt", "v3\n");
+
+    git::restore_staged_after_rebase(&workdir, &patch);
+
+    assert_eq!(
+        git::run_git_stdout(&workdir, &["show", ":n.txt"]).unwrap(),
+        "v2\n"
+    );
+    let parked = git::git_path(&workdir, "loom")
+        .unwrap()
+        .join("unrestored-staged-0.patch");
+    assert_eq!(std::fs::read_to_string(parked).unwrap(), patch);
+}
+
 /// A held `index.lock` makes git fail; the caller still hears nothing.
 #[test]
 fn restore_staged_after_rebase_never_fails_the_caller() {

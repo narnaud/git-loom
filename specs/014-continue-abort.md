@@ -586,8 +586,12 @@ operation to every later command, including the one the refusal suggests.
 
 `git rebase --autostash` replays its stash into the working tree only, so a
 staged *modification* comes back unstaged — on a rebase that completed as much
-as on one `git rebase --abort` undid. (A staged *new* file keeps its index
-entry either way.)
+as on one `git rebase --abort` undid. A staged *new* file keeps its index
+entry either way, but usually at its working-tree version. Where that differs,
+it MUST be written back to its staged version before the rest of the patch is
+applied, which would conflict with it; only while the working tree still holds
+the version replaced, and HEAD has no such file. What is parked then leaves it
+out, so the printed command replays.
 
 A command that saves `saved_staged_patch` MUST therefore restore it on every
 exit: the `RebaseOutcome::Completed` arm, its `after_continue` handler, and the
@@ -620,8 +624,9 @@ whatever the abort left staged outside it.
 Two exceptions: a refusal that never started the rebase autostashed nothing, so
 unless its rollback records a reset target that index is the user's, and an
 abort that failed leaves the rebase on disk — neither index is loom's to touch.
-An unmerged index is left alone for the same reason: the autostash replay
-conflicted, so those stages are the user's to resolve and git kept the stash.
+An unmerged index is left alone for the same reason, but for the new files
+above: the autostash replay conflicted, so those stages are the user's to
+resolve and git kept the stash.
 
 ### Rollback Restores Pre-Existing State
 

@@ -109,6 +109,25 @@ assert_no_state_file "state_file_removed_after_continue"
 assert_log_contains "Local change"    "update_continue_local_commit_in_log"
 assert_log_contains "Upstream change" "update_continue_upstream_in_log"
 
+for end in continue abort; do
+    describe "update: conflict pauses, $end → a new file edited since it was staged keeps both versions"
+    setup_conflict
+    write_file "new.txt" "staged"
+    git -C "$WORK" add new.txt
+    write_file "new.txt" "edited"
+
+    out=$(gl update 2>&1)
+    assert_exit_ok $? "update_${end}_new_file_paused_ok"
+    assert_state_file "update_${end}_new_file_paused"
+    write_file "conflict.txt" "resolved content"
+    git -C "$WORK" add conflict.txt
+
+    out=$(gl "$end" 2>&1)
+    assert_exit_ok $? "update_${end}_new_file_ok"
+    assert_eq "$(git -C "$WORK" show :new.txt)" "staged" "update_${end}_new_file_index"
+    assert_file_content "new.txt" "edited" "update_${end}_new_file_worktree"
+done
+
 # ── loom update: abort cycle ──────────────────────────────────────────────────
 
 describe "update: conflict pauses, abort → original state restored"
