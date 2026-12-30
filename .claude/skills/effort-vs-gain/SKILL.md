@@ -36,8 +36,9 @@ recovering.
   meets, is out: a weave rearranged by hand into a shape no loom command
   produces, refs or loom's saved state changed under a paused operation.
   loom is not hardened against it: no repair, and a refusal only where it
-  would lose work. Everyday git next to loom (commit, add, stash, fetch) is
-  not that.
+  would lose work, for which an error message is enough. Nor is it
+  documented: no spec, page or comment lists the ways to break loom with raw
+  git. Everyday git next to loom (commit, add, stash, fetch) is not that.
 - The CLI is the base: every operation is available there, in full, before
   anywhere else. The TUI and the GUI try to keep up, and may take a narrower
   version of a feature.
@@ -61,7 +62,8 @@ Count what the change adds, not only its lines:
 Take the first that meets the need:
 
 1. **Nothing.** Say what already covers it.
-2. **Document the limit** in the spec and the command's page.
+2. **Document the limit** in the spec and the command's page, if everyday
+   work meets it.
 3. **Refuse**: a check before anything is changed, whose error says what to
    do instead.
 4. **The case asked for**, on a mechanism that exists; refuse the others.
