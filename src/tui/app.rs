@@ -33,6 +33,7 @@ use crate::core::transaction;
 use crate::core::ui::{Answer, Hint, Level};
 use crate::session::action::{self, Action, CommitSource, Stamp, Summary};
 use crate::session::commands::{self, Reword, Split};
+use crate::session::compare::{Comparisons, DiffView, Target};
 use crate::session::diff_text::{
     diff_text, pending_commit_diff, staged_commit_diff, working_file_diff,
 };
@@ -267,6 +268,10 @@ const HELP: &[popup::HelpSection] = &[
             ("Ctrl-L", "stack the panes / put them side by side"),
             ("Drag border", "resize the panes with the mouse"),
             ("Ctrl-D", "show / hide the diff pane"),
+            (
+                "v",
+                "diff: full / what changed since the push (branches, their commits)",
+            ),
             ("+/-", "one more / one fewer context commit before the base"),
             ("Space", "select / unselect a row"),
             ("Esc", "cancel a pick or a mode, else clear the selection"),
@@ -410,6 +415,9 @@ struct App<'a> {
     diff_wheel: WheelScroll,
     /// Diff lines cached per row key.
     diff_cache: HashMap<String, Vec<Line<'static>>>,
+    /// Which diff the rows with a pushed version show.
+    diff_view: DiffView,
+    compare: Comparisons,
     /// Row key to put the cursor on after the next reload, for an action that
     /// renames the row it acts on.
     next_cursor: Option<String>,
@@ -465,6 +473,8 @@ impl<'a> App<'a> {
             diff: DiffPane::new(),
             diff_wheel: WheelScroll::default(),
             diff_cache: HashMap::new(),
+            diff_view: DiffView::default(),
+            compare: Comparisons::default(),
             next_cursor: None,
             fallback_cursor: None,
             pick: None,
@@ -1019,6 +1029,10 @@ impl<'a> App<'a> {
             }
             KeyCode::Char(' ') => {
                 self.toggle_selection();
+                None
+            }
+            KeyCode::Char('v') => {
+                self.toggle_diff_view();
                 None
             }
             KeyCode::Char('c') => {
@@ -2385,8 +2399,33 @@ impl<'a> App<'a> {
     fn render_diff(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         let key = self.ensure_diff_cached();
         let lines = borrowed_lines(&self.diff_cache[&key]);
-        let block = pane_block(" Diff ", self.theme, focused);
+        let title = match self.compared_row() {
+            Some(_) => " Diff · remote ",
+            None => " Diff ",
+        };
+        let block = pane_block(title, self.theme, focused);
         self.diff.render(frame, area, lines, block);
+    }
+
+    /// `v`: show the rows with a pushed version against it, or in full again.
+    fn toggle_diff_view(&mut self) {
+        self.diff_view = self.diff_view.flipped();
+        self.diff_cache.clear();
+        self.diff.reset();
+        let now = match self.diff_view {
+            DiffView::Remote => "diff: what changed since the push, for a branch and its commits",
+            DiffView::Full => "diff: full",
+        };
+        self.notice = Some(now.to_string());
+    }
+
+    /// What the cursor's row is compared as, when the diff pane shows it
+    /// against what is pushed.
+    fn compared_row(&self) -> Option<Target> {
+        if self.diff_view != DiffView::Remote || self.paused.is_some() {
+            return None;
+        }
+        Target::of(&self.snapshot, self.current_row()?)
     }
 
     /// Cache the cursor row's diff from the event path, so rendering never
@@ -2419,10 +2458,11 @@ impl<'a> App<'a> {
             None => String::new(),
         };
         if !self.diff_cache.contains_key(&key) {
+            let compared = self.compared_row();
             let lines = match self.rows.get(self.tree.cursor()) {
                 Some(row) => {
-                    let text = match &self.mode {
-                        Mode::CommitTarget { source, .. }
+                    let text = match (&self.mode, compared) {
+                        (Mode::CommitTarget { source, .. }, _)
                             if row.key == PENDING_COMMIT_OID.to_string() =>
                         {
                             match source {
@@ -2432,7 +2472,8 @@ impl<'a> App<'a> {
                                 CommitSource::Index => staged_commit_diff(&self.snapshot),
                             }
                         }
-                        _ => diff_text(&self.snapshot, row),
+                        (_, Some(target)) => self.compare.text(&self.snapshot, row, &target),
+                        (_, None) => diff_text(&self.snapshot, row),
                     };
                     colorize_diff(&text, self.theme)
                 }

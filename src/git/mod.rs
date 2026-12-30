@@ -30,8 +30,8 @@ pub use git_diff::{
     diff_cached_files, diff_cached_without_submodules, diff_commit, diff_commit_by_file,
     diff_commit_file, diff_commit_name_status, diff_head, diff_head_display, diff_head_file,
     diff_head_file_display, diff_head_file_is_binary, diff_head_files, diff_head_files_display,
-    diff_head_name_only, diff_head_without_submodules, diff_range, diff_trees, show_commit_file,
-    show_commit_patch,
+    diff_head_name_only, diff_head_without_submodules, diff_range, diff_range_file, diff_trees,
+    show_commit_file, show_commit_patch,
 };
 pub use git_merge::{MergeOutcome, continue_merge, merge_abort, merge_is_in_progress, merge_no_ff};
 pub use git_mtime::{discard_mtimes, restore_mtimes, snapshot_mtimes};

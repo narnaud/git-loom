@@ -114,22 +114,10 @@ pub fn run_remote(args: Vec<String>, git_args: Vec<String>) -> Result<()> {
         None => (pick_branch(&repo, &info, &args, &git_args)?, None),
     };
 
-    let (old, new) = pushed::versions(&repo, &info, &branch, commit)?;
+    let (old, new) = pushed::versions(&repo, &info, &branch, commit, true)?;
     let changes = interdiff::between(&repo, old, new)?;
-    // The root is `.`, which no path starts with.
-    let among = |f: &String, path: &str| f == "." || Path::new(path).starts_with(f);
-    let asked = |path: &&String| file_paths.is_empty() || file_paths.iter().any(|f| among(f, path));
-    let conflicts: Vec<&str> = changes
-        .conflicts
-        .iter()
-        .filter(asked)
-        .map(String::as_str)
-        .collect();
-    if !conflicts.is_empty() {
-        msg::warn_aside(&format!(
-            "The rebase conflicted, so the diff also shows how that was resolved in: `{}`",
-            conflicts.join("`, `")
-        ));
+    if let Some(warning) = changes.conflict_warning(&file_paths) {
+        msg::warn_aside(&warning);
     }
     let trees = [changes.carried, changes.new].map(|tree| tree.to_string());
     let cmd = ["diff".to_string()].into_iter().chain(trees).collect();

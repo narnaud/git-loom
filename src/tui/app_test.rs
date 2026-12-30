@@ -5492,3 +5492,69 @@ fn the_help_lists_the_layout_keys() {
         .unwrap();
     assert!(sideways.1.contains("side by side only"), "{}", sideways.1);
 }
+
+// -- the diff against what is pushed ------------------------------------------
+
+/// The app as `loom tui` opens it on the repository the test stands in.
+fn app_in_repo(theme: &TuiTheme) -> App<'_> {
+    make_app(load_snapshot(1).unwrap(), theme)
+}
+
+fn shown_diff(app: &mut App) -> String {
+    let key = app.ensure_diff_cached();
+    let text = |line: &Line| -> String { line.spans.iter().map(|s| s.content.as_ref()).collect() };
+    let lines: Vec<String> = app.diff_cache[&key].iter().map(text).collect();
+    lines.join("\n")
+}
+
+#[test]
+fn v_shows_a_branch_against_what_is_pushed_and_then_in_full_again() {
+    let repo = crate::core::test_helpers::repo_with_a_branch_rewritten_since_its_push();
+    let theme = make_theme();
+    repo.in_dir(|| {
+        let mut app = app_in_repo(&theme);
+        move_cursor_to(&mut app, &branch_key("feature"));
+        let full = shown_diff(&mut app);
+        assert!(full.contains("+new") && !full.contains("-old"), "{full}");
+
+        press(&mut app, KeyCode::Char('v'));
+        let remote = shown_diff(&mut app);
+        assert!(
+            remote.contains("-old") && remote.contains("+new"),
+            "{remote}"
+        );
+        assert!(!remote.contains("upstream.txt"), "{remote}");
+
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(shown_diff(&mut app), full);
+    });
+}
+
+#[test]
+fn a_row_with_nothing_pushed_keeps_its_full_diff_under_a_plain_title() {
+    let repo = crate::core::test_helpers::repo_with_a_branch_rewritten_since_its_push();
+    let theme = make_theme();
+    repo.in_dir(|| {
+        let mut shell = Shell::new(app_in_repo(&theme));
+        let titled = |shell: &mut Shell<App>, title: &str| {
+            rendered_lines(shell).iter().any(|l| l.contains(title))
+        };
+        let is_loose =
+            |r: &Row| matches!(&r.kind, RowKind::Commit { message, .. } if message == "Loose");
+        let loose = shell.app.rows.iter().position(is_loose).unwrap();
+        shell.app.tree.set_cursor(loose);
+        press(&mut shell.app, KeyCode::Char('v'));
+
+        assert!(shown_diff(&mut shell.app).contains("loose.txt"));
+        assert!(titled(&mut shell, " Diff ") && !titled(&mut shell, "remote"));
+
+        move_cursor_to(&mut shell.app, &branch_key("feature"));
+        assert!(titled(&mut shell, " Diff · remote "));
+    });
+}
+
+#[test]
+fn the_help_lists_the_key_of_the_remote_diff() {
+    let keys = HELP.iter().flat_map(|(_, rows)| rows.iter());
+    assert!(keys.into_iter().any(|(key, _)| *key == "v"));
+}

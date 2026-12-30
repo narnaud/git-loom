@@ -387,6 +387,12 @@ pub fn diff_range(workdir: &Path, base: &str, tip: &str) -> Result<String> {
     patch_stdout(workdir, "diff", DISPLAY, &[base, tip])
 }
 
+/// [`diff_range`] for one file (`git diff <base> <tip> -- <path>`).
+pub fn diff_range_file(workdir: &Path, base: &str, tip: &str, path: &str) -> Result<String> {
+    let path = literal_pathspec(path);
+    patch_stdout(workdir, "diff", DISPLAY, &[base, tip, "--", &path])
+}
+
 /// Get a commit's summary and patch, for display
 /// (`git show --stat --patch <oid>`).
 pub fn show_commit_patch(workdir: &Path, oid: &str) -> Result<String> {

@@ -69,6 +69,7 @@ The paused view, and the hunk picker that `C`, `F` and `S` open, follow the layo
 | `Ctrl-↑` / `Ctrl-↓` | Shorten / grow the tree pane (stacked only) |
 | `Ctrl-L` | Stack the panes / put them side by side (remembered, see [`loom.tuiLayout`](../configuration.md#loomtuilayout)) |
 | `Ctrl-D` | Show / hide the diff pane (remembered, see [`loom.tuiShowDiffPane`](../configuration.md#loomtuishowdiffpane)) |
+| `v` | Switch the diff of a branch, of its commits and of their files between the full diff and what changed since the push |
 | Mouse | Click to focus and move, wheel to scroll (sideways in the diff with a horizontal wheel or Shift+wheel), drag the border between the panes to resize them |
 | `Space` | Select the row (`✓`) and move down |
 | `+` (or `=`) / `-` | One more / one fewer context commit before the base |
@@ -78,6 +79,8 @@ The paused view, and the hunk picker that `C`, `F` and `S` open, follow the layo
 | `?` | Show every key |
 | `Esc` | Cancel the current mode, else clear the selection. Never quits. |
 | `q` / `Ctrl-C` | Quit |
+
+With `v`, a branch, its commits and their files show what you changed since the branch was pushed, as [`diff --remote`](diff.md#comparing-with-what-is-pushed) does, and the pane is titled `Diff · remote`. Other rows keep their full diff. A Gerrit patch set you do not have is not fetched: the pane asks you to run `loom diff --remote`, then press `R`.
 
 Actions take the selected rows, or the row under the cursor when nothing is selected. A selection holds one kind of row: working files, commits, branches, commit files, or the `[local changes]` header.
 

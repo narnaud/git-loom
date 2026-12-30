@@ -1095,6 +1095,28 @@ pub fn repo_with_octopus_merge() -> (TestRepo, git2::Oid) {
     (t, int1)
 }
 
+/// Woven `feature` of one commit, pushed with `mine.txt` holding `old`, then
+/// rewritten to hold `new` on a newer upstream, under a loose commit.
+pub fn repo_with_a_branch_rewritten_since_its_push() -> TestRepo {
+    let t = TestRepo::new_with_remote();
+    t.set_config("loom.remoteType", "plain");
+    let run = |args: &[&str]| crate::git::run_git(&t.workdir(), args).unwrap();
+    let base = t.head_oid();
+    let mine = |content: &str| {
+        let message = format!("Mine\n\nChange-Id: I{}", "1".repeat(40));
+        t.commit_multi(&[("mine.txt", content), ("other.txt", "same\n")], &message);
+        run(&["branch", "-f", "feature"]);
+    };
+    mine("old\n");
+    run(&["push", "origin", "feature"]);
+    t.reset_hard(base);
+    t.commit("Upstream", "upstream.txt");
+    run(&["push", "origin", "HEAD:main"]);
+    mine("new\n");
+    t.commit("Loose", "loose.txt");
+    t
+}
+
 // ── In-memory status graphs ──
 
 /// Drop ANSI escapes so rendered output can be compared as plain text.

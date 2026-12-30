@@ -50,7 +50,13 @@ fn rewritten() -> Rewritten {
 }
 
 fn found(t: &TestRepo, commit: Option<Oid>) -> anyhow::Result<(Version, Version)> {
-    versions(&t.repo, &gather_commit_graph(&t.repo)?, "feature", commit)
+    versions(
+        &t.repo,
+        &gather_commit_graph(&t.repo)?,
+        "feature",
+        commit,
+        true,
+    )
 }
 
 fn version(base: Oid, tip: Oid) -> Version {
@@ -95,6 +101,7 @@ fn upper(t: &TestRepo) -> (Version, Version) {
         &gather_commit_graph(&t.repo).unwrap(),
         "upper",
         None,
+        true,
     )
     .unwrap()
 }
@@ -146,9 +153,9 @@ fn a_commit_is_found_under_any_name_at_the_tip_of_its_branch() {
     let r = rewritten();
     run(&r.t, &["branch", "alias", "feature"]);
     let info = gather_commit_graph(&r.t.repo).unwrap();
-    let (pushed, _) = versions(&r.t.repo, &info, "alias", Some(r.new[1])).unwrap();
+    let (pushed, _) = versions(&r.t.repo, &info, "alias", Some(r.new[1]), true).unwrap();
     assert_eq!(pushed.tip, r.old[1]);
-    let err = versions(&r.t.repo, &info, "alias", None).unwrap_err();
+    let err = versions(&r.t.repo, &info, "alias", None, true).unwrap_err();
     assert!(
         err.to_string()
             .contains("Nothing of `alias` is on `origin`")
@@ -181,7 +188,7 @@ fn a_renamed_branch_is_found_by_its_upstream() {
     run(&r.t, &["branch", "-u", "origin/feature", "feature"]);
     run(&r.t, &["branch", "-m", "feature", "renamed"]);
     let info = gather_commit_graph(&r.t.repo).unwrap();
-    let (pushed, _) = versions(&r.t.repo, &info, "renamed", None).unwrap();
+    let (pushed, _) = versions(&r.t.repo, &info, "renamed", None, true).unwrap();
     assert_eq!(pushed.tip, r.old[1]);
 }
 

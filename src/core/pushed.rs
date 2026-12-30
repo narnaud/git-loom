@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use git2::{Oid, Repository};
 
 use crate::core::changeid;
@@ -16,12 +16,14 @@ use crate::core::repo::{self, CommitInfo, RepoInfo};
 use crate::git;
 
 /// The pushed and the local version of the commits the woven `branch` owns,
-/// or of its one `commit`, whose Change-Id finds the pushed one.
+/// or of its one `commit`, whose Change-Id finds the pushed one. A Gerrit patch
+/// set that is not here is fetched, or an error without `fetch`.
 pub fn versions(
     repo: &Repository,
     info: &RepoInfo,
     branch: &str,
     commit: Option<Oid>,
+    fetch: bool,
 ) -> Result<(Version, Version)> {
     let local = info.branches.iter().find(|b| b.name == branch);
     let local = local
@@ -36,7 +38,7 @@ pub fn versions(
         }
         None => vec![branch],
     };
-    let pushed = pushed_tip(repo, info, &names)?;
+    let pushed = pushed_tip(repo, info, &names, fetch)?;
 
     let Some(commit) = commit else {
         let oldest = graph::commits_in_branch(info, branch).last().copied();
@@ -113,7 +115,7 @@ fn same_change(repo: &Repository, commit: Oid, tip: Oid, upstream: Oid) -> Resul
 /// review push leaves no ref, the revision `push` or `update` saved last; else
 /// the remote-tracking ref, a branch's upstream or its own name on the push
 /// remote.
-fn pushed_tip(repo: &Repository, info: &RepoInfo, names: &[&str]) -> Result<Oid> {
+fn pushed_tip(repo: &Repository, info: &RepoInfo, names: &[&str], fetch: bool) -> Result<Oid> {
     let integration = integration_remote(repo, &info.upstream.remote)?;
     let remote_type = detect_remote_type(repo, &integration);
     let push_remote = resolve_push_remote(repo, &integration, &remote_type);
@@ -124,6 +126,11 @@ fn pushed_tip(repo: &Repository, info: &RepoInfo, names: &[&str]) -> Result<Oid>
         saved = keys.find_map(|key| config.get_string(&key).ok());
     }
     if let Some(tip) = saved.as_deref().and_then(|s| Oid::from_str(s).ok()) {
+        if !fetch && repo.find_commit(tip).is_err() {
+            let tip = tip.to_string();
+            let tip = git::short_hash(&tip);
+            bail!("The patch set `{tip}` is not here: run `loom diff --remote`, then reload");
+        }
         fetch_missing(repo, &push_remote, tip)?;
         return Ok(tip);
     }
