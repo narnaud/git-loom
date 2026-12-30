@@ -236,6 +236,12 @@ export component BoardView inherits Rectangle {
     callback pointed(row: int, zone: Zone, inside: bool);
     callback unpointed(row: int);
 
+    // Back to its top, for another board.
+    public function to-top() {
+        scroll.content-x = 0;
+        scroll.content-y = 0;
+    }
+
     // Scroll by the turn of a wheel, as far as the board goes.
     public function scroll-by(dx: length, dy: length) {
         scroll.content-x = Math.max(scroll.visible-width - scroll.content-width, Math.min(0px, scroll.content-x + dx));

@@ -17,12 +17,14 @@ pub(crate) mod tree_watch;
 pub(crate) mod watch;
 pub(crate) mod worker;
 
+use std::path::Path;
+
 use anyhow::Result;
 
 use crate::core::repo;
 use crate::core::transaction;
 use crate::session::paused::PausedOp;
-use crate::session::snapshot::{Snapshot, load_snapshot};
+use crate::session::snapshot::{Snapshot, snapshot_of};
 use crate::session::watch::{RepoStamp, repo_stamp};
 
 /// Why a command takes nothing from the rows it was given, worded to follow
@@ -45,6 +47,18 @@ pub(crate) struct Opened {
 /// Open a session on the repository the process runs in.
 pub(crate) fn open() -> Result<Opened> {
     let repo = repo::open_repo()?;
+    let cwd_prefix = repo::cwd_relative_to_repo(&repo).unwrap_or_default();
+    open_on(repo, cwd_prefix)
+}
+
+/// Open a session on the working tree at `dir`, read from its root, whatever
+/// directory the process runs in.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub(crate) fn open_at(dir: &Path) -> Result<Opened> {
+    open_on(git2::Repository::open(dir)?, String::new())
+}
+
+fn open_on(repo: git2::Repository, cwd_prefix: String) -> Result<Opened> {
     let context = repo::resolve_context(&repo, None);
     let workdir = repo::require_workdir(&repo, "display status")?.to_path_buf();
     let git_dir = repo.path().to_path_buf();
@@ -55,7 +69,7 @@ pub(crate) fn open() -> Result<Opened> {
     let paused = PausedOp::load(&workdir, &git_dir);
     let snapshot = match paused {
         Some(_) => Snapshot::placeholder(workdir, git_dir),
-        None => load_snapshot(context)?,
+        None => snapshot_of(&repo, cwd_prefix, context)?,
     };
     Ok(Opened {
         repo,

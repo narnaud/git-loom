@@ -22,7 +22,7 @@ The window is a separate executable: install it with `cargo install git-loom --f
 
 ## Layout
 
-A bar names the repository and the integration branch, with `Update` in its middle: it runs [`update`](update.md), and counts the upstream commits not yet in the integration branch, as of the last fetch. Under it, three panes, left to right:
+A bar names the folder of the working tree and the integration branch, with `Update` in its middle: it runs [`update`](update.md), and counts the upstream commits not yet in the integration branch, as of the last fetch. Under it, three panes, left to right:
 
 | Pane | Shows |
 |------|-------|
@@ -35,6 +35,10 @@ A status bar under them says how the last command went, and holds `About`, `Log`
 A branch's tag says how it stands against its remote: `✓ pushed`, `↑ <n> to push`, `↓ behind its remote` or `✗ remote gone`, nothing when it was never pushed. A tag's chevron, or a double click on it, closes the frame onto its tag; a card's opens it onto the files of its commit. Branches stacked on one another share one frame.
 
 The diff reads file by file: each file under a header with its status and line counts (click it to close the file), each hunk under the lines it covers, and each line with its numbers before and after the change. In a line edited in place, what changed is marked darker.
+
+### Worktrees
+
+In a repository with several [worktrees](worktree.md), the folder's name in the bar is a button: it lists them by folder, with the parent folders where several have the same name, and picking one moves the window there, as if it had been started in that worktree. Paths are then shown from its root. A worktree the window cannot open on, such as one with a detached HEAD, is refused with its reason, and the window stays where it is. So does a window started with `GIT_DIR` set, as a `!` alias of git starts it in a linked worktree: git would keep acting on the worktree it started in.
 
 ### Stacked layout
 

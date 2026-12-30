@@ -85,6 +85,25 @@ fn fs_stamp_changes_with_head_refs_and_the_common_dir() {
 }
 
 #[test]
+fn fs_stamp_changes_with_the_linked_worktrees() {
+    let repo = TestRepo::new_with_remote();
+    let git = repo.workdir().join(".git");
+    let before = fs_stamp(&git);
+
+    let path = repo.add_worktree("work-loose", &["--detach", "origin/main"]);
+    let added = fs_stamp(&git);
+    assert_ne!(before, added, "added, no ref moving");
+
+    let moved = path.with_file_name("work-moved");
+    let (from, to) = (path.to_str().unwrap(), moved.to_str().unwrap());
+    crate::git::run_git(&repo.workdir(), &["worktree", "move", from, to]).unwrap();
+    assert_ne!(added, fs_stamp(&git), "moved");
+
+    crate::git::run_git(&repo.workdir(), &["worktree", "remove", to]).unwrap();
+    assert_eq!(before, fs_stamp(&git), "removed");
+}
+
+#[test]
 fn a_pause_a_check_finds_shows_once_the_repo_holds_still_at_it() {
     let t0 = Instant::now();
     let mut auto = AutoReload::new(Default::default(), Path::new("nowhere"), t0);

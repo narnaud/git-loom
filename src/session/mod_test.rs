@@ -43,6 +43,22 @@ fn an_unreadable_loom_state_opens_nothing() {
 }
 
 #[test]
+fn a_session_opens_on_another_working_tree_than_the_process_runs_in() {
+    let repo = TestRepo::new_with_remote();
+    let other = repo.add_worktree("work-other", &["-b", "integration-other", "origin/main"]);
+    std::fs::create_dir(repo.workdir().join("sub")).unwrap();
+
+    let opened = repo
+        .in_dir_path(&repo.workdir().join("sub"), || open_at(&other))
+        .unwrap();
+
+    assert_eq!(opened.snapshot.info.branch_name, "integration-other");
+    assert_eq!(opened.snapshot.cwd_prefix, "", "read from its root");
+    let canonical = |path: &Path| path.canonicalize().unwrap();
+    assert_eq!(canonical(&opened.snapshot.workdir), canonical(&other));
+}
+
+#[test]
 fn outside_a_repository_there_is_nothing_to_open() {
     let nowhere = tempfile::tempdir().unwrap();
     let repo = TestRepo::new_with_remote();

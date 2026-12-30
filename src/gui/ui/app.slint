@@ -1,11 +1,12 @@
 // The windows of git-loom-gui.
 
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
-import { Busy, Button } from "controls.slint";
+import { Busy, Button, MenuButton } from "controls.slint";
 import { Icon, IconKind } from "icons.slint";
 import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { Caption } from "frame.slint";
@@ -16,6 +17,10 @@ export { Theme, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind,
 export component AppWindow inherits Window {
     // The directory of the working tree.
     in property <string> repository;
+    // Whether the repository has other worktrees, which that directory then
+    // opens a menu of, and whether the menu opens now.
+    in property <bool> worktrees;
+    in property <bool> worktrees-offered;
     // The integration branch, or the operation paused on it.
     in property <string> heading;
     // `Update`, in the middle of the bar, with how many commits it would
@@ -61,7 +66,8 @@ export component AppWindow inherits Window {
     in property <string> status;
     in property <Tone> status-tone;
 
-    // The context menu, filled in before it opens.
+    // The context menu, or the bar's of the worktrees, filled in before it
+    // opens.
     in property <[MenuEntry]> menu;
 
     // The question asked over the panes.
@@ -114,6 +120,10 @@ export component AppWindow inherits Window {
     callback key-pressed(text: string, control: bool) -> bool;
     // The command `id` was picked in the context menu.
     callback menu-picked(id: int);
+    // The bar asks for the menu of the worktrees, there; the one at `index`
+    // of it was picked.
+    callback worktree-menu(x: length, y: length);
+    callback worktree-picked(index: int);
     // The button of the command `id` was clicked.
     callback command(id: int);
     // One over the local changes was: it takes what is selected there, else
@@ -154,10 +164,19 @@ export component AppWindow inherits Window {
         inspector.to-top();
     }
 
-    public function show-menu(x: length, y: length) {
+    // The panes of another worktree, from their top.
+    public function panes-to-top() {
+        changes-pane.to-top();
+        board.to-top();
+    }
+
+    // Open the menu filled in, of commands or of `worktrees`.
+    public function show-menu(x: length, y: length, worktrees: bool) {
         root.menu-x = x;
         root.menu-y = y;
         root.menu-current = -1;
+        root.menu-sought = -1;
+        root.menu-of-worktrees = worktrees;
         menu-popup.show();
     }
 
@@ -205,6 +224,9 @@ export component AppWindow inherits Window {
     property <float> split-stacked: 0.46;
     // The entry of the menu the keys or the pointer are on, -1 for none.
     property <int> menu-current: -1;
+    // The entry the keys put it on, to scroll to: none once the pointer moves it.
+    property <int> menu-sought: -1;
+    property <bool> menu-of-worktrees;
     property <length> menu-x;
     property <length> menu-y;
     // Where the pointer dragging is, in the window, once it has moved.
@@ -244,6 +266,14 @@ export component AppWindow inherits Window {
             root.target-clicked();
         } else {
             root.drag-dropped();
+        }
+    }
+
+    function pick(id: int) {
+        if root.menu-of-worktrees {
+            root.worktree-picked(id);
+        } else {
+            root.menu-picked(id);
         }
     }
 
@@ -330,32 +360,55 @@ export component AppWindow inherits Window {
                 width: Math.max(0px, update.x - 28px);
                 spacing: 7px;
 
-                Text {
+                if !root.worktrees: Text {
                     text: root.repository;
                     color: Theme.dim;
                     vertical-alignment: center;
                     horizontal-stretch: 0;
                 }
 
-                Text {
-                    text: "/";
-                    color: Theme.faint;
-                    vertical-alignment: center;
+                if root.worktrees: VerticalLayout {
+                    alignment: center;
                     horizontal-stretch: 0;
+
+                    MenuButton {
+                        text: root.repository;
+                        label: "Worktree";
+                        enabled: root.worktrees-offered;
+                        clicked(x, y) => {
+                            root.worktree-menu(x, y);
+                        }
+                    }
                 }
 
-                if !root.paused: Icon {
-                    kind: IconKind.branch;
-                    ink: Theme.text;
-                }
-
-                Text {
-                    text: root.heading;
-                    color: Theme.text;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
+                // Short of room it is cut before the repository is, and
+                // left out rather than cut to nothing.
+                HorizontalLayout {
+                    visible: self.width >= Math.min(self.preferred-width, 5rem);
+                    min-width: 0px;
                     horizontal-stretch: 1;
+                    spacing: 7px;
+
+                    Text {
+                        text: "/";
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+
+                    if !root.paused: Icon {
+                        kind: IconKind.branch;
+                        ink: Theme.text;
+                    }
+
+                    Text {
+                        text: root.heading;
+                        color: Theme.text;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
                 }
             }
 
@@ -851,11 +904,12 @@ export component AppWindow inherits Window {
             key-pressed(event) => {
                 if event.text == Key.DownArrow || event.text == Key.UpArrow {
                     root.menu-current = root.menu-step(root.menu-current, event.text == Key.DownArrow);
+                    root.menu-sought = root.menu-current;
                     return accept;
                 }
                 if event.text == Key.Return || event.text == Key.Space {
                     if root.menu-current >= 0 && !root.busy {
-                        root.menu-picked(root.menu[root.menu-current].id);
+                        root.pick(root.menu[root.menu-current].id);
                         menu-popup.close();
                     }
                     return accept;
@@ -872,46 +926,78 @@ export component AppWindow inherits Window {
             drop-shadow-blur: 12px;
             drop-shadow-color: #00000060;
 
-            VerticalLayout {
-                padding: 4px;
+            // No taller than the window: the entries scroll then.
+            preferred-width: entries.preferred-width;
+            preferred-height: Math.min(entries.preferred-height, root.height - 8px);
 
-                for entry[i] in root.menu: Rectangle {
-                    property <bool> line: entry.id < 0;
-                    property <bool> enabled: !self.line && entry.enabled && !root.busy;
-                    property <bool> hovered: item.has-hover;
+            scroll := ScrollView {
+                content-width: self.visible-width;
+                content-height: entries.preferred-height;
 
-                    changed hovered => {
-                        if self.hovered && self.enabled {
-                            root.menu-current = i;
-                        } else if !self.hovered && root.menu-current == i {
-                            root.menu-current = -1;
+                entries := VerticalLayout {
+                    y: 0;
+                    width: scroll.content-width;
+                    height: self.preferred-height;
+                    padding: 4px;
+
+                    for entry[i] in root.menu: Rectangle {
+                        property <bool> line: entry.id < 0;
+                        property <bool> enabled: !self.line && entry.enabled && !root.busy;
+                        property <bool> hovered: item.has-hover;
+
+                        changed hovered => {
+                            if self.hovered && self.enabled {
+                                root.menu-current = i;
+                                root.menu-sought = -1;
+                            } else if !self.hovered && root.menu-current == i {
+                                root.menu-current = -1;
+                            }
                         }
-                    }
 
-                    min-width: 16rem;
-                    border-radius: 4px;
-                    background: self.enabled && i == root.menu-current ? Theme.selection : transparent;
-
-                    HorizontalLayout {
-                        padding: parent.line ? 4px : 6px;
-                        padding-left: parent.line ? 0 : 12px;
-                        padding-right: parent.line ? 0 : 12px;
-
-                        if entry.id < 0: Rectangle {
-                            height: 1px;
-                            background: Theme.border;
+                        // Scroll no further than it takes to show it and the
+                        // room beyond it.
+                        property <bool> sought: i == root.menu-sought;
+                        changed sought => {
+                            if !self.sought {
+                                return;
+                            }
+                            if self.y - 4px + scroll.content-y < 0 {
+                                scroll.content-y = 4px - self.y;
+                            } else if self.y + self.height + 4px + scroll.content-y > scroll.visible-height {
+                                scroll.content-y = scroll.visible-height - self.y - self.height - 4px;
+                            }
                         }
-                        if entry.id >= 0: Text {
-                            text: entry.title;
-                            color: entry.enabled && !root.busy ? Theme.text : Theme.dim;
-                            vertical-alignment: center;
-                        }
-                    }
 
-                    item := TouchArea {
-                        enabled: entry.id >= 0 && entry.enabled && !root.busy;
-                        clicked => {
-                            root.menu-picked(entry.id);
+                        min-width: 16rem;
+                        border-radius: 4px;
+                        background: self.enabled && i == root.menu-current ? Theme.selection : transparent;
+
+                        HorizontalLayout {
+                            padding: parent.line ? 4px : 6px;
+                            padding-left: parent.line ? 0 : 12px;
+                            padding-right: parent.line ? 0 : 12px;
+
+                            if entry.id < 0: Rectangle {
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                            if entry.id >= 0: Text {
+                                text: entry.title;
+                                color: entry.enabled && !root.busy ? Theme.text : Theme.dim;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if entry.checked: Icon {
+                                kind: IconKind.check;
+                                ink: Theme.dim;
+                            }
+                        }
+
+                        item := TouchArea {
+                            enabled: entry.id >= 0 && entry.enabled && !root.busy;
+                            clicked => {
+                                root.pick(entry.id);
+                            }
                         }
                     }
                 }

@@ -143,12 +143,22 @@ impl Snapshot {
 /// Gather repo info, exactly like `loom status` with files enabled.
 pub(crate) fn load_snapshot(context: usize) -> Result<Snapshot> {
     let repo = repo::open_repo()?;
-    let workdir = repo::require_workdir(&repo, "display status")?.to_path_buf();
-    let git_dir = repo.path().to_path_buf();
     let cwd_prefix = repo::cwd_relative_to_repo(&repo).unwrap_or_default();
+    snapshot_of(&repo, cwd_prefix, context)
+}
 
-    let (mut info, ids) = repo::gather_status(&repo, true, context)?;
-    hidden::apply_hidden_branches(&repo, &mut info);
+/// [`load_snapshot`] of `repo`, its paths read from its directory
+/// `cwd_prefix`.
+pub(crate) fn snapshot_of(
+    repo: &git2::Repository,
+    cwd_prefix: String,
+    context: usize,
+) -> Result<Snapshot> {
+    let workdir = repo::require_workdir(repo, "display status")?.to_path_buf();
+    let git_dir = repo.path().to_path_buf();
+
+    let (mut info, ids) = repo::gather_status(repo, true, context)?;
+    hidden::apply_hidden_branches(repo, &mut info);
 
     Ok(Snapshot {
         workdir,

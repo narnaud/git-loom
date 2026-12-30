@@ -2,6 +2,7 @@
 //! drive this, and none opens a window.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -15,6 +16,7 @@ use crate::gui::board::Board;
 use crate::gui::drag::Drag;
 use crate::gui::forms::{Draft, Form};
 use crate::gui::hunks::Pick;
+use crate::gui::worktrees;
 use crate::session;
 use crate::session::action::{self, Action, LogEntry, Summary};
 use crate::session::diff_text::{self, diff_text};
@@ -23,6 +25,7 @@ use crate::session::snapshot::{Snapshot, load_snapshot};
 use crate::session::tree::{self, Row, RowKind, SelectionClass};
 use crate::session::watch::{AutoReload, Due, RepoStamp};
 use crate::session::worker::{Ended, Event, Worker};
+use crate::worktree;
 
 /// What the inspector shows of one row.
 pub(crate) struct Inspected<'a> {
@@ -129,6 +132,9 @@ pub(crate) struct State {
     pub(super) menu_reads: Option<u64>,
     /// What the next commit's dialog starts from.
     pub(super) draft: Draft,
+    /// That of each worktree the window left, by its canonical working tree:
+    /// the start directory may spell it otherwise than git lists it.
+    drafts: HashMap<PathBuf, Draft>,
     /// The hunks being read for a command, then picked over the window.
     pub(super) pick: Option<Pick>,
     pub(super) picks_opened: u64,
@@ -150,6 +156,12 @@ pub(crate) struct State {
     pub(super) paused_presses: [Option<String>; 2],
     /// How the panes are arranged (Spec 024).
     layout: PaneLayout,
+    /// The worktrees of the repository as last listed, in the order of
+    /// `loom worktree list` (Spec 022).
+    pub(super) worktrees: Vec<worktree::Entry>,
+    /// The variable of the environment that holds every git the window
+    /// starts on the worktree it started on, whatever directory it runs in.
+    pub(super) held_on: Option<&'static str>,
 }
 
 impl State {
@@ -162,8 +174,14 @@ impl State {
     /// [`State::load`] with the `--layout` flag, which wins over `loom.guiLayout`.
     pub(crate) fn load_with(flag: Option<PaneLayout>) -> Result<State> {
         let opened = session::open()?;
-        let tab_width = diff_text::tab_width(&opened.repo);
         let layout = flag.unwrap_or_else(|| repo::gui_layout(&opened.repo));
+        Ok(State::opened(opened, layout))
+    }
+
+    /// The session `opened`, as a window starts on it: its working tree
+    /// watched, the worktrees of its repository listed.
+    fn opened(opened: session::Opened, layout: PaneLayout) -> State {
+        let tab_width = diff_text::tab_width(&opened.repo);
         let mut state = State::new(
             opened.snapshot,
             opened.paused,
@@ -178,7 +196,33 @@ impl State {
                 "The working tree is not watched: F5 reads it again",
             );
         }
-        Ok(state)
+        state.list_worktrees();
+        state.held_on = worktrees::holding(|name| std::env::var_os(name).is_some());
+        state
+    }
+
+    /// Show the session `opened` in place of this one, as a window started
+    /// on it would: only the window's own stays, its log, its layout and
+    /// the draft of each worktree it was on.
+    pub(super) fn reopen(&mut self, opened: session::Opened) {
+        let mut next = State::opened(opened, self.layout);
+        std::mem::swap(&mut next.worker, &mut self.worker);
+        next.drafts = std::mem::take(&mut self.drafts);
+        let left = std::mem::replace(&mut self.draft, Draft::new());
+        next.drafts
+            .insert(worktree::canonical(&self.snapshot.workdir), left);
+        let entered = worktree::canonical(&next.snapshot.workdir);
+        if let Some(draft) = next.drafts.remove(&entered) {
+            next.draft = draft;
+        }
+        // What the window tells one diff, dialog, reader or picker from the
+        // next by.
+        next.reads = self.reads + 1;
+        next.closes = self.closes;
+        next.forms_opened = self.forms_opened;
+        next.readers_opened = self.readers_opened;
+        next.picks_opened = self.picks_opened;
+        *self = next;
     }
 
     fn new(
@@ -217,6 +261,7 @@ impl State {
             auto,
             menu_reads: None,
             draft: Draft::new(),
+            drafts: HashMap::new(),
             pick: None,
             picks_opened: 0,
             next_cursor: None,
@@ -226,6 +271,8 @@ impl State {
             paused_path: None,
             paused_presses: Default::default(),
             layout,
+            worktrees: Vec::new(),
+            held_on: None,
         };
         state.select_first_paused();
         state.unpushed = unpushed(&state.snapshot);
@@ -796,6 +843,7 @@ impl State {
         // A file saved shows in the pane it changes, the last command's
         // outcome staying in the status bar.
         if self.reload_as(Read::Watched) && due == Due::Repo {
+            self.list_worktrees();
             self.say(Level::Plain, "Reloaded: the repository changed");
         }
         true
@@ -804,6 +852,7 @@ impl State {
     /// `F5`: read the repository again, whatever changed.
     pub(crate) fn reload_asked(&mut self) {
         if !self.held() && self.reload_as(Read::Asked) {
+            self.list_worktrees();
             self.say(Level::Plain, "Reloaded");
         }
     }

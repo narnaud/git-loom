@@ -658,7 +658,20 @@ pub(crate) fn button(entry: &Entry) -> MenuEntry {
         id: entry.cmd.id(),
         title: entry.title.into(),
         enabled: entry.enabled,
+        checked: false,
     }
+}
+
+/// The bar's menu: each worktree by its place in it, the one the window is
+/// on checked.
+pub(crate) fn worktrees(state: &State) -> Vec<MenuEntry> {
+    let entry = |(index, (name, current)): (usize, (String, bool))| MenuEntry {
+        id: index as i32,
+        title: name.into(),
+        enabled: true,
+        checked: current,
+    };
+    state.worktrees().enumerate().map(entry).collect()
 }
 
 pub(crate) fn tone(level: Level) -> Tone {
@@ -902,6 +915,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("F5", "Read the repository again"),
             ("F1, ?", "This help"),
             ("Ctrl-L", "Stack the panes, or put them side by side"),
+            (
+                "Worktree",
+                "Go to another one, from the name starting the bar",
+            ),
             ("Log", "What each command run here said"),
             ("Trace", "What the last command ran of git"),
             ("About", "Which git-loom this is, and what it is made with"),

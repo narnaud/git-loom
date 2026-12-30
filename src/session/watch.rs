@@ -60,7 +60,8 @@ pub(crate) enum Stamp {
 pub(crate) type FsStamp = Vec<(PathBuf, Option<Stamp>)>;
 
 /// Content of `HEAD` and every file under `refs/`; modification time and size
-/// of the index and `packed-refs`. Linked worktrees keep refs in the common dir.
+/// of the index and `packed-refs`; where each linked worktree is, one added on
+/// an existing branch moving no ref. Linked worktrees keep refs in the common dir.
 fn fs_stamp(git_dir: &Path) -> FsStamp {
     let common = std::fs::read_to_string(git_dir.join("commondir"))
         .map(|rel| git_dir.join(rel.trim()))
@@ -71,6 +72,8 @@ fn fs_stamp(git_dir: &Path) -> FsStamp {
         meta(common.join("packed-refs")),
     ];
     walk(&common.join("refs"), &mut out);
+    let worktrees = entries(&common.join("worktrees")).into_iter();
+    out.extend(worktrees.map(|dir| content(dir.join("gitdir"))));
     out
 }
 
@@ -86,13 +89,16 @@ fn meta(path: PathBuf) -> (PathBuf, Option<Stamp>) {
     (path, stamp)
 }
 
-fn walk(dir: &Path, out: &mut FsStamp) {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return;
-    };
+/// What `dir` holds, sorted; nothing when it cannot be read.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let read = std::fs::read_dir(dir).into_iter().flatten();
     let mut paths: Vec<_> = read.flatten().map(|e| e.path()).collect();
     paths.sort();
-    for path in paths {
+    paths
+}
+
+fn walk(dir: &Path, out: &mut FsStamp) {
+    for path in entries(dir) {
         if path.is_dir() {
             walk(&path, out);
         } else {
@@ -111,7 +117,8 @@ pub(crate) fn repo_stamp(git_dir: &Path) -> RepoStamp {
 /// Why a read is due.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Due {
-    /// The repo moved: its refs, its index or its paused operation.
+    /// The repo moved: its refs, its index, its worktrees or its paused
+    /// operation.
     Repo,
     /// Only files of the working tree changed.
     Tree,
