@@ -14,7 +14,7 @@ use crate::core::trace_log;
 use crate::git;
 
 /// One version of a branch: the commits `base..tip`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Version {
     pub base: Oid,
     pub tip: Oid,
@@ -30,6 +30,28 @@ pub struct Interdiff {
     /// The files where carrying it over conflicts, so that their diff also
     /// holds how the author resolved that.
     pub conflicts: Vec<String>,
+}
+
+impl Interdiff {
+    /// What to warn of the conflicts in the files under `paths`, or in any
+    /// without paths: their diff holds how they were resolved too.
+    pub fn conflict_warning(&self, paths: &[String]) -> Option<String> {
+        // The root is `.`, which no path starts with.
+        let among = |f: &String, path: &str| f == "." || Path::new(path).starts_with(f);
+        let asked = |path: &&String| paths.is_empty() || paths.iter().any(|f| among(f, path));
+        let conflicts: Vec<&str> = self
+            .conflicts
+            .iter()
+            .filter(asked)
+            .map(String::as_str)
+            .collect();
+        (!conflicts.is_empty()).then(|| {
+            format!(
+                "The rebase conflicted, so the diff also shows how that was resolved in: `{}`",
+                conflicts.join("`, `")
+            )
+        })
+    }
 }
 
 pub fn between(repo: &Repository, old: Version, new: Version) -> Result<Interdiff> {

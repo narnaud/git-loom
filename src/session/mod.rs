@@ -1,12 +1,13 @@
 //! An interactive session over the repository, apart from the front-end that
 //! draws it: the snapshot of the repo it shows, the rows of its tree, their
-//! diffs and where they can go, what each command takes of them, the hunks
-//! picked before some, the actions it runs and the worker running them, what
-//! stands in for the tree while an operation is paused, and what says the
-//! snapshot is stale.
+//! diffs, in full or against what is pushed, and where they can go, what each
+//! command takes of them, the hunks picked before some, the actions it runs
+//! and the worker running them, what stands in for the tree while an operation
+//! is paused, and what says the snapshot is stale.
 
 pub(crate) mod action;
 pub(crate) mod commands;
+pub(crate) mod compare;
 pub(crate) mod diff_text;
 pub(crate) mod paused;
 pub(crate) mod pick;
