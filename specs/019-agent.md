@@ -192,14 +192,14 @@ same order (Spec 001), same short IDs — so an agent never parses glyphs:
                "state":"tracked"}]
   },
   "branches": [
-    {"names": [{"id":"fu","name":"feature-ui","remote":null}],
+    {"names": [{"id":"fu","name":"feature-ui","remote":null,"foreign":false}],
      "stacked_on": "feature-api", "stacked_on_hidden": false,
      "commits": [
        {"id":"dog","hash":"9c1d044","oid":"9c1d0448…",
         "subject":"feat(ui): render the settings panel","change_id":"I9c1d…",
         "files":[{"id":"dog:0","path":"src/ui.rs","index":"M","worktree":" "}]}
      ]},
-    {"names": [{"id":"fa","name":"feature-api","remote":"synced"}],
+    {"names": [{"id":"fa","name":"feature-api","remote":"synced","foreign":false}],
      "stacked_on": null, "stacked_on_hidden": false,
      "commits": [{"id":"pop","hash":"1a2b3c4","oid":"1a2b3c4d…",
                   "subject":"feat(api): add the settings endpoint",

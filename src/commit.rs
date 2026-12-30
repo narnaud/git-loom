@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::agent_mode;
 use crate::core::changeid;
+use crate::core::foreign;
 use crate::core::graph;
 use crate::core::hunk_select::{self, HunkArgs};
 use crate::core::msg;
@@ -76,10 +77,14 @@ pub fn run(
 
     // Gather repo info once — also serves as verification that we're on an
     // integration branch (gathering requires an upstream).
-    let info = repo::gather_commit_graph(&repo).context(
+    let mut info = repo::gather_commit_graph(&repo).context(
         "Must be on an integration branch to use commit\n\
          Use `git commit` directly on feature branches",
     )?;
+    // A foreign ref can sit at the base: never offered nor taken as empty.
+    let foreign = foreign::woven(&repo, &info)?;
+    info.branches
+        .retain(|b| foreign.iter().all(|f| f.name != b.name));
 
     // A loose commit lands on the integration branch itself: no rebase, no
     // state file, so nothing below it needs the index snapshot.
@@ -422,6 +427,7 @@ fn check_explicit_branch(
     match repo::resolve_arg(repo, branch, &[repo::TargetKind::Branch]) {
         Ok(target) => {
             let name = target.expect_branch()?;
+            foreign::refuse_branch(repo, &name)?;
             if unfit.contains(&name) {
                 bail!(
                     "Branch '{}' cannot take a commit: it has no merge of its own into the \
@@ -508,6 +514,9 @@ fn pick_branch(
 
     // A typed name that isn't an existing woven branch is a new branch
     if !info.is_woven(&name) {
+        if repo.find_branch(&name, git2::BranchType::Local).is_ok() {
+            foreign::refuse_branch(repo, &name)?;
+        }
         git::branch_validate_name(workdir, &name)?;
         repo::ensure_branch_not_exists(repo, &name)?;
         return Ok((name, true));

@@ -4,6 +4,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use git2::{Oid, Repository};
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::process;
 use crate::core::repo;
@@ -59,7 +60,8 @@ pub enum IntegrationEntry {
     Merge {
         /// The original merge commit OID (None for newly created merges).
         original_oid: Option<Oid>,
-        /// The label of the branch section being merged.
+        /// The label of the branch section being merged, or a foreign branch's
+        /// pin (Spec 025): in no section, its commits are out of reach.
         label: String,
     },
 }
@@ -185,11 +187,14 @@ impl Weave {
         let merge_base_oid = base_oid(repo, info)?;
 
         let first_parent_entries = walk_first_parent_line(repo, head_oid, merge_base_oid)?;
+        let foreign = foreign::woven(repo, info)?;
 
         let branch_tips: std::collections::HashMap<Oid, Vec<String>> = {
             let mut map: std::collections::HashMap<Oid, Vec<String>> =
                 std::collections::HashMap::new();
-            for branch in &info.branches {
+            // No section moves a foreign ref, even over commits upstream took.
+            let own = |name: &str| foreign.iter().all(|f| f.name != name);
+            for branch in info.branches.iter().filter(|b| own(&b.name)) {
                 map.entry(branch.tip_oid)
                     .or_default()
                     .push(branch.name.clone());
@@ -205,7 +210,15 @@ impl Weave {
 
         for entry in &first_parent_entries {
             if entry.is_merge {
-                if let Some(merge_parent_oid) = entry.merge_parent {
+                if let Some(pin) = entry
+                    .merge_parent
+                    .filter(|p| foreign.iter().any(|f| f.pin == *p))
+                {
+                    integration_line.push(IntegrationEntry::Merge {
+                        original_oid: Some(entry.oid),
+                        label: pin.to_string(),
+                    });
+                } else if let Some(merge_parent_oid) = entry.merge_parent {
                     let branch_names_at_tip = branch_tips
                         .get(&merge_parent_oid)
                         .cloned()
@@ -967,7 +980,7 @@ impl Weave {
     }
 
     /// Whether the weave holds `oid` as a commit it can rewrite.
-    fn contains_commit(&self, oid: Oid) -> bool {
+    pub fn contains_commit(&self, oid: Oid) -> bool {
         self.locate(oid).is_some()
     }
 
@@ -982,7 +995,8 @@ impl Weave {
         }
         anyhow::bail!(
             "Commit {} is not one loom can rewrite — it is not in the weave \
-             graph, so it sits on the upstream side of the integration base",
+             graph, so it sits on the upstream side of the integration base\n\
+             It may belong to a foreign branch, which `loom status` marks",
             crate::git::short_hash(&oid.to_string())
         )
     }

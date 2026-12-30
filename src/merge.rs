@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use git2::{BranchType, Oid, Repository};
 use serde::{Deserialize, Serialize};
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::remote::{self, RemoteType};
 use crate::core::repo;
@@ -18,6 +19,9 @@ struct MergeContext {
     /// The set-aside work is back over the merge; what is left is the user's.
     #[serde(default)]
     replayed: bool,
+    /// Mark the branch foreign once merged (Spec 025).
+    #[serde(default)]
+    foreign: bool,
 }
 
 /// Merge an existing branch into the integration branch.
@@ -26,7 +30,12 @@ struct MergeContext {
 /// not currently woven. With `--all`, also shows remote branches without a
 /// local counterpart.
 pub fn run(branch: Option<String>, all: bool) -> Result<()> {
-    merge(branch, all, false)
+    merge(branch, all, false, false)
+}
+
+/// [`run`] for someone else's branch, marked foreign (Spec 025).
+pub fn run_foreign(branch: Option<String>, all: bool) -> Result<()> {
+    merge(branch, all, false, true)
 }
 
 /// Merge pull request `number` — a GitLab merge request, a Gerrit change —
@@ -36,12 +45,12 @@ pub fn run_pull_request(number: u64) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "merge")?;
     let local = fetch_pull_request(&repo, workdir, number)?;
-    merge(Some(local), false, true)
+    merge(Some(local), false, true, false)
 }
 
 /// [`run`]. `fetched`: `branch` was fetched for this merge, and is deleted
-/// when the branch rules refuse it.
-fn merge(branch: Option<String>, all: bool, fetched: bool) -> Result<()> {
+/// when the branch rules refuse it, unless it is built on a foreign branch.
+fn merge(branch: Option<String>, all: bool, fetched: bool, foreign: bool) -> Result<()> {
     let repo = repo::open_repo()?;
     let workdir = repo::require_workdir(&repo, "merge")?;
     let git_dir = repo.path().to_path_buf();
@@ -68,11 +77,19 @@ fn merge(branch: Option<String>, all: bool, fetched: bool) -> Result<()> {
     };
     let branch_name =
         resolve_non_woven_branch(&repo, &info, &others, &merged, &name).inspect_err(|_| {
-            if fetched {
+            // Built on a foreign branch: the refusal's steps name it.
+            let named = || {
+                let tip = repo.refname_to_id(&format!("refs/heads/{name}"));
+                tip.is_ok_and(|tip| matches!(foreign::below(&repo, &info, tip), Ok(Some(_))))
+            };
+            if fetched && !named() {
                 discard_created(workdir, &name);
             }
         })?;
     refuse_unreplayable(workdir, &branch_name)?;
+    if foreign {
+        foreign::refuse_built_on_own(&repo, &info, &branch_name)?;
+    }
 
     // Remote branches need a local tracking branch before they can be merged.
     let created = repo.find_branch(&branch_name, BranchType::Local).is_err();
@@ -94,7 +111,7 @@ fn merge(branch: Option<String>, all: bool, fetched: bool) -> Result<()> {
     // The merge is one transaction (Spec 005): the uncommitted work is saved in
     // the state and set aside, and `loom abort` returns to exactly where it
     // started, whatever happened in between.
-    let state = match begin(&repo, workdir, &git_dir, &local_name, created) {
+    let state = match begin(&repo, workdir, &git_dir, &local_name, created, foreign) {
         Ok(state) => state,
         Err(e) => {
             if created {
@@ -154,6 +171,7 @@ fn begin(
     git_dir: &Path,
     local_name: &str,
     created: bool,
+    foreign: bool,
 ) -> Result<LoomState> {
     let state = LoomState {
         command: Resumable::Merge,
@@ -171,6 +189,7 @@ fn begin(
         context: serde_json::to_value(MergeContext {
             branch_name: local_name.to_string(),
             replayed: false,
+            foreign,
         })?,
         protect: Vec::new(),
         targets: Vec::new(),
@@ -264,6 +283,13 @@ fn land(workdir: &Path, git_dir: &Path, state: &LoomState) -> Result<bool> {
     // from HEAD so the saved patch alone says what is staged.
     git::reset_mixed(workdir, "HEAD")?;
     git::restore_staged_after_rebase(workdir, &state.rollback.saved_staged_patch);
+    if ctx.foreign {
+        let pin = git::rev_parse(workdir, "HEAD^2")?;
+        git::run_git(workdir, &["config", &foreign::key(&ctx.branch_name), &pin])?;
+    } else {
+        // Of a merge that is gone; only now, as `loom abort` restores no config.
+        foreign::unmark(&Repository::discover(workdir)?, workdir, &ctx.branch_name)?;
+    }
     msg::success(&format!(
         "Merged `{}` into integration branch",
         ctx.branch_name
@@ -440,26 +466,26 @@ fn other_integrations(
     Ok(result)
 }
 
-/// The other integration branch `branch` is woven into: its tip is in that
-/// branch's history but not yet in its upstream (Spec 005).
+/// The other integration branch `branch` is woven into: its tip, or
+/// its pin if it has one (Spec 025), is in that branch's history but not yet in
+/// its upstream (Spec 005).
 fn woven_elsewhere<'a>(
     repo: &Repository,
     others: &'a [OtherIntegration],
     branch: &str,
 ) -> Result<Option<&'a OtherIntegration>> {
-    let Some(tip) = repo
-        .find_branch(branch, BranchType::Local)
-        .ok()
-        .and_then(|local| local.get().target())
-    else {
-        return Ok(None);
-    };
-    for other in others {
-        if other.branch != branch
-            && repo::contains(repo, other.tip, tip)?
-            && !repo::contains(repo, other.upstream_tip, tip)?
-        {
-            return Ok(Some(other));
+    // A stale mark's commit may be gone.
+    let pin = foreign::pin(repo, branch)?.filter(|pin| repo.find_commit(*pin).is_ok());
+    let tip = repo.find_branch(branch, BranchType::Local).ok();
+    // Both: a stale mark's pin says nothing of where the tip is woven.
+    for oid in pin.into_iter().chain(tip.and_then(|b| b.get().target())) {
+        for other in others {
+            if other.branch != branch
+                && repo::contains(repo, other.tip, oid)?
+                && !repo::contains(repo, other.upstream_tip, oid)?
+            {
+                return Ok(Some(other));
+            }
         }
     }
     Ok(None)
@@ -496,6 +522,7 @@ fn resolve_non_woven_branch(
     merged: &HashSet<String>,
     branch_arg: &str,
 ) -> Result<String> {
+    foreign::refuse_merge(repo, info, branch_arg)?;
     // Check if it's already woven
     if info.is_woven(branch_arg) {
         bail!(
@@ -639,7 +666,7 @@ fn pick_branch(
         bail!("No branches available to merge");
     }
 
-    msg::select_grouped(
+    let picked = msg::select_grouped(
         "Select branch to merge",
         vec![
             ("Local branches".to_string(), local),
@@ -649,7 +676,8 @@ fn pick_branch(
             ),
         ],
         "re-run with: loom merge <branch>",
-    )
+    )?;
+    Ok(picked)
 }
 
 // ── pull requests ────────────────────────────────────────────────────────

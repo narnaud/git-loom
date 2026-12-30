@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use git2::Repository;
 
+use crate::core::foreign;
 use crate::core::hidden;
 use crate::core::msg;
 use crate::core::repo;
@@ -46,6 +47,7 @@ pub fn run(name: Option<String>, target: Option<String>) -> Result<()> {
     let info = repo::gather_commit_graph(&repo).ok();
 
     let commit_hash = resolve_commit(&repo, &info, target.as_deref())?;
+    foreign::refuse_commit(&repo, &commit_hash)?;
 
     let weave = match &info {
         Some(info) if should_weave(info, &repo, &commit_hash)? => {

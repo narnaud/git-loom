@@ -7,7 +7,7 @@ To take a branch back out, use [`unmerge`](unmerge.md). To create a new branch, 
 ## Usage
 
 ```
-git loom merge [<branch>] [--all]
+git loom merge [<branch>] [--all] [--foreign]
 git loom merge --pr <number>
 ```
 
@@ -23,6 +23,7 @@ git loom merge --pr <number>
 |--------|-------------|
 | `-a, --all` | Also list remote branches that have no local branch |
 | `--pr <number>` | Merge a pull request (GitHub), merge request (GitLab) or change (Gerrit) instead of a branch |
+| `--foreign` | The branch is someone else's: never rewrite or push it |
 
 ## What It Does
 
@@ -37,6 +38,17 @@ The merge is one transaction: your staged and unstaged changes are set aside, th
 `--pr` merges a pull request of the remote the integration branch tracks: a GitHub pull request, a GitLab merge request, or a Gerrit change, of which it takes the latest patch set. Azure DevOps is not supported. It fetches the pull request's head into a local `pr/<number>`, which tracks nothing: `loom update` leaves it as fetched, and `loom push` would publish it as a new branch of your own. From there `pr/<number>` is a branch like any other: when you are done with it, `git loom drop pr/<number>` takes it out and deletes it. To test a newer version of the pull request, drop it and merge the pull request again.
 
 It needs no `gh` or `glab`, and takes a closed pull request too. It refuses a pull request whose `pr/<number>` already exists (merge that branch by its name), and one the integration branch already holds. For one built on the tip of a woven branch, unmerge that branch, then run `merge --pr <number>` again. One that starts below that tip would come in without the branch's later commits: fetch it into `pr/<number>` yourself (`git fetch origin pull/<number>/head:pr/<number>` on GitHub), rebase that onto the tip, then, back on the integration branch, unmerge the woven branch and merge `pr/<number>`. A pull request stacked on another brings that other's commits too.
+
+### Someone else's branch
+
+loom rewrites the branches it holds: a commit on one, or an `update`, rebases the others. Use `--foreign` for a colleague's branch you only want to test with. loom merges it at the commit it is at and keeps it there, and `status` shows it as `foreign`.
+
+- Commands that would change the branch or its commits are refused, and so is pushing it.
+- A branch of yours cannot be built on it, nor it on one of yours.
+- No other woven branch can share commits with it, a second colleague's branch included.
+- `update` keeps it as it is, even when its remote branch moved or was deleted. For its new version: `git loom unmerge <branch>`, `git branch -f <branch> origin/<branch>`, then `git loom merge --foreign <branch>`.
+- `git loom unmerge <branch>` makes it an ordinary branch again. Do that too once it landed rebased or squashed.
+- For a pull request: `git loom merge --pr <number>`, `git loom unmerge pr/<number>`, then `git loom merge --foreign pr/<number>`.
 
 ## Examples
 
@@ -54,6 +66,13 @@ git loom merge --all
 # ? Select branch to merge ›
 #   feature-auth
 #   origin/feature-logging
+```
+
+### Test with a colleague's branch
+
+```bash
+git loom merge --foreign origin/feature-logging
+# ✓ Merged `feature-logging` into integration branch
 ```
 
 ### Merge a pull request

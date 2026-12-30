@@ -1,9 +1,10 @@
 use anyhow::{Result, bail};
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::repo;
 use crate::core::ui;
-use crate::core::weave::{self, Weave};
+use crate::core::weave::{self, IntegrationEntry, Weave};
 
 /// Remove a branch from the integration branch without deleting it.
 ///
@@ -18,10 +19,36 @@ pub fn run(branch: Option<String>) -> Result<()> {
     let info = repo::gather_commit_graph(&repo)?;
     let mut graph = Weave::from_repo_with_info(&repo, &info)?;
 
+    let foreign = foreign::woven(&repo, &info)?;
     let branch_name = match branch {
+        // Named by its mark, wherever its ref has moved since.
+        Some(name) if foreign.iter().any(|f| f.name == name) => name,
         Some(name) => repo::resolve_woven_branch(&repo, &info, &name)?,
         None => pick_woven_branch(&info, &graph)?,
     };
+    if let Some(pin) = foreign
+        .iter()
+        .find(|f| f.name == branch_name)
+        .map(|f| f.pin)
+    {
+        if ui::active()
+            && passed_in
+            && !msg::confirm(
+                &format!("Unmerge `{branch_name}`?\nIts commits leave the integration branch"),
+                "",
+            )?
+        {
+            return Err(msg::cancelled());
+        }
+        graph.integration_line.retain(
+            |e| !matches!(e, IntegrationEntry::Merge { label, .. } if *label == pin.to_string()),
+        );
+        let base = graph.base_oid.to_string();
+        weave::run_rebase_or_abort(workdir, Some(&base), &graph.to_todo())?;
+        foreign::unmark(&repo, workdir, &branch_name)?;
+        msg::success(&format!("Unmerged `{branch_name}` from integration branch"));
+        return Ok(());
+    }
 
     // Verify the branch is woven (not on first-parent line)
     let branch_info = info

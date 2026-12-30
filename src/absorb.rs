@@ -156,7 +156,13 @@ fn build_plan(
     changed_files: &[String],
     weave_graph: &Weave,
 ) -> Result<AbsorbPlan> {
-    let in_scope: HashMap<Oid, &CommitInfo> = info.commits.iter().map(|c| (c.oid, c)).collect();
+    let in_scope: HashMap<Oid, &CommitInfo> = info
+        .commits
+        .iter()
+        // A foreign branch's commits are not in the weave (Spec 025).
+        .filter(|c| weave_graph.contains_commit(c.oid))
+        .map(|c| (c.oid, c))
+        .collect();
     let commit_to_branch: HashMap<Oid, String> = weave_graph
         .branch_sections
         .iter()

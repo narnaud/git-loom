@@ -519,7 +519,8 @@ everything else.
 ```json
 {
   "branch_name": "<local branch merged>",
-  "replayed": false
+  "replayed": false,
+  "foreign": false
 }
 ```
 

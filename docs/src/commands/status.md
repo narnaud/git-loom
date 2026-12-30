@@ -54,6 +54,7 @@ From top to bottom:
 | `✓` | Branch is pushed and up to date |
 | `↑` | Branch differs from its pushed version |
 | `✗` | Branch's remote was deleted |
+| `foreign` | [Someone else's branch](merge.md#someone-elses-branch): loom never rewrites or pushes it |
 | `⏫` | Upstream has new commits; run [`update`](update.md) |
 | `·` | Context commit before the base (`-n`) |
 
