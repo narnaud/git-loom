@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { MenuEntry, DiffHead, DiffRow } from "types.slint";
 import { DiffView } from "diff.slint";
-import { Button, More } from "controls.slint";
+import { Button, More, Switch } from "controls.slint";
 
 // The inspector's pane: one piece, named, the commands of the selection,
 // and the piece's diff.
@@ -11,6 +11,10 @@ export component InspectorView inherits Rectangle {
     in property <[MenuEntry]> actions;
     // A command runs: no other starts.
     in property <bool> busy;
+    // The piece has a pushed version: its diff is the full one, or what it
+    // holds that the pushed one does not.
+    in property <bool> compares;
+    in property <bool> remote;
     in property <[DiffRow]> diff;
     in property <[DiffHead]> heads;
     // How many characters the longest line of the diff has, and how many
@@ -27,6 +31,22 @@ export component InspectorView inherits Rectangle {
     callback menu-asked(x: length, y: length);
     // The header of the file at `file` of the diff was clicked.
     callback file-toggled(file: int);
+    // The full diff was asked for, or the one against what is pushed.
+    callback view-picked(remote: bool);
+    // What had the keyboard is gone.
+    callback keyboard-left();
+
+    // The switch has the keyboard.
+    property <bool> switch-focused;
+
+    // A switch that goes takes the keyboard with it: no key would reach
+    // the panes.
+    changed compares => {
+        if !root.compares && root.switch-focused {
+            root.switch-focused = false;
+            root.keyboard-left();
+        }
+    }
 
     // Back to the top of the diff, for another piece's.
     public function to-top() {
@@ -73,6 +93,24 @@ export component InspectorView inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;
+                    }
+
+                    if root.compares: VerticalLayout {
+                        alignment: center;
+
+                        Switch {
+                            first: "Full";
+                            second: "Remote";
+                            first-tip: "Everything it changes";
+                            second-tip: "What changed since it was pushed";
+                            on: root.remote;
+                            picked(second) => {
+                                root.view-picked(second);
+                            }
+                            changed focused => {
+                                root.switch-focused = self.focused;
+                            }
+                        }
                     }
 
                     VerticalLayout {

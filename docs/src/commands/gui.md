@@ -36,6 +36,8 @@ A branch's tag says how it stands against its remote: `✓ pushed`, `↑ <n> to 
 
 The diff reads file by file: each file under a header with its status and line counts (click it to close the file), each hunk under the lines it covers, and each line with its numbers before and after the change. In a line edited in place, what changed is marked darker.
 
+For a branch, one of its commits or a file of such a commit, `Full | Remote` beside the title switches the diff between the full one and what you changed since the branch was pushed, as [`diff --remote`](diff.md#comparing-with-what-is-pushed) shows it. The choice stays as you select other pieces; the local changes, the commits on the trunk and the upstream have nothing pushed to compare with, and keep their full diff. A Gerrit patch set you do not have is not fetched: the pane asks you to run `loom diff --remote`, then press `F5`.
+
 ### Worktrees
 
 In a repository with several [worktrees](worktree.md), the folder's name in the bar is a button: it lists them by folder, with the parent folders where several have the same name, and picking one moves the window there, as if it had been started in that worktree. Paths are then shown from its root. A worktree the window cannot open on, such as one with a detached HEAD, is refused with its reason, and the window stays where it is. So does a window started with `GIT_DIR` set, as a `!` alias of git starts it in a linked worktree: git would keep acting on the worktree it started in.

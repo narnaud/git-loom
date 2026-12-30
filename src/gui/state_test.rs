@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::core::repo::{CommitInfo, FileChange, RemoteStatus, RepoInfo};
 use crate::core::shortid::IdAllocator;
-use crate::core::test_helpers::{TestRepo, base_info, branch, commit};
+use crate::core::test_helpers::{
+    TestRepo, base_info, branch, commit, repo_with_a_branch_rewritten_since_its_push,
+};
 use crate::core::ui::{self, Answer, Cancelled, PromptKind};
 use crate::gui::board::{Edge, PieceKind};
 use crate::gui::commands::Cmd;
@@ -1582,4 +1584,73 @@ fn a_toggle_makes_the_watch_read_nothing_again() {
     later += Duration::from_secs(3);
     assert!(!repo.in_dir(|| state.watch_repo(later)));
     assert_eq!(state.reads(), reads);
+}
+
+// ── The diff against what is pushed ──
+
+/// The key, the diff and the view of what the inspector shows.
+fn inspector(state: &mut State) -> (String, String, Option<DiffView>) {
+    let shown = state.inspected().unwrap();
+    (shown.key.to_string(), shown.diff.to_string(), shown.view)
+}
+
+#[test]
+fn a_piece_with_a_pushed_version_shows_its_full_diff_or_what_changed_since_the_push() {
+    let repo = repo_with_a_branch_rewritten_since_its_push();
+    let mut state = repo.in_dir(State::load).unwrap();
+    select(&mut state, "feature", &[]);
+    let (full_key, full, view) = inspector(&mut state);
+    assert_eq!(view, Some(DiffView::Full));
+    assert!(full.contains("+new") && !full.contains("-old"), "{full}");
+
+    state.show_diff(DiffView::Remote);
+    let (key, remote, view) = inspector(&mut state);
+    assert_eq!(view, Some(DiffView::Remote));
+    assert!(
+        remote.contains("-old") && remote.contains("+new"),
+        "{remote}"
+    );
+    assert!(!remote.contains("upstream.txt"), "{remote}");
+    // The window builds the lines of a diff again once its key is another.
+    assert_ne!(key, full_key);
+
+    state.show_diff(DiffView::Full);
+    let again = inspector(&mut state);
+    assert_eq!(again, (full_key, full, Some(DiffView::Full)));
+}
+
+#[test]
+fn a_piece_with_no_pushed_version_keeps_its_full_diff_and_offers_no_other() {
+    let repo = repo_with_a_branch_rewritten_since_its_push();
+    let mut state = repo.in_dir(State::load).unwrap();
+    state.show_diff(DiffView::Remote);
+
+    for piece in ["Loose", "upstream"] {
+        select(&mut state, piece, &[]);
+        let (key, _, view) = inspector(&mut state);
+        assert_eq!(view, None, "{piece}");
+        assert!(!key.starts_with("remote:"), "{piece}");
+    }
+}
+
+#[test]
+fn a_paused_operation_offers_no_other_diff() {
+    let (repo, _) = repo_with_a_paused_drop();
+    let mut state = repo.in_dir(State::load).unwrap();
+    state.show_diff(DiffView::Remote);
+
+    assert_eq!(inspector(&mut state).2, None);
+}
+
+/// `Tab` still reaches the switch under a dialog.
+#[test]
+fn the_switch_turns_nothing_under_a_dialog() {
+    let mut state = state();
+    select(&mut state, "feature-a", &[]);
+    state.open_form(Form::notice("", "over the panes"));
+
+    state.show_diff(DiffView::Remote);
+    state.form_cancelled();
+
+    assert_eq!(state.inspected().unwrap().view, Some(DiffView::Full));
 }

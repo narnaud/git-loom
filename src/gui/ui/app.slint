@@ -55,6 +55,9 @@ export component AppWindow inherits Window {
     // selection takes, and its diff.
     in property <string> inspector-title;
     in property <[MenuEntry]> actions;
+    // What it names has a pushed version, and its diff is the one against it.
+    in property <bool> diff-compares;
+    in property <bool> diff-remote;
     in property <[DiffRow]> diff;
     in property <[DiffHead]> diff-heads;
     in property <int> diff-columns;
@@ -101,6 +104,9 @@ export component AppWindow inherits Window {
     callback row-menu(row: int, x: length, y: length);
     // The header of the file at `file` of the inspector's diff was clicked.
     callback diff-file-toggled(file: int);
+    // The full diff of the inspector's piece was asked for, or the one
+    // against what is pushed of it.
+    callback diff-view-picked(remote: bool);
     // A button asks for the menu of the selection as it is, there.
     callback selection-menu(x: length, y: length);
     // The left button was let go on it, with no drag.
@@ -608,6 +614,14 @@ export component AppWindow inherits Window {
                 title: root.inspector-title;
                 actions: root.actions;
                 busy: root.busy;
+                compares: root.diff-compares;
+                remote: root.diff-remote;
+                view-picked(remote) => {
+                    root.diff-view-picked(remote);
+                }
+                keyboard-left => {
+                    keys.focus();
+                }
                 diff: root.diff;
                 heads: root.diff-heads;
                 columns: root.diff-columns;

@@ -233,6 +233,118 @@ export component Button inherits Rectangle {
     }
 }
 
+// What a control says of itself under the pointer: the content of a
+// `Tooltip`.
+component Tip inherits Rectangle {
+    in property <string> text;
+
+    background: Theme.card;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Theme.edge;
+
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 9px;
+        padding-right: 9px;
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+        }
+    }
+}
+
+// Which of two views is shown: their names side by side, the one shown
+// marked. A click on a name shows its view; `Tab` reaches the pair, and
+// `Space` or `Enter` turn it to the other.
+export component Switch inherits Rectangle {
+    in property <string> first;
+    in property <string> second;
+    // What each view is, said under the pointer; nothing for none.
+    in property <string> first-tip;
+    in property <string> second-tip;
+    // The second is the one shown.
+    in property <bool> on;
+    out property <bool> focused: keys.has-focus;
+
+    // The first was asked for, or the second.
+    callback picked(second: bool);
+
+    height: 1.5rem;
+    horizontal-stretch: 0;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.panel;
+    forward-focus: keys;
+    accessible-role: switch;
+    accessible-label: root.second;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.picked(!root.on);
+    }
+
+    // A click leaves the keyboard where it was.
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.picked(!root.on);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if keys.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding: 2px;
+
+        for name[i] in [root.first, root.second]: side := Rectangle {
+            property <bool> shown: (i == 1) == root.on;
+            property <string> tip: i == 1 ? root.second-tip : root.first-tip;
+
+            border-radius: 4px;
+            background: self.shown || area.pressed ? Theme.selection : area.has-hover ? Theme.hover : transparent;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+
+                Text {
+                    text: name;
+                    color: side.shown ? Theme.text : Theme.dim;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+
+            area := TouchArea {
+                clicked => {
+                    root.picked(i == 1);
+                }
+            }
+
+            if side.tip != "": Tooltip {
+                Tip {
+                    text: side.tip;
+                }
+            }
+        }
+    }
+}
+
 // Opens the menu of the selection, beside the title of the inspector. `Tab`
 // reaches it, and `Space` or `Enter` press it.
 export component More inherits Rectangle {
