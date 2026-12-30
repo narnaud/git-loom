@@ -105,6 +105,17 @@ assert_exit_ok $? "dirty_tree_ok"
 assert_contains "$out" "Rebased onto upstream" "dirty_tree_rebased"
 assert_file_content "tracked.txt" "dirty content" "dirty_tree_change_preserved"
 
+describe "a new file edited since it was staged keeps both versions"
+setup_repo_with_remote
+write_file "new.txt" "staged"
+git -C "$WORK" add new.txt
+write_file "new.txt" "edited"
+out=$(gl update 2>&1)
+assert_exit_ok $? "staged_new_file_ok"
+assert_not_contains "$out" "saved as a patch" "staged_new_file_not_parked"
+assert_eq "$(git -C "$WORK" show :new.txt)" "staged" "staged_new_file_index"
+assert_file_content "new.txt" "edited" "staged_new_file_worktree"
+
 # ── WOVEN BRANCHES SURVIVE REBASE (--update-refs) ─────────────────────────────
 
 describe "woven feature branch ref is updated after rebase"

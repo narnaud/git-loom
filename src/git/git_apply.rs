@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 
+use super::git_diff::split_patch;
 use crate::core::msg;
 use crate::core::trace_log;
 
@@ -278,7 +279,8 @@ fn run_apply(
 /// touches nothing it cannot restore. It merges through the blob ids in the
 /// patch, which covers both ways a plain apply would refuse the whole patch:
 /// a staged *new* file, whose index entry survived the autostash and is already
-/// there, and a hunk whose context the rebase rewrote.
+/// there, and a hunk whose context the rebase rewrote. A new file edited
+/// again since it was staged is beyond it, so [`restage_new_files`] goes first.
 ///
 /// Rehearsed on a copy of the index first, because a three-way *conflict*
 /// writes stages 1/2/3 into whatever index it was given and then exits
@@ -299,6 +301,12 @@ pub fn restore_staged_after_rebase(workdir: &Path, patch: &str) {
     if patch.is_empty() {
         return;
     }
+    // Before the unmerged check: a patch parked there would meet the same
+    // entries. On failure nothing is taken off the patch, and the apply decides.
+    let rest = restage_new_files(workdir, patch).unwrap_or_else(|_| patch.to_string());
+    if rest.is_empty() {
+        return;
+    }
     if super::has_unmerged_paths(workdir) {
         // Not the stash a rebase would have kept: `git stash pop --index` is
         // refused while the index is unmerged, and the guard's exits never made
@@ -307,19 +315,19 @@ pub fn restore_staged_after_rebase(workdir: &Path, patch: &str) {
             "the index has unmerged paths, so your staged changes could not go back \
              — resolve them, then replay the patch below",
         );
-        park(workdir, patch);
+        park(workdir, &rest);
         return;
     }
-    match rehearse_cached_three_way(workdir, patch) {
+    match rehearse_cached_three_way(workdir, &rest) {
         Ok(Ok(())) => {
-            if let Err(e) = cached_three_way(workdir, patch, None) {
+            if let Err(e) = cached_three_way(workdir, &rest, None) {
                 msg::warn(&format!("could not restore your staged changes: {e}"));
                 // The rehearsal said this would land, so something moved the
                 // index in between and it may have left stages behind.
                 if let Some(hint) = unmerged_reset_hint(workdir) {
                     msg::warn(&hint);
                 }
-                park(workdir, patch);
+                park(workdir, &rest);
             }
         }
         // The rehearsal kept the conflict out of the real index, which leaves
@@ -350,7 +358,7 @@ pub fn restore_staged_after_rebase(workdir: &Path, patch: &str) {
             msg::warn(&format!(
                 "your staged changes no longer apply over what is in the index now: {e}"
             ));
-            park(workdir, patch);
+            park(workdir, &rest);
         }
         // The rehearsal never got as far as asking git, so nothing is known
         // about the patch itself.
@@ -358,9 +366,75 @@ pub fn restore_staged_after_rebase(workdir: &Path, patch: &str) {
             msg::warn(&format!(
                 "could not test whether your staged changes still apply: {e}"
             ));
-            park(workdir, patch);
+            park(workdir, &rest);
         }
     }
+}
+
+/// Put the new files `patch` creates back in the index at their staged version,
+/// and return the rest of the patch.
+///
+/// The autostash replay usually stages a new file as the working tree has it.
+/// Edited since it was staged, that is another version, which a three-way apply
+/// takes for a second file of the same name; and it refuses the right version
+/// too while the working tree differs. So the entry is written, not merged.
+///
+/// Data safety: only an entry HEAD lacks and the working tree still matches is
+/// replaced, so the version that leaves the index is on disk.
+fn restage_new_files(workdir: &Path, patch: &str) -> Result<String> {
+    let sections = split_patch(patch);
+    let status = super::run_git_stdout(
+        workdir,
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--no-renames",
+            "--untracked-files=no",
+        ],
+    )?;
+    let mut rest = patch.to_string();
+    for entry in status.split('\0') {
+        // `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`; other kinds of entry
+        // are conflicts.
+        let fields: Vec<&str> = entry.splitn(9, ' ').collect();
+        let ["1", xy, _, _, index_mode, _, _, index_blob, path] = fields[..] else {
+            continue;
+        };
+        // A name git reports in bytes loom cannot decode holds U+FFFD, and could
+        // be taken for another file's.
+        let Some(section) = sections
+            .get(path)
+            .filter(|_| xy.starts_with('A') && !path.contains(char::REPLACEMENT_CHARACTER))
+        else {
+            continue;
+        };
+        let Some((mode, blob)) = new_file_entry(section) else {
+            continue;
+        };
+        let restaged = (index_mode, index_blob) == (mode, blob)
+            || xy == "A."
+                // `update-index` takes an id without looking the object up.
+                && super::run_git(workdir, &["cat-file", "-e", blob]).is_ok()
+                && super::run_git(
+                    workdir,
+                    &["update-index", "--cacheinfo", &format!("{mode},{blob},{path}")],
+                )
+                .is_ok();
+        if restaged {
+            rest = rest.replacen(section.as_str(), "", 1);
+        }
+    }
+    Ok(rest)
+}
+
+/// The mode and full blob id of the file one `--full-index` patch section
+/// creates; `None` when it creates none.
+fn new_file_entry(section: &str) -> Option<(&str, &str)> {
+    let mut header = section.lines().skip(1);
+    let mode = header.next()?.strip_prefix("new file mode ")?;
+    let (_, blob) = header.next()?.strip_prefix("index ")?.split_once("..")?;
+    Some((mode, blob))
 }
 
 /// The pathspecs naming exactly the index entries a failed restore left

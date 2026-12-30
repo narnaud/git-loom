@@ -217,7 +217,7 @@ fn split_by_file(workdir: &Path, side: &[&str], paths: &[&str]) -> Result<FileDi
 /// A section starts at a line no hunk line can be, since those start with ` `,
 /// `+`, `-` or `\`. A conflicted path's sections (`diff --cc`,
 /// `* Unmerged path`) are dropped: no picker lists one.
-fn split_patch(patch: &str) -> HashMap<String, String> {
+pub(super) fn split_patch(patch: &str) -> HashMap<String, String> {
     let mut files: HashMap<String, String> = HashMap::new();
     let mut section: Option<(String, usize)> = None;
     let mut offset = 0;
