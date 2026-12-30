@@ -345,6 +345,90 @@ export component Switch inherits Rectangle {
     }
 }
 
+// A square button of an icon alone, which says what it does under the
+// pointer. `Tab` reaches it, and `Space` or `Enter` press it.
+export component IconButton inherits Rectangle {
+    in property <IconKind> icon;
+    // What it does: for a screen reader, then at more length in its tooltip.
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    // With no edge.
+    in property <bool> quiet;
+    // Around a line of text, which it is as high as.
+    in property <length> room: 6px;
+    in property <bool> tabs: true;
+
+    callback clicked();
+
+    width: self.height;
+    height: sample.preferred-height + 2 * root.room;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: root.quiet ? 5px : 7px;
+    border-width: root.quiet ? 0 : 1px;
+    border-color: Theme.edge;
+    background: root.quiet ? (area.pressed ? Theme.selection : area.has-hover ? Theme.hover : transparent)
+        : Theme.card.mix(Theme.text, area.pressed ? 0.9 : area.has-hover ? 0.95 : 1);
+    opacity: root.enabled ? 1 : 0.45;
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    sample := Text {
+        visible: false;
+        text: "X";
+    }
+
+    // A click leaves the keyboard where it was.
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-on-tab-navigation: root.tabs;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if keys.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: 10px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        height: parent.height;
+        kind: root.icon;
+        ink: !root.quiet || area.has-hover ? Theme.text : Theme.faint;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
+}
+
 // Opens the menu of the selection, beside the title of the inspector. `Tab`
 // reaches it, and `Space` or `Enter` press it.
 export component More inherits Rectangle {

@@ -1468,17 +1468,19 @@ fn the_layout_flag_wins_over_the_key_and_writes_nothing() {
     repo.set_config("loom.guiLayout", "stacked");
 
     let state = repo
-        .in_dir(|| State::load_with(Some(PaneLayout::SideBySide)))
+        .in_dir(|| State::load_with(Some(PaneLayout::SideBySide), Recent::default()))
         .unwrap();
     assert_eq!(state.layout(), PaneLayout::SideBySide);
     assert_eq!(local_layout(&repo).as_deref(), Some("stacked"));
 
-    let state = repo.in_dir(|| State::load_with(None)).unwrap();
+    let state = repo
+        .in_dir(|| State::load_with(None, Recent::default()))
+        .unwrap();
     assert_eq!(state.layout(), PaneLayout::Stacked, "no flag: the key");
 
     let repo = TestRepo::new_with_remote();
     let state = repo
-        .in_dir(|| State::load_with(Some(PaneLayout::Stacked)))
+        .in_dir(|| State::load_with(Some(PaneLayout::Stacked), Recent::default()))
         .unwrap();
     assert_eq!(state.layout(), PaneLayout::Stacked);
     assert_eq!(

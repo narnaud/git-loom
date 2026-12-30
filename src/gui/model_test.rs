@@ -1,7 +1,10 @@
+use std::path::PathBuf;
+
 use super::*;
 use crate::core::repo::{FileChange, RepoInfo};
 use crate::core::test_helpers::{TestRepo, base_info, branch};
 use crate::core::ui::Level;
+use crate::gui::recent::Entry;
 use crate::gui::state::tests::{info, on, row, select, state, state_in, state_of};
 use crate::session::snapshot::CommitDest;
 
@@ -782,6 +785,51 @@ fn the_menu_of_the_worktrees_lists_their_directories_and_checks_the_current_one(
         ]
     );
     assert!(menu.iter().all(|entry| entry.enabled));
+}
+
+#[test]
+fn a_repository_reads_its_folder_then_where_it_is_and_when_it_was_opened() {
+    use chrono::{Days, Duration, Local, TimeZone};
+    let now = Local.with_ymd_and_hms(2026, 3, 10, 0, 30, 0).unwrap();
+    let listed = |name: &str, opened: DateTime<Local>, here| Listed {
+        entry: Entry {
+            path: PathBuf::from("/dev").join(name),
+            repository: PathBuf::from("/dev").join(name).join(".git"),
+            opened: opened.timestamp(),
+        },
+        here,
+    };
+    let list = Repositories {
+        entries: vec![
+            listed("on", now, true),
+            listed("just", now - Duration::minutes(5), false),
+            listed("before-midnight", now - Duration::minutes(45), false),
+            // By the calendar: twelve times 24 hours end a day off where the
+            // hour changed in between.
+            listed("older", now - Days::new(12), false),
+        ],
+        cursor: 0,
+        refused: None,
+    };
+
+    let rows = repositories(&list, now);
+
+    let read: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.when.as_str()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("on", "open here"),
+            ("just", "today"),
+            ("before-midnight", "yesterday"),
+            ("older", "12 days ago"),
+        ]
+    );
+    let dev = if cfg!(windows) { "\\dev" } else { "/dev" };
+    assert!(rows.iter().all(|row| row.dir == dev), "{}", rows[0].dir);
+    assert!(rows[0].here && !rows[1].here);
 }
 
 #[test]

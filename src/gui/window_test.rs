@@ -112,6 +112,18 @@ fn l_without_control_is_left_to_the_window() {
 }
 
 #[test]
+fn ctrl_o_lists_the_repositories_whichever_text_the_platform_sends() {
+    for text in ["o", "O", "\u{f}"] {
+        let mut state = state();
+        assert!(!key_pressed(&mut state, text, false), "{text:?}");
+        assert!(state.repositories().is_none());
+
+        assert!(key_pressed(&mut state, text, true), "{text:?}");
+        assert!(state.repositories().is_some(), "{text:?}");
+    }
+}
+
+#[test]
 fn a_drag_takes_ctrl_l_without_toggling() {
     let mut state = state();
     select(&mut state, "b.rs", &[]);

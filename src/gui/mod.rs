@@ -8,20 +8,19 @@ mod forms;
 mod hunks;
 mod model;
 mod paused;
+mod recent;
+mod repositories;
 mod state;
 mod window;
 mod worktrees;
 
 use std::io::Write;
 
-use anyhow::Result;
-use slint::ComponentHandle;
-
-use crate::core::layout::PaneLayout;
 use crate::core::weave::SEQUENCE_EDITOR;
+use crate::gui::recent::Recent;
 use crate::gui::state::State;
 
-/// The windows and their types, generated from `ui/app.slint`.
+/// The window and its types, generated from `ui/app.slint`.
 #[allow(clippy::all)]
 mod ui {
     slint::include_modules!();
@@ -39,6 +38,12 @@ pub fn run() -> ! {
     {
         crate::cli::run()
     }
+    // Every git the window starts would follow them, whatever repository or
+    // worktree the window went to.
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        // SAFETY: the process has no other thread yet.
+        unsafe { std::env::remove_var(name) };
+    }
     let layout = match crate::core::layout::parse_gui_args(std::env::args_os().skip(1)) {
         Ok(layout) => layout,
         Err(message) => {
@@ -46,37 +51,15 @@ pub fn run() -> ! {
             std::process::exit(2)
         }
     };
-    let code = match open(layout) {
+    let git = crate::git::check_git_version();
+    let state = State::launch(git, layout, Recent::of_user());
+    let code = match window::run(state) {
         Ok(()) => 0,
         Err(error) => {
-            report(&error);
+            // Not `eprintln!`, which panics on a stderr whose reader is gone.
+            let _ = writeln!(std::io::stderr(), "git-loom-gui: {error}");
             1
         }
     };
     std::process::exit(code)
-}
-
-/// Show the window on the repository of the process directory, until it is
-/// closed.
-fn open(layout: Option<PaneLayout>) -> Result<()> {
-    crate::git::check_git_version()?;
-    window::run(State::load_with(layout)?)
-}
-
-/// Say why no window opened: in a dialog, since a GUI program has no terminal
-/// to write to, and on stderr for whoever started it from one.
-fn report(error: &anyhow::Error) {
-    // Not `eprintln!`, which panics on a stderr whose reader is gone.
-    let _ = writeln!(std::io::stderr(), "git-loom-gui: {error}");
-    let Ok(dialog) = ui::ErrorWindow::new() else {
-        return;
-    };
-    dialog.set_message(error.to_string().into());
-    let shown = dialog.as_weak();
-    dialog.on_dismissed(move || {
-        if let Some(dialog) = shown.upgrade() {
-            let _ = dialog.hide();
-        }
-    });
-    let _ = dialog.run();
 }

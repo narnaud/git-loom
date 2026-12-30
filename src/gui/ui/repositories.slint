@@ -1,0 +1,418 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { RepositoryRow } from "types.slint";
+import { Icon, IconKind } from "icons.slint";
+import { Button, Folder, IconButton } from "controls.slint";
+import { Backdrop, Panel } from "dialogs.slint";
+
+component OpenFolder inherits Button {
+    text: "Open folder…";
+    icon: IconKind.folder;
+    primary: true;
+}
+
+component Hint inherits Text {
+    text: "Enter opens it, Delete takes it off the list";
+    color: Theme.dim;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// A repository per line, the cross taking it off the list always drawn.
+component List inherits Rectangle {
+    in property <[RepositoryRow]> rows;
+    in property <int> current;
+
+    callback picked(index: int);
+    callback removed(index: int);
+
+    property <length> row-height: sample.preferred-height + 16px;
+
+    vertical-stretch: 1;
+    preferred-height: Math.min(root.rows.length, 12) * root.row-height + 10px;
+    min-height: Math.min(root.rows.length, 3) * root.row-height + 10px;
+
+    // A line of text, to size a row by.
+    sample := Text {
+        visible: false;
+        text: "X";
+    }
+
+    ListView {
+        // The current one, kept in sight as the keys move it.
+        property <int> shown: root.current;
+
+        y: 5px;
+        height: parent.height - 10px;
+        changed shown => {
+            self.ensure-row-visible(self.shown, ScrollBehavior.instant);
+        }
+
+        for row[i] in root.rows: Rectangle {
+            height: root.row-height;
+            accessible-role: list-item;
+            accessible-label: row.name;
+            accessible-description: row.dir + ", " + row.when;
+            accessible-item-selected: i == root.current;
+            accessible-action-default => {
+                root.picked(i);
+            }
+
+            area := TouchArea {
+                clicked => {
+                    root.picked(i);
+                }
+            }
+
+            Rectangle {
+                x: 4px;
+                width: parent.width - 8px;
+                border-radius: 5px;
+                background: i == root.current ? Theme.selection : area.has-hover ? Theme.hover : transparent;
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 9px;
+
+                Icon {
+                    kind: IconKind.folder;
+                    ink: Theme.dim;
+                }
+
+                Text {
+                    text: row.name;
+                    color: Theme.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+
+                Folder {
+                    text: row.dir;
+                }
+
+                Text {
+                    text: row.when;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    if row.here: Icon {
+                        width: sample.preferred-height + 6px;
+                        height: self.width;
+                        kind: IconKind.check;
+                        ink: Theme.dim;
+                    }
+
+                    if !row.here: IconButton {
+                        icon: IconKind.cross;
+                        label: "Remove from the list";
+                        tip: "Remove from the list: the folder stays as it is";
+                        room: 3px;
+                        quiet: true;
+                        // `Delete` does it from the keyboard.
+                        tabs: false;
+                        clicked => {
+                            root.removed(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Why the last thing asked was not done.
+component Refusal inherits Rectangle {
+    in property <string> title;
+    in property <string> why;
+
+    vertical-stretch: 0;
+    background: Theme.warn-bg;
+    border-radius: 10px;
+
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 4px;
+
+        Text {
+            text: root.title;
+            color: Theme.warn;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.why;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The repositories the window can open: a page in place of the panes while
+// it is on none (`start`), else a list over them.
+export component RepositoriesView inherits Rectangle {
+    in property <bool> start;
+    in property <[RepositoryRow]> rows;
+    in property <int> current;
+    // What was refused, empty for nothing, and why.
+    in property <string> refused;
+    in property <string> refused-why;
+
+    callback picked(index: int);
+    callback removed(index: int);
+    // To the next one, or the previous.
+    callback moved(down: bool);
+    // The folder of another is to be picked.
+    callback folder-asked();
+    callback closed();
+
+    // The start page lists nothing: the button that may have the keyboard
+    // went with the last line.
+    property <bool> emptied: root.start && root.rows.length == 0;
+
+    public function open() {
+        keys.focus();
+    }
+
+    changed emptied => {
+        if root.emptied {
+            keys.focus();
+        }
+    }
+
+    background: root.start ? Theme.board : transparent;
+
+    if !root.start: Backdrop {
+        TouchArea {
+            clicked => {
+                root.closed();
+            }
+        }
+    }
+
+    keys := FocusScope {
+        // A click outside still reaches the backdrop.
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.closed();
+                return accept;
+            }
+            if event.text == Key.DownArrow || event.text == Key.UpArrow {
+                root.moved(event.text == Key.DownArrow);
+                return accept;
+            }
+            if event.text == Key.Return {
+                if root.rows.length > 0 {
+                    root.picked(root.current);
+                } else {
+                    root.folder-asked();
+                }
+                return accept;
+            }
+            if event.text == Key.Delete || event.text == Key.Backspace {
+                // One a press: held down, it would empty the list.
+                if !event.repeat {
+                    root.removed(root.current);
+                }
+                return accept;
+            }
+            reject
+        }
+
+        if root.start && root.rows.length == 0: VerticalLayout {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Math.min(34rem, parent.width - 40px);
+            height: self.preferred-height;
+            spacing: 14px;
+
+            if root.refused != "": Refusal {
+                title: root.refused;
+                why: root.refused-why;
+            }
+
+            Text {
+                text: "No repository yet";
+                color: Theme.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Open the folder of a git repository: it is then listed here.";
+                color: Theme.dim;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+
+                OpenFolder {
+                    clicked => {
+                        root.folder-asked();
+                    }
+                }
+            }
+        }
+
+        if root.start && root.rows.length > 0: VerticalLayout {
+            x: (parent.width - self.width) / 2;
+            y: Math.max(20px, (parent.height - self.height) / 4);
+            width: Math.min(46rem, parent.width - 40px);
+            height: Math.min(self.preferred-height, parent.height - 40px);
+            spacing: 14px;
+
+            if root.refused != "": Refusal {
+                title: root.refused;
+                why: root.refused-why;
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 0;
+
+                Text {
+                    text: "Repositories";
+                    color: Theme.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                OpenFolder {
+                    clicked => {
+                        root.folder-asked();
+                    }
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.card-edge;
+                border-radius: 10px;
+
+                VerticalLayout {
+                    padding: 1px;
+
+                    List {
+                        rows: root.rows;
+                        current: root.current;
+                        picked(index) => {
+                            root.picked(index);
+                        }
+                        removed(index) => {
+                            root.removed(index);
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        padding: 10px;
+                        padding-left: 14px;
+
+                        Hint { }
+                    }
+                }
+            }
+        }
+
+        // Made anew each time it opens, from the top of the list.
+        if !root.start && root.visible: Panel {
+            x: (parent.width - self.width) / 2;
+            y: Math.max(20px, (parent.height - self.height) / 4);
+            width: Math.min(46rem, parent.width - 40px);
+            height: Math.min(content.preferred-height, parent.height - 40px);
+
+            content := VerticalLayout {
+                padding: 1px;
+
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding: 14px;
+
+                    Text {
+                        text: "Open a repository";
+                        color: Theme.text;
+                        font-weight: 600;
+                    }
+                }
+
+                if root.refused != "": HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-bottom: 14px;
+
+                    Refusal {
+                        title: root.refused;
+                        why: root.refused-why;
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                List {
+                    background: Theme.card;
+                    rows: root.rows;
+                    current: root.current;
+                    picked(index) => {
+                        root.picked(index);
+                    }
+                    removed(index) => {
+                        root.removed(index);
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding: 12px;
+                    padding-left: 14px;
+                    spacing: 8px;
+
+                    Hint {
+                        horizontal-stretch: 1;
+                    }
+
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.closed();
+                        }
+                    }
+
+                    OpenFolder {
+                        clicked => {
+                            root.folder-asked();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

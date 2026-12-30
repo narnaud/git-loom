@@ -5,7 +5,7 @@ import { TextView } from "text.slint";
 import { Area, Button, Field, Select, Tick } from "controls.slint";
 
 // The dimmed layer a dialog sits on: the panes take no pointer under it.
-component Backdrop inherits Rectangle {
+export component Backdrop inherits Rectangle {
     background: #00000066;
 
     TouchArea { }
@@ -13,7 +13,7 @@ component Backdrop inherits Rectangle {
     @children
 }
 
-component Panel inherits Rectangle {
+export component Panel inherits Rectangle {
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.edge;

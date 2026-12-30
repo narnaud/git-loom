@@ -10,7 +10,7 @@ A window on the integration branch: your local changes, the branches as cards on
 git loom gui [--layout side-by-side|stacked]
 ```
 
-It starts the window, `git-loom-gui`, on the current directory and returns at once: the terminal stays free. `git-loom-gui` can also be started by itself, from the repository's folder.
+It starts the window, `git-loom-gui`, on the current directory and returns at once: the terminal stays free. `git-loom-gui` can also be started by itself, from the repository's folder, or from anywhere, such as a shortcut: outside a repository it opens on a [start page](#repositories).
 
 The window is a separate executable: install it with `cargo install git-loom --features gui`, or take it from the Windows release archive (see [Installation](../installation.md)). `git loom gui` looks for it beside `git-loom`.
 
@@ -22,7 +22,7 @@ The window is a separate executable: install it with `cargo install git-loom --f
 
 ## Layout
 
-A bar names the folder of the working tree and the integration branch, with `Update` in its middle: it runs [`update`](update.md), and counts the upstream commits not yet in the integration branch, as of the last fetch. Under it, three panes, left to right:
+A bar starts with a folder button, which opens [another repository](#repositories), then names the folder of the working tree and the integration branch, with `Update` in its middle: it runs [`update`](update.md), and counts the upstream commits not yet in the integration branch, as of the last fetch. Under it, three panes, left to right:
 
 | Pane | Shows |
 |------|-------|
@@ -38,9 +38,23 @@ The diff reads file by file: each file under a header with its status and line c
 
 For a branch, one of its commits or a file of such a commit, `Full | Remote` beside the title switches the diff between the full one and what you changed since the branch was pushed, as [`diff --remote`](diff.md#comparing-with-what-is-pushed) shows it. The choice stays as you select other pieces; the local changes, the commits on the trunk and the upstream have nothing pushed to compare with, and keep their full diff. A Gerrit patch set you do not have is not fetched: the pane asks you to run `loom diff --remote`, then press `F5`.
 
+### Repositories
+
+Started outside a repository, the window lists the repositories it was on before, the last one first: click one, or `Open folder…` to open another. The folder button of the bar, or `Ctrl-O`, opens the same list over the panes, and the repository you pick replaces the one shown.
+
+| Input | Effect |
+|-------|--------|
+| Click a repository, `Enter` | Open it, on its main [worktree](worktree.md), or the one the window was last on for a bare repository; the bar goes to [the others](#worktrees) |
+| `Open folder…` | Pick the folder of another repository, or any folder inside it |
+| `✕`, `Delete` | Take it off the list; its folder is left as it is |
+| `↑` / `↓` | Move to the previous / next repository |
+| `Esc`, `Cancel` | Close the list |
+
+A repository the window cannot open, such as one on a branch with no upstream, is refused with its reason over the list, and the window stays where it is; `Open folder…` still opens another of its worktrees. One whose folder is gone stays listed until you take it off.
+
 ### Worktrees
 
-In a repository with several [worktrees](worktree.md), the folder's name in the bar is a button: it lists them by folder, with the parent folders where several have the same name, and picking one moves the window there, as if it had been started in that worktree. Paths are then shown from its root. A worktree the window cannot open on, such as one with a detached HEAD, is refused with its reason, and the window stays where it is. So does a window started with `GIT_DIR` set, as a `!` alias of git starts it in a linked worktree: git would keep acting on the worktree it started in.
+In a repository with several [worktrees](worktree.md), the folder's name in the bar is a button: it lists them by folder, with the parent folders where several have the same name, and picking one moves the window there, as if it had been started in that worktree. Paths are then shown from its root. A worktree the window cannot open on, such as one with a detached HEAD, is refused with its reason, and the window stays where it is.
 
 ### Stacked layout
 
@@ -63,6 +77,7 @@ Any file, card, tag, the `Local changes` header and the base can be selected. A 
 | `Esc` | Select nothing |
 | `F5` | Reload |
 | `F1` / `?` | Show every input |
+| `Ctrl-O` | Open [another repository](#repositories) |
 | `Ctrl-L` | Stack the panes / put them side by side (remembered, see [`loom.guiLayout`](../configuration.md#loomguilayout)) |
 | Drag a divider | Widen one pane and narrow the other |
 
@@ -150,5 +165,6 @@ Closing the window leaves the operation paused: the next window, [`tui`](tui.md)
 ## Prerequisites
 
 - `git-loom-gui` installed beside `git-loom` (see [Installation](../installation.md))
-- On a branch with an upstream, as for [`status`](status.md): otherwise the window shows why in a dialog, and does not open
+- On a branch with an upstream, as for [`status`](status.md): otherwise the window says why on its [start page](#repositories)
+- On Linux, `Open folder…` needs a desktop portal with a file chooser (GNOME's, KDE's or GTK's), or `zenity`: without either, it does nothing
 - Not available in [agent mode](agent.md)

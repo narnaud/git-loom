@@ -108,6 +108,8 @@ struct Gui {
     /// log had then and lines its last: they are built as it opens, and as
     /// the log grows under it.
     shown_reader: Cell<(u64, usize, usize)>,
+    /// The system's dialog picking a folder is open: no second one opens.
+    asking: Cell<bool>,
     /// What had the keyboard at the last sync: it goes to whatever is on top
     /// once that is something else.
     top: Cell<Top>,
@@ -130,6 +132,7 @@ struct Shown {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Top {
     Panes,
+    Repositories,
     Reader,
     Picker,
     Dialog,
@@ -146,6 +149,7 @@ impl Gui {
             shown_form: Cell::new(0),
             shown_hunks: RefCell::new((0, Vec::new())),
             shown_reader: Cell::new((0, 0, 0)),
+            asking: Cell::new(false),
             top: Cell::new(Top::Panes),
         })
     }
@@ -186,9 +190,29 @@ impl Gui {
         let gui = self.clone();
         window.on_worktree_picked(move |index| {
             if let Ok(index) = usize::try_from(index) {
-                gui.worktree_picked(index);
+                gui.go(|state| state.worktree_picked(index));
             }
         });
+        let gui = self.clone();
+        window.on_repositories_asked(move || gui.update(State::open_repositories));
+        let gui = self.clone();
+        window.on_repositories_closed(move || gui.update(State::close_repositories));
+        let gui = self.clone();
+        window.on_repository_picked(move |index| {
+            if let Ok(index) = usize::try_from(index) {
+                gui.go(|state| state.repository_picked(index));
+            }
+        });
+        let gui = self.clone();
+        window.on_repository_removed(move |index| {
+            if let Ok(index) = usize::try_from(index) {
+                gui.update(|state| state.repository_removed(index));
+            }
+        });
+        let gui = self.clone();
+        window.on_repository_moved(move |down| gui.update(|state| state.repository_moved(down)));
+        let gui = self.clone();
+        window.on_folder_asked(move || gui.ask_folder());
         let gui = self.clone();
         window.on_row_double_clicked(move |row| {
             if let Ok(row) = usize::try_from(row) {
@@ -367,13 +391,42 @@ impl Gui {
         }
     }
 
-    /// The worktree at `index` of the bar's menu was picked: one the window
-    /// goes to shows from the top of its panes.
-    fn worktree_picked(&self, index: usize) {
-        let went = self.state.borrow_mut().worktree_picked(index);
+    /// Go to another worktree or repository, if `to` does: it shows from the
+    /// top of its panes.
+    fn go(&self, to: impl FnOnce(&mut State) -> bool) {
+        let layout = self.state.borrow().layout();
+        let went = to(&mut self.state.borrow_mut());
         self.sync();
         if let (true, Some(window)) = (went, self.window.upgrade()) {
             window.invoke_panes_to_top();
+            if self.state.borrow().layout() != layout {
+                grow(&window);
+            }
+        }
+    }
+
+    /// Have the system ask for the folder of a repository, then go to it.
+    fn ask_folder(self: &Rc<Self>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if self.asking.replace(true) {
+            return;
+        }
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Open the folder of a git repository")
+            .set_parent(&window.window().window_handle());
+        let gui = self.clone();
+        // Awaited, not blocked on: the window draws under the dialog.
+        let asked = slint::spawn_local(async move {
+            let folder = dialog.pick_folder().await;
+            gui.asking.set(false);
+            if let Some(folder) = folder {
+                gui.go(|state| state.folder_picked(folder.path()));
+            }
+        });
+        if asked.is_err() {
+            self.asking.set(false);
         }
     }
 
@@ -384,7 +437,10 @@ impl Gui {
         let layout = self.state.borrow().layout();
         let over = {
             let state = self.state.borrow();
-            state.form().is_some() || state.reader().is_some() || state.hunk_pick().is_some()
+            state.form().is_some()
+                || state.reader().is_some()
+                || state.hunk_pick().is_some()
+                || state.repositories().is_some()
         };
         let handled = !over && key_pressed(&mut self.state.borrow_mut(), text, control);
         if handled && let Some(window) = self.window.upgrade() {
@@ -438,6 +494,7 @@ impl Gui {
             return;
         };
         let mut state = self.state.borrow_mut();
+        window.set_start(state.on_none());
         window.set_repository(state.repository().into());
         window.set_heading(state.heading().into());
         window.set_worktrees(state.has_worktrees());
@@ -519,10 +576,24 @@ impl Gui {
         }
     }
 
-    /// What is over the panes: a reader, the hunk picker, then the dialog
-    /// over them. Whichever opens takes the keyboard, and gives it back as it
-    /// closes.
+    /// What is over the panes: the list of repositories, a reader, the hunk
+    /// picker, then the dialog over them. Whichever opens takes the keyboard,
+    /// and gives it back as it closes.
     fn sync_over(&self, window: &AppWindow, state: &State) {
+        let list = state.repositories();
+        window.set_repositories_open(list.is_some());
+        if let Some(list) = list {
+            let rows = model::repositories(list, chrono::Local::now());
+            update_model(&window.get_repositories(), rows, |rows| {
+                window.set_repositories(rows)
+            });
+            window.set_repository_current(list.cursor as i32);
+            let refused = list.refused.as_ref();
+            let title = refused.map_or("", |refused| refused.title.as_str());
+            let why = refused.map_or(String::new(), |refused| model::plain(&refused.why));
+            window.set_repository_refused(title.into());
+            window.set_repository_refused_why(why.into());
+        }
         let reader = state.reader();
         // The about has a panel of its own, which draws its lines.
         let about = reader == Some(&Reader::About);
@@ -575,11 +646,12 @@ impl Gui {
                 update_model(&choices, model::choices(form), |_| {});
             }
         }
-        let top = match (form, pick, reader) {
-            (Some(_), _, _) => Top::Dialog,
-            (None, Some(_), _) => Top::Picker,
-            (None, None, Some(_)) => Top::Reader,
-            (None, None, None) => Top::Panes,
+        let top = match (form, pick, reader, list) {
+            (Some(_), _, _, _) => Top::Dialog,
+            (None, Some(_), _, _) => Top::Picker,
+            (None, None, Some(_), _) => Top::Reader,
+            (None, None, None, Some(_)) => Top::Repositories,
+            (None, None, None, None) => Top::Panes,
         };
         if self.top.replace(top) == top {
             return;
@@ -591,6 +663,7 @@ impl Gui {
             Top::Reader if about => window.invoke_open_about(),
             // The help reads from its top, what was logged from its end.
             Top::Reader => window.invoke_open_reader(reader != Some(&Reader::Help)),
+            Top::Repositories => window.invoke_open_repositories(),
             Top::Panes => window.invoke_focus_panes(),
         }
     }
@@ -684,13 +757,17 @@ fn grow(window: &AppWindow) {
     }
 }
 
-/// Whether `text` with `control` held is `Ctrl-L`: platforms send the letter,
-/// its capital or the form feed.
-fn is_ctrl_l(text: &str, control: bool) -> bool {
-    control && matches!(text, "l" | "L" | "\u{c}")
+/// Whether `text` with `control` held is `Ctrl` and `letter`: platforms send
+/// the letter, its capital or its control character.
+fn is_ctrl(letter: char, text: &str, control: bool) -> bool {
+    let mut sent = text.chars();
+    let (first, rest) = (sent.next(), sent.next());
+    let code = char::from(letter as u8 & 0x1f);
+    let is = |c: char| c.eq_ignore_ascii_case(&letter) || c == code;
+    control && rest.is_none() && first.is_some_and(is)
 }
 
-/// Do what the key `text` asks of the selection, or of the layout with
+/// Do what the key `text` asks of the selection, or of the window with
 /// `control`; false when it is not one of the window's keys. A drag takes
 /// every key, `Esc` ending it.
 fn key_pressed(state: &mut State, text: &str, control: bool) -> bool {
@@ -699,8 +776,10 @@ fn key_pressed(state: &mut State, text: &str, control: bool) -> bool {
         if is(Key::Escape) {
             state.drag_cancelled();
         }
-    } else if is_ctrl_l(text, control) {
+    } else if is_ctrl('l', text, control) {
         state.toggle_layout();
+    } else if is_ctrl('o', text, control) {
+        state.open_repositories();
     } else if is(Key::DownArrow) {
         state.move_cursor(true);
     } else if is(Key::UpArrow) {

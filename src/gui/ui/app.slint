@@ -1,24 +1,29 @@
-// The windows of git-loom-gui.
+// The window of git-loom-gui.
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile } from "types.slint";
+import { DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, RepositoryRow } from "types.slint";
 import { ChangesView } from "changes.slint";
 import { BoardView } from "board.slint";
 import { InspectorView } from "inspector.slint";
-import { Busy, Button, MenuButton } from "controls.slint";
+import { Busy, Button, IconButton, MenuButton } from "controls.slint";
 import { Icon, IconKind } from "icons.slint";
 import { AboutView, DialogView, ReaderView } from "dialogs.slint";
 import { Caption } from "frame.slint";
 import { HunkPicker } from "hunks.slint";
+import { RepositoriesView } from "repositories.slint";
 
-export { Theme, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile }
+export { Theme, DragRole, LocalChanges, FileStatus, ChangeRow, Piece, PieceKind, Chip, Edge, Zone, Remote, TextRow, TextKind, DiffRow, DiffHead, DiffKind, MenuEntry, Tone, Choice, Dialog, DialogInput, Picking, HunkFile, RepositoryRow }
 
 export component AppWindow inherits Window {
+    // The window is on no repository: the list of them takes the place of
+    // the panes, and the bar has no command.
+    in property <bool> start;
     // The directory of the working tree.
     in property <string> repository;
     // Whether the repository has other worktrees, which that directory then
-    // opens a menu of, and whether the menu opens now.
+    // opens a menu of, and whether the menu opens now, as the list of
+    // repositories does.
     in property <bool> worktrees;
     in property <bool> worktrees-offered;
     // The integration branch, or the operation paused on it.
@@ -85,6 +90,14 @@ export component AppWindow inherits Window {
     // The about, which draws those lines in a panel of its own.
     in property <bool> about-open;
 
+    // The repositories to open one of, over the panes or in place of them:
+    // the one the keys act on, and what was refused last, empty for nothing.
+    in property <bool> repositories-open;
+    in property <[RepositoryRow]> repositories;
+    in property <int> repository-current;
+    in property <string> repository-refused;
+    in property <string> repository-refused-why;
+
     // The hunk picker over the panes: the files picked from, the one
     // the cursor is in, and every hunk of them all.
     in property <bool> picker-open;
@@ -130,6 +143,15 @@ export component AppWindow inherits Window {
     // of it was picked.
     callback worktree-menu(x: length, y: length);
     callback worktree-picked(index: int);
+    // The bar asks for the list of repositories; the one at `index` of it was
+    // picked, or taken off it; the keys go to the next one, or the previous.
+    callback repositories-asked();
+    callback repository-picked(index: int);
+    callback repository-removed(index: int);
+    callback repository-moved(down: bool);
+    // The folder of one is to be picked.
+    callback folder-asked();
+    callback repositories-closed();
     // The button of the command `id` was clicked.
     callback command(id: int);
     // One over the local changes was: it takes what is selected there, else
@@ -170,7 +192,7 @@ export component AppWindow inherits Window {
         inspector.to-top();
     }
 
-    // The panes of another worktree, from their top.
+    // The panes of another worktree or repository, from their top.
     public function panes-to-top() {
         changes-pane.to-top();
         board.to-top();
@@ -197,6 +219,10 @@ export component AppWindow inherits Window {
 
     public function open-about() {
         about.open();
+    }
+
+    public function open-repositories() {
+        repositories-view.open();
     }
 
     public function open-picker() {
@@ -326,7 +352,7 @@ export component AppWindow inherits Window {
     out property <length> least-width: root.min-width;
     out property <length> least-height: root.min-height;
 
-    title: root.repository + " — git-loom";
+    title: root.start ? "git-loom" : root.repository + " — git-loom";
     preferred-width: root.start-stacked ? 40rem : 1280px;
     preferred-height: root.start-stacked ? 47.5rem : 760px;
     // The three panes at their narrowest, and the dividers; stacked, the
@@ -366,7 +392,30 @@ export component AppWindow inherits Window {
                 width: Math.max(0px, update.x - 28px);
                 spacing: 7px;
 
-                if !root.worktrees: Text {
+                if root.start: Text {
+                    text: "git-loom";
+                    color: Theme.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                if !root.start: VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    padding-right: 4px;
+
+                    IconButton {
+                        icon: IconKind.folder;
+                        label: "Open a repository";
+                        tip: "Open a repository (Ctrl+O)";
+                        enabled: root.worktrees-offered;
+                        clicked => {
+                            root.repositories-asked();
+                        }
+                    }
+                }
+
+                if !root.start && !root.worktrees: Text {
                     text: root.repository;
                     color: Theme.dim;
                     vertical-alignment: center;
@@ -390,7 +439,7 @@ export component AppWindow inherits Window {
                 // Short of room it is cut before the repository is, and
                 // left out rather than cut to nothing.
                 HorizontalLayout {
-                    visible: self.width >= Math.min(self.preferred-width, 5rem);
+                    visible: !root.start && self.width >= Math.min(self.preferred-width, 5rem);
                     min-width: 0px;
                     horizontal-stretch: 1;
                     spacing: 7px;
@@ -419,6 +468,7 @@ export component AppWindow inherits Window {
             }
 
             update := Button {
+                visible: !root.start;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: self.min-width;
@@ -458,9 +508,10 @@ export component AppWindow inherits Window {
         }
 
         keys := FocusScope {
+            visible: !root.start;
             vertical-stretch: 1;
             // What is over the panes keeps the keyboard.
-            focus-on-tab-navigation: !root.dialog-open && !root.reader-open && !root.about-open && !root.picker-open;
+            focus-on-tab-navigation: !root.dialog-open && !root.reader-open && !root.about-open && !root.picker-open && !root.repositories-open;
 
             key-pressed(event) => {
                 root.key-pressed(event.text, event.modifiers.control) ? accept : reject
@@ -694,7 +745,7 @@ export component AppWindow inherits Window {
             background: Theme.border;
         }
 
-        Rectangle {
+        status-bar := Rectangle {
             vertical-stretch: 0;
             background: Theme.panel;
 
@@ -734,7 +785,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                VerticalLayout {
+                if !root.start: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
 
@@ -747,7 +798,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                VerticalLayout {
+                if !root.start: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
 
@@ -814,6 +865,33 @@ export component AppWindow inherits Window {
             color: Theme.text;
             vertical-alignment: center;
             horizontal-alignment: center;
+        }
+    }
+
+    repositories-view := RepositoriesView {
+        y: title-bar.height + 1px;
+        // The status bar stays under the page the window starts on.
+        height: root.height - self.y - (root.start ? status-bar.height + 1px : 0px);
+        visible: root.repositories-open;
+        start: root.start;
+        rows: root.repositories;
+        current: root.repository-current;
+        refused: root.repository-refused;
+        refused-why: root.repository-refused-why;
+        picked(index) => {
+            root.repository-picked(index);
+        }
+        removed(index) => {
+            root.repository-removed(index);
+        }
+        moved(down) => {
+            root.repository-moved(down);
+        }
+        folder-asked => {
+            root.folder-asked();
+        }
+        closed => {
+            root.repositories-closed();
         }
     }
 
@@ -1014,39 +1092,6 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-// Why no window opened, for a program with no terminal to say it on.
-export component ErrorWindow inherits Window {
-    in property <string> message;
-    callback dismissed();
-
-    title: "git-loom";
-    width: 38rem;
-    background: Theme.panel;
-
-    VerticalLayout {
-        padding: 20px;
-        spacing: 20px;
-
-        Text {
-            text: root.message;
-            color: Theme.text;
-            wrap: word-wrap;
-        }
-
-        HorizontalLayout {
-            alignment: end;
-
-            Button {
-                text: "Close";
-                primary: true;
-                clicked => {
-                    root.dismissed();
                 }
             }
         }

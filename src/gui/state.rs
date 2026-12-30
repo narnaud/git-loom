@@ -16,7 +16,8 @@ use crate::gui::board::Board;
 use crate::gui::drag::Drag;
 use crate::gui::forms::{Draft, Form};
 use crate::gui::hunks::Pick;
-use crate::gui::worktrees;
+use crate::gui::recent::{self, Recent};
+use crate::gui::repositories::{Refused, Repositories};
 use crate::session;
 use crate::session::action::{self, Action, LogEntry, Summary};
 use crate::session::compare::{Comparisons, DiffView, Target};
@@ -163,32 +164,71 @@ pub(crate) struct State {
     pub(super) paused_presses: [Option<String>; 2],
     /// How the panes are arranged (Spec 024).
     layout: PaneLayout,
+    /// The `--layout` flag, which wins over the config of every repository
+    /// the window goes to.
+    pub(super) flag: Option<PaneLayout>,
     /// The worktrees of the repository as last listed, in the order of
     /// `loom worktree list` (Spec 022).
     pub(super) worktrees: Vec<worktree::Entry>,
-    /// The variable of the environment that holds every git the window
-    /// starts on the worktree it started on, whatever directory it runs in.
-    pub(super) held_on: Option<&'static str>,
+    /// The window is on no repository: its snapshot is a placeholder, and
+    /// the list of repositories, never closed, holds the panes.
+    pub(super) on_none: bool,
+    /// The git directory the worktrees of the repository share, as
+    /// [`recent::resolved`] spells it.
+    pub(super) shared_dir: PathBuf,
+    /// The repositories the window was on, of this run or another.
+    pub(super) recent: Recent,
+    /// The list of them, while it is shown.
+    pub(super) repositories: Option<Repositories>,
 }
 
 impl State {
     /// The repository the process runs in, as it stands.
     #[cfg(test)]
     pub(crate) fn load() -> Result<State> {
-        State::load_with(None)
+        State::load_with(None, Recent::default())
     }
 
-    /// [`State::load`] with the `--layout` flag, which wins over `loom.guiLayout`.
-    pub(crate) fn load_with(flag: Option<PaneLayout>) -> Result<State> {
+    /// [`State::load`] with the `--layout` flag, which wins over
+    /// `loom.guiLayout`, and the list the repository goes in.
+    pub(super) fn load_with(flag: Option<PaneLayout>, recent: Recent) -> Result<State> {
         let opened = session::open()?;
         let layout = flag.unwrap_or_else(|| repo::gui_layout(&opened.repo));
-        Ok(State::opened(opened, layout))
+        let mut state = State::opened(opened, layout);
+        state.flag = flag;
+        state.recent = recent;
+        state.remember();
+        Ok(state)
+    }
+
+    /// The window on no repository, for the reason `refused` if any.
+    pub(super) fn with_none(
+        flag: Option<PaneLayout>,
+        recent: Recent,
+        refused: Option<Refused>,
+    ) -> State {
+        let nowhere = Snapshot::placeholder(PathBuf::new(), PathBuf::new());
+        let stamp = (Vec::new(), None);
+        let tab_width = diff_text::DEFAULT_TAB_WIDTH;
+        let mut state = State::new(nowhere, None, 0, tab_width, stamp, flag.unwrap_or_default());
+        // Those of a placeholder.
+        state.rows.clear();
+        state.board = Board::default();
+        state.on_none = true;
+        state.flag = flag;
+        state.recent = recent;
+        state.list_repositories();
+        if let Some(list) = &mut state.repositories {
+            list.refused = refused;
+        }
+        state
     }
 
     /// The session `opened`, as a window starts on it: its working tree
     /// watched, the worktrees of its repository listed.
     fn opened(opened: session::Opened, layout: PaneLayout) -> State {
         let tab_width = diff_text::tab_width(&opened.repo);
+        let shared_dir = recent::resolved(opened.repo.commondir());
         let mut state = State::new(
             opened.snapshot,
             opened.paused,
@@ -204,15 +244,17 @@ impl State {
             );
         }
         state.list_worktrees();
-        state.held_on = worktrees::holding(|name| std::env::var_os(name).is_some());
+        state.shared_dir = shared_dir;
         state
     }
 
     /// Show the session `opened` in place of this one, as a window started
-    /// on it would: only the window's own stays, its log, its layout and
-    /// the draft of each worktree it was on.
-    pub(super) fn reopen(&mut self, opened: session::Opened) {
-        let mut next = State::opened(opened, self.layout);
+    /// on it would: only the window's own stays, its log, its list of
+    /// repositories and the draft of each worktree it was on.
+    pub(super) fn reopen(&mut self, opened: session::Opened, layout: PaneLayout) {
+        let mut next = State::opened(opened, layout);
+        next.flag = self.flag;
+        next.recent = std::mem::take(&mut self.recent);
         std::mem::swap(&mut next.worker, &mut self.worker);
         next.drafts = std::mem::take(&mut self.drafts);
         let left = std::mem::replace(&mut self.draft, Draft::new());
@@ -230,6 +272,7 @@ impl State {
         next.readers_opened = self.readers_opened;
         next.picks_opened = self.picks_opened;
         *self = next;
+        self.remember();
     }
 
     fn new(
@@ -281,7 +324,11 @@ impl State {
             paused_presses: Default::default(),
             layout,
             worktrees: Vec::new(),
-            held_on: None,
+            flag: None,
+            on_none: false,
+            shared_dir: PathBuf::new(),
+            recent: Recent::default(),
+            repositories: None,
         };
         state.select_first_paused();
         state.unpushed = unpushed(&state.snapshot);
@@ -296,10 +343,12 @@ impl State {
 
     /// `Ctrl-L`: stack the panes or put them side by side, and save the
     /// choice; whether the layout changed. A failed save keeps the change and
-    /// says so. Nothing happens under a dialog, a reader or a drag; a running
-    /// command and the hunk picker do not hold it.
+    /// says so. Nothing happens under a dialog, a reader, the list of
+    /// repositories or a drag; a running command and the hunk picker do not
+    /// hold it.
     pub(crate) fn toggle_layout(&mut self) -> bool {
-        if self.form.is_some() || self.reader.is_some() || self.drag.is_some() {
+        let over = self.form.is_some() || self.reader.is_some() || self.repositories.is_some();
+        if over || self.drag.is_some() {
             return false;
         }
         self.layout = self.layout.flipped();
@@ -313,7 +362,7 @@ impl State {
     }
 
     /// The repository as the window's title names it: the directory of its
-    /// working tree.
+    /// working tree; empty while it is on none.
     pub(crate) fn repository(&self) -> String {
         let workdir = &self.snapshot.workdir;
         match workdir.file_name() {
@@ -752,17 +801,20 @@ impl State {
         self.worker.running().is_some() || self.reading().is_some()
     }
 
-    /// Whether the panes start nothing: while busy, while a dialog, a reader
-    /// or the hunk picker is over them, whose widgets `Tab` still reaches,
-    /// and while pieces are dragged.
+    /// Whether the panes start nothing: while busy, while a dialog, a reader,
+    /// the hunk picker or the list of repositories is over them, whose
+    /// widgets `Tab` still reaches, and while pieces are dragged.
     pub(super) fn held(&self) -> bool {
         self.busy() || self.covered() || self.drag.as_ref().is_some_and(Drag::held)
     }
 
-    /// Whether a dialog, a reader, the hunk picker or a pick by click lies
-    /// over the panes, leaving the bar bare.
+    /// Whether a dialog, a reader, the hunk picker, the list of repositories
+    /// or a pick by click lies over the panes, leaving the bar bare.
     pub(super) fn covered(&self) -> bool {
-        let over = self.form.is_some() || self.reader.is_some() || self.pick.is_some();
+        let over = self.form.is_some()
+            || self.reader.is_some()
+            || self.pick.is_some()
+            || self.repositories.is_some();
         over || self.drag.as_ref().is_some_and(|drag| !drag.held())
     }
 
