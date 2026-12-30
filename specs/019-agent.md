@@ -284,7 +284,7 @@ mentions the skipped action in `messages`).
 
 | Command / prompt | Class | Agent-mode behavior |
 |---|---|---|
-| `commit` branch picker (no `-b`, no `-l`) | pre-flight | `needs_input` (select, `allow_other`) listing woven branches; hint: `loom commit -b <branch> -m <message> [files...]` (a new name creates the branch), or `-l` for a loose commit on the integration branch. With `-p` it is raised before the hunk listing, and its hint keeps `-p` and the file filter: the branch prompt answered without them stages whole files, which would undo the picking |
+| `commit` branch picker (no `-b`, no `-l`) | pre-flight | `needs_input` (select, `allow_other`) listing the woven branches that can take a commit (Spec 006); hint: `loom commit -b <branch> -m <message> [files...]` (a new name creates the branch), or `-l` for a loose commit on the integration branch. With `-p` it is raised before the hunk listing, and its hint keeps `-p` and the file filter: the branch prompt answered without them stages whole files, which would undo the picking |
 | `commit` editor (no `-m`) | pre-flight | `needs_input` (text); hint: pass `-m <message>`; with `-p` it keeps `-p` and the file filter |
 | `split` message editor (no `-m`) | pre-flight | `needs_input` (text); hint repeats the invocation with `-m <message>`, `-p` and the file filter included |
 | `split` file picker (no files, no `-p`) | pre-flight | `needs_input` (multiselect) listing the commit's files; hint: `loom split <target> -m <message> <files...>` |

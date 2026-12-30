@@ -419,8 +419,8 @@ fn check_explicit_branch(
             let name = target.expect_branch()?;
             if unfit.contains(&name) {
                 bail!(
-                    "Branch '{}' cannot take a commit: the weave has no section for it, \
-                     as when its tip is on the integration line\n\
+                    "Branch '{}' cannot take a commit: it has no merge of its own into the \
+                     integration branch, as when its tip is on the integration line\n\
                      Commit to another branch or a new one, or with `-l` on the integration branch",
                     name
                 )
@@ -472,7 +472,10 @@ fn ask_branch_name(info: &repo::RepoInfo, unfit: &[String], hint: &str) -> Resul
         if name.is_empty() {
             Err("Branch name cannot be empty")
         } else if unfit.iter().any(|u| u == name) {
-            Err("The weave has no section for this branch, so it cannot take a commit")
+            Err(
+                "This branch has no merge of its own into the integration branch, \
+                 so it cannot take a commit",
+            )
         } else {
             Ok(())
         }
