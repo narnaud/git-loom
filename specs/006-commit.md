@@ -65,7 +65,11 @@ Resolve `-b` with `resolve_arg(..., [Branch])` (Spec 002):
 - no existing match: treat as a new name, validate by Spec 005, create it at the weave base, then weave it;
 - commit/file target: reject with `Commit target must be a branch.`.
 
-A woven branch the weave cannot move a commit to — one with no section, not stacked inside one and not empty at the merge-base, such as one whose tip is on the first-parent line (Spec 004 calls that ref non-woven) or that was merged inside another branch — is refused with `Branch '<name>' cannot take a commit: it has no merge of its own into the integration branch, as when its tip is on the integration line`. The picker does not offer it, and answers it typed with `This branch has no merge of its own into the integration branch, so it cannot take a commit`.
+A woven branch the weave cannot move a commit to — one with no section, not stacked inside one and not empty at the merge-base, such as one whose tip is on the first-parent line (Spec 004 calls that ref non-woven) or that was merged inside another branch — is refused with `Branch '<name>' cannot take a commit: it has no merge of its own into the integration branch, as when its tip is on the integration line`.
+
+A branch fully merged upstream by Spec 010's ancestry test (`repo::find_branches_merged_upstream`), as after a fetch that no `update` followed, is refused the same way: ``it is fully merged upstream, so run `loom update` first``. Until the update its tip is still a commit of the weave; a branch above it in a stack still takes commits.
+
+The picker offers neither, and answers one typed with that reason.
 
 Every `-b` refusal comes before staging, so it leaves the index untouched; a new branch is created only once the commit exists, so a failed `git commit` (a hook, an empty editor message) leaves none behind; if creating it fails (`feature/x` next to `feature`), or the move cannot be planned after all, the commit is undone as `loom abort` would: HEAD and the index return to what they were, the working tree keeps its content, and a branch created for it is deleted.
 

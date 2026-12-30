@@ -197,7 +197,7 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
             // or cherry-picked), or the tip sits below the merge base with
             // the upstream. The weave only knows tips above the merge base,
             // so ancestry has to find the latter.
-            let mut merged = find_branches_merged_upstream(
+            let mut merged = repo::find_branches_merged_upstream(
                 &repo,
                 &branch_name,
                 repo::head_oid(&repo)?,
@@ -742,40 +742,6 @@ fn warn_branch_list(names: &[String], what: &str) {
         warn_msg.push_str(name);
     }
     msg::warn(&warn_msg);
-}
-
-/// Find local branches woven into the integration branch whose tip the new
-/// upstream already contains.
-///
-/// Only branches reachable from `head_oid` and above `base_oid` (the
-/// integration base) count. Below that point lies upstream history, where a
-/// branch like a local `main` is not loom's to remove.
-fn find_branches_merged_upstream(
-    repo: &git2::Repository,
-    current_branch: &str,
-    head_oid: git2::Oid,
-    base_oid: git2::Oid,
-    upstream_oid: git2::Oid,
-) -> Result<Vec<String>> {
-    let contains = |tip, oid| repo::contains(repo, tip, oid);
-
-    let mut merged = Vec::new();
-    for branch_result in repo.branches(Some(BranchType::Local))? {
-        let (branch, _) = branch_result?;
-        let Some(name) = branch.name()? else {
-            continue;
-        };
-        if name == current_branch {
-            continue;
-        }
-        let Some(tip) = branch.get().target() else {
-            continue;
-        };
-        if !contains(base_oid, tip)? && contains(upstream_oid, tip)? && contains(head_oid, tip)? {
-            merged.push(name.to_string());
-        }
-    }
-    Ok(merged)
 }
 
 /// Find local branches whose upstream a fetch pruned (`repo::resolve_upstream`).

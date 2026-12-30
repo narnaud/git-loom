@@ -1419,6 +1419,41 @@ fn find_branches_in_range(
     Ok(branches)
 }
 
+/// Find local branches woven into the integration branch whose tip the
+/// upstream already contains.
+///
+/// Only branches reachable from `head_oid` and above `base_oid` (the
+/// integration base) count. Below that point lies upstream history, where a
+/// branch like a local `main` is not loom's to remove.
+pub fn find_branches_merged_upstream(
+    repo: &Repository,
+    current_branch: &str,
+    head_oid: git2::Oid,
+    base_oid: git2::Oid,
+    upstream_oid: git2::Oid,
+) -> Result<Vec<String>> {
+    let mut merged = Vec::new();
+    for branch_result in repo.branches(Some(BranchType::Local))? {
+        let (branch, _) = branch_result?;
+        let Some(name) = branch.name()? else {
+            continue;
+        };
+        if name == current_branch {
+            continue;
+        }
+        let Some(tip) = branch.get().target() else {
+            continue;
+        };
+        if !contains(repo, base_oid, tip)?
+            && contains(repo, upstream_oid, tip)?
+            && contains(repo, head_oid, tip)?
+        {
+            merged.push(name.to_string());
+        }
+    }
+    Ok(merged)
+}
+
 /// Determine the remote tracking status of a feature branch.
 ///
 /// Returns `None` if the branch has never been pushed.

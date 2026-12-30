@@ -91,7 +91,7 @@ pub fn run(
     let unfit = if loose {
         Vec::new()
     } else {
-        unfit_branches(&Weave::from_repo_with_info(&repo, &info)?, &info)
+        unfit_branches(&repo, &Weave::from_repo_with_info(&repo, &info)?, &info)?
     };
 
     // Ask for the branch before `-p` stages anything: the branch prompt fires
@@ -224,8 +224,8 @@ pub fn run(
             is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
         let head_oid = repo::head_oid(&repo)?;
         let mut graph = Weave::from_repo_with_info(&repo, &info)?;
-        // A branch that landed upstream is at the merge-base with its section
-        // still in the weave: a second one would reset it to the base.
+        // A merge of the base itself already gives the branch a place: a
+        // second section would reset it to the base, its commit on no branch.
         if branch_is_empty
             && !graph.has_branch_section(&branch_name)
             && !graph.is_inner_branch(&branch_name)
@@ -396,18 +396,41 @@ fn resolve_file_args(repo: &Repository, files: &[String]) -> Result<Vec<String>>
         .collect()
 }
 
-/// Branches `graph` has no place to move a commit to: all but those with a
-/// section, those stacked inside one, and empty ones at the merge-base.
-fn unfit_branches(graph: &Weave, info: &repo::RepoInfo) -> Vec<String> {
-    info.branches
-        .iter()
-        .filter(|b| {
-            b.tip_oid != info.upstream.merge_base_oid
-                && !graph.has_branch_section(&b.name)
-                && !graph.is_inner_branch(&b.name)
-        })
-        .map(|b| b.name.clone())
-        .collect()
+/// Why a branch cannot take a commit (Spec 006): the weave has no section for
+/// it, it is not stacked inside one, and it is not empty at the merge-base.
+const NO_PLACE: &str = "it has no merge of its own into the integration branch, \
+                        as when its tip is on the integration line";
+/// The upstream holds its tip, still a commit of the weave until `update`.
+const MERGED: &str = "it is fully merged upstream, so run `loom update` first";
+
+/// The branches that cannot take a commit, and why. A merged one may be below
+/// the merge-base, so not in `info.branches`: the lower part of a landed stack.
+fn unfit_branches(
+    repo: &Repository,
+    graph: &Weave,
+    info: &repo::RepoInfo,
+) -> Result<Vec<(String, &'static str)>> {
+    let merged = repo::find_branches_merged_upstream(
+        repo,
+        &info.branch_name,
+        repo::head_oid(repo)?,
+        graph.base_oid,
+        info.upstream.tip_oid,
+    )?;
+    let no_place = info.branches.iter().filter(|b| {
+        b.tip_oid != info.upstream.merge_base_oid
+            && !graph.has_branch_section(&b.name)
+            && !graph.is_inner_branch(&b.name)
+    });
+    Ok(merged
+        .into_iter()
+        .map(|name| (name, MERGED))
+        .chain(no_place.map(|b| (b.name.clone(), NO_PLACE)))
+        .collect())
+}
+
+fn why_unfit(unfit: &[(String, &'static str)], name: &str) -> Option<&'static str> {
+    unfit.iter().find(|(n, _)| n == name).map(|(_, why)| *why)
 }
 
 /// Every refusal `-b` can get, without creating anything: the branch name and
@@ -416,18 +439,18 @@ fn check_explicit_branch(
     repo: &Repository,
     info: &repo::RepoInfo,
     workdir: &std::path::Path,
-    unfit: &[String],
+    unfit: &[(String, &'static str)],
     branch: &str,
 ) -> Result<(String, bool)> {
     match repo::resolve_arg(repo, branch, &[repo::TargetKind::Branch]) {
         Ok(target) => {
             let name = target.expect_branch()?;
-            if unfit.contains(&name) {
+            if let Some(why) = why_unfit(unfit, &name) {
                 bail!(
-                    "Branch '{}' cannot take a commit: it has no merge of its own into the \
-                     integration branch, as when its tip is on the integration line\n\
+                    "Branch '{}' cannot take a commit: {}\n\
                      Commit to another branch or a new one, or with `-l` on the integration branch",
-                    name
+                    name,
+                    why
                 )
             } else if info.is_woven(&name) {
                 Ok((name, false))
@@ -463,12 +486,16 @@ fn message_arg(message: &Option<String>) -> String {
 /// ones are neither offered nor accepted when typed.
 ///
 /// In agent mode this always errors, answering with the prompt (`msg::input`).
-fn ask_branch_name(info: &repo::RepoInfo, unfit: &[String], hint: &str) -> Result<String> {
+fn ask_branch_name(
+    info: &repo::RepoInfo,
+    unfit: &[(String, &'static str)],
+    hint: &str,
+) -> Result<String> {
     let branch_names: Vec<String> = info
         .branches
         .iter()
         .map(|b| b.name.clone())
-        .filter(|name| !unfit.contains(name))
+        .filter(|name| why_unfit(unfit, name).is_none())
         .collect();
 
     let unfit = unfit.to_vec();
@@ -476,11 +503,8 @@ fn ask_branch_name(info: &repo::RepoInfo, unfit: &[String], hint: &str) -> Resul
         let name = s.trim();
         if name.is_empty() {
             Err("Branch name cannot be empty")
-        } else if unfit.iter().any(|u| u == name) {
-            Err(
-                "This branch has no merge of its own into the integration branch, \
-                 so it cannot take a commit",
-            )
+        } else if let Some(why) = why_unfit(&unfit, name) {
+            Err(why)
         } else {
             Ok(())
         }
@@ -498,7 +522,7 @@ fn pick_branch(
     repo: &Repository,
     info: &repo::RepoInfo,
     workdir: &std::path::Path,
-    unfit: &[String],
+    unfit: &[(String, &'static str)],
 ) -> Result<(String, bool)> {
     let hint = "re-run with: loom commit -b <branch> -m <message> [files...] \
                 (a new name creates the branch), or -l for a loose commit on the integration branch";

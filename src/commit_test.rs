@@ -569,40 +569,125 @@ fn commit_moves_to_correct_branch_in_topology() {
     assert_eq!(test_repo.branch_commit_summary("feature-b"), "B1");
 }
 
-/// A woven branch that landed upstream sits at the merge-base like an empty
-/// one, with its section still in the weave: given a second section, it was
-/// reset to the base and the new commit was left on no branch.
+fn commit_new_txt(test_repo: &TestRepo, branch: &str) -> anyhow::Result<()> {
+    test_repo.in_dir(|| {
+        run(
+            Some(branch.to_string()),
+            Some("New".to_string()),
+            vec!["new.txt".to_string()],
+        )
+    })
+}
+
+/// Upstream holds feature-a's tip, which stays a commit of the weave until
+/// the update: a commit made on it now would not sit where one made after
+/// the update does.
 ///
 ///   base ── A1 (feature-a, origin/main)
 ///      ╲      ╲
 ///       ────── merge (HEAD on integration)
 #[test]
-fn commit_to_a_branch_landed_upstream_lands_on_it() {
+fn commit_refuses_a_branch_merged_upstream_until_the_update() {
     let test_repo = TestRepo::new_with_remote();
     let base_oid = test_repo.find_remote_branch_target("origin/main");
     test_repo.create_branch_at("feature-a", &base_oid.to_string());
     test_repo.switch_branch("feature-a");
-    let a1 = test_repo.commit("A1", "a1.txt");
+    let a1 = test_repo.commit("A1", "A1.txt");
     test_repo.switch_branch("integration");
     test_repo.merge_no_ff("feature-a");
     test_repo.push_branch_to_remote_main("feature-a");
     test_repo.write_file("new.txt", "content");
+    let before = snapshot(&test_repo);
 
-    let result = test_repo.in_dir(|| {
-        run(
-            Some("feature-a".to_string()),
-            Some("A2".to_string()),
-            vec!["new.txt".to_string()],
-        )
-    });
+    let err = commit_new_txt(&test_repo, "feature-a").unwrap_err();
 
-    assert!(result.is_ok(), "commit failed: {:?}", result);
+    assert_eq!(
+        err.to_string(),
+        "Branch 'feature-a' cannot take a commit: it is fully merged upstream, so run \
+         `loom update` first\n\
+         Commit to another branch or a new one, or with `-l` on the integration branch"
+    );
+    assert_eq!(snapshot(&test_repo), before);
+
+    test_repo.in_dir(|| crate::update::run(None, true)).unwrap();
+    commit_new_txt(&test_repo, "feature-a").unwrap();
     let tip = test_repo.find_commit(test_repo.get_branch_target("feature-a"));
-    assert_eq!(tip.summary().unwrap().unwrap(), "A2");
+    assert_eq!(tip.summary().unwrap().unwrap(), "New");
     assert_eq!(tip.parent_id(0).unwrap(), a1);
-    let head = test_repo.head_commit();
-    assert_eq!(head.parent_count(), 2);
-    assert_eq!(head.parent_id(1).unwrap(), tip.id());
+}
+
+/// The landed tip is still a commit of the stack above it.
+///
+///   base ── L (lower, origin/main) ── U (upper)
+#[test]
+fn commit_refuses_a_landed_branch_but_not_the_one_stacked_on_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("lower", &base_oid.to_string());
+    test_repo.switch_branch("lower");
+    let landed = test_repo.commit("L", "l.txt");
+    test_repo.create_branch_at("upper", &landed.to_string());
+    test_repo.switch_branch("upper");
+    test_repo.commit("U", "u.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("upper");
+    test_repo.push_branch_to_remote_main("lower");
+    test_repo.write_file("new.txt", "content");
+
+    let err = commit_new_txt(&test_repo, "lower").unwrap_err().to_string();
+    assert!(err.contains("is fully merged upstream"), "{err}");
+
+    commit_new_txt(&test_repo, "upper").unwrap();
+    assert_eq!(test_repo.branch_commit_summary("upper"), "New");
+    assert_eq!(test_repo.get_branch_target("lower"), landed);
+}
+
+/// Every branch of a stack landed whole is merged, the ones below the
+/// merge-base too.
+///
+///   base ── L (lower) ── U (upper, origin/main)
+#[test]
+fn commit_refuses_every_branch_of_a_landed_stack() {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("lower", &base_oid.to_string());
+    test_repo.switch_branch("lower");
+    let landed = test_repo.commit("L", "l.txt");
+    test_repo.create_branch_at("upper", &landed.to_string());
+    test_repo.switch_branch("upper");
+    test_repo.commit("U", "u.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("upper");
+    test_repo.push_branch_to_remote_main("upper");
+    test_repo.write_file("new.txt", "content");
+
+    for branch in ["lower", "upper"] {
+        let err = commit_new_txt(&test_repo, branch).unwrap_err().to_string();
+        assert!(err.contains("is fully merged upstream"), "{branch}: {err}");
+    }
+}
+
+/// A merge of the base itself gives the empty branch a section already: a
+/// second one would reset it to the base and leave the commit on no branch.
+///
+///   base (feature-a, origin/main) ── L
+///      ╲                              ╲
+///       ─────────────────────────────── merge (HEAD on integration)
+#[test]
+fn commit_to_an_empty_branch_merged_at_the_base_lands_on_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("feature-a", &base_oid.to_string());
+    let loose = test_repo.commit("L", "l.txt");
+    test_repo.commit_merge("Merge branch 'feature-a'", loose, base_oid);
+    test_repo.write_file("new.txt", "content");
+
+    commit_new_txt(&test_repo, "feature-a").unwrap();
+
+    let tip = test_repo.find_commit(test_repo.get_branch_target("feature-a"));
+    assert_eq!(tip.summary().unwrap().unwrap(), "New");
+    assert_eq!(tip.parent_id(0).unwrap(), base_oid);
+    assert_eq!(test_repo.head_commit().parent_id(1).unwrap(), tip.id());
     assert_eq!(test_repo.read_file("new.txt"), "content");
 }
 
