@@ -54,7 +54,7 @@ pub fn entries(workdir: &Path) -> Result<Vec<Entry>> {
         .collect())
 }
 
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 

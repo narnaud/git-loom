@@ -181,6 +181,14 @@ impl Gui {
             gui.show_menu(opens, x, y);
         });
         let gui = self.clone();
+        window.on_worktree_menu(move |x, y| gui.worktree_menu(x, y));
+        let gui = self.clone();
+        window.on_worktree_picked(move |index| {
+            if let Ok(index) = usize::try_from(index) {
+                gui.worktree_picked(index);
+            }
+        });
+        let gui = self.clone();
         window.on_row_double_clicked(move |row| {
             if let Ok(row) = usize::try_from(row) {
                 gui.update(|state| state.paused_file_activated(row));
@@ -335,7 +343,28 @@ impl Gui {
         if let (true, Some(window)) = (opens, self.window.upgrade()) {
             let menu = model::menu(&self.state.borrow().menu());
             window.set_menu(model_of(menu));
-            window.invoke_show_menu(x, y);
+            window.invoke_show_menu(x, y, false);
+        }
+    }
+
+    /// The bar's menu of the worktrees at `x`, `y` of the window.
+    fn worktree_menu(&self, x: f32, y: f32) {
+        let opens = self.state.borrow_mut().worktree_menu();
+        self.sync();
+        if let (true, Some(window)) = (opens, self.window.upgrade()) {
+            let menu = model::worktrees(&self.state.borrow());
+            window.set_menu(model_of(menu));
+            window.invoke_show_menu(x, y, true);
+        }
+    }
+
+    /// The worktree at `index` of the bar's menu was picked: one the window
+    /// goes to shows from the top of its panes.
+    fn worktree_picked(&self, index: usize) {
+        let went = self.state.borrow_mut().worktree_picked(index);
+        self.sync();
+        if let (true, Some(window)) = (went, self.window.upgrade()) {
+            window.invoke_panes_to_top();
         }
     }
 
@@ -402,6 +431,8 @@ impl Gui {
         let mut state = self.state.borrow_mut();
         window.set_repository(state.repository().into());
         window.set_heading(state.heading().into());
+        window.set_worktrees(state.has_worktrees());
+        window.set_worktrees_offered(state.offers_worktrees());
         window.set_upstream_ahead(i32::try_from(state.upstream_ahead()).unwrap_or(i32::MAX));
         window.set_update(model::button(&state.update_button()));
         let trunk = model::buttons(&state.trunk());

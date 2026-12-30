@@ -33,6 +33,11 @@ export component ChangesView inherits Rectangle {
     // The command `id` of a button.
     callback command(id: int);
 
+    // Back to its first file, for another list.
+    public function to-top() {
+        list.content-y = 0;
+    }
+
     // Scroll no further than it takes to show the file at `index`.
     public function reveal(index: int) {
         list.ensure-row-visible(index, ScrollBehavior.instant);

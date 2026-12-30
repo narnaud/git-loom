@@ -10,6 +10,7 @@ mod model;
 mod paused;
 mod state;
 mod window;
+mod worktrees;
 
 use std::io::Write;
 

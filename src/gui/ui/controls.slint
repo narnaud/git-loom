@@ -301,6 +301,90 @@ export component More inherits Rectangle {
     }
 }
 
+// What is current among several, before a chevron: a click asks for the
+// menu of them all. `Tab` reaches it, and `Space` or `Enter` press it.
+export component MenuButton inherits Rectangle {
+    in property <string> text;
+    // What it is the choice of, for a screen reader.
+    in property <string> label;
+    in property <bool> enabled: true;
+
+    // Where the menu goes, in the window: under the button.
+    callback clicked(x: length, y: length);
+
+    function press() {
+        if root.enabled {
+            root.clicked(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+        }
+    }
+
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    opacity: root.enabled ? 1 : 0.45;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.card.mix(Theme.text, area.pressed ? 0.9 : area.has-hover ? 0.95 : 1);
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.label + ": " + root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.press();
+    }
+
+    // A click leaves the keyboard where it was.
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.press();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if keys.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: 10px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+
+    // Short of room, the name is cut and the chevron stays.
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Icon {
+            kind: IconKind.chevron-down;
+            ink: Theme.dim;
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.press();
+        }
+    }
+}
+
 // A line typed in.
 export component Field inherits Rectangle {
     in-out property <string> text <=> input.text;

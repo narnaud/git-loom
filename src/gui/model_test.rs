@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::repo::{FileChange, RepoInfo};
-use crate::core::test_helpers::{base_info, branch};
+use crate::core::test_helpers::{TestRepo, base_info, branch};
 use crate::core::ui::Level;
 use crate::gui::state::tests::{info, on, row, select, state, state_in, state_of};
 use crate::session::snapshot::CommitDest;
@@ -763,6 +763,25 @@ fn the_keys_step_over_the_lines_and_greyed_entries_of_a_menu() {
     assert_eq!(menu_step(&menu, 3, false), 0);
     assert_eq!(menu_step(&menu, -1, false), 3);
     assert_eq!(menu_step(&[entry(0, false)], -1, true), -1);
+}
+
+#[test]
+fn the_menu_of_the_worktrees_lists_their_directories_and_checks_the_current_one() {
+    let repo = TestRepo::new_with_remote();
+    repo.add_worktree("work-foo", &["-b", "integration-foo", "origin/main"]);
+    let state = repo.in_dir(State::load).unwrap();
+
+    let menu = worktrees(&state);
+
+    let read = |entry: &MenuEntry| (entry.id, entry.title.to_string(), entry.checked);
+    assert_eq!(
+        menu.iter().map(read).collect::<Vec<_>>(),
+        [
+            (0, "work".to_string(), true),
+            (1, "work-foo".to_string(), false)
+        ]
+    );
+    assert!(menu.iter().all(|entry| entry.enabled));
 }
 
 #[test]

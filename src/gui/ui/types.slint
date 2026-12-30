@@ -161,12 +161,15 @@ export struct DiffHead {
 }
 
 // A command as a menu, the inspector, the bar or the commit buttons offer
-// it; `id` names it, -1 for the line between two groups of a menu.
+// it; `id` names it, -1 for the line between two groups of a menu. Or a
+// worktree of the bar's menu, `id` its place there.
 export struct MenuEntry {
     id: int,
     title: string,
     // Whether the selection is something it takes.
     enabled: bool,
+    // Of a worktree: the one the window is on.
+    checked: bool,
 }
 
 // How the status bar says something; mirrors `core::ui::Level`.
