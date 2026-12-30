@@ -57,6 +57,8 @@ notify = "8.2"
 slint = { version = "1.19", optional = true, features = [ "renderer-skia", "raw-window-handle-06" ] }
 # The window's HWND, whose corners Windows 11 rounds.
 raw-window-handle = { version = "0.6", optional = true }
+# The system's dialog picking the folder of a repository to open.
+rfd = { version = "0.18", optional = true }
 
 [build-dependencies]
 slint-build = { version = "1.19", optional = true }
@@ -69,4 +71,4 @@ strip = true
 vendored-openssl = [ "git2/vendored-openssl" ]
 # The window and its executable, `git-loom-gui`: off by default, so that a
 # plain build needs no GUI toolchain.
-gui = [ "dep:slint", "dep:slint-build", "dep:raw-window-handle" ]
+gui = [ "dep:slint", "dep:slint-build", "dep:raw-window-handle", "dep:rfd" ]

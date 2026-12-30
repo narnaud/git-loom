@@ -29,7 +29,8 @@ integration branch and rewrites/manages them without leaving that branch.
   its menus and buttons offer, `forms.rs` what its dialogs ask, `hunks.rs`
   which hunks its picker keeps, `drag.rs` what a drag does where it is let
   go, `paused.rs` what a paused operation leaves to stage, `worktrees.rs`
-  which worktree it is on and how it goes to another, and `diff.rs` how a
+  which worktree it is on and how it goes to another, `repositories.rs` the
+  same of repositories, listed by `recent.rs`, and `diff.rs` how a
   diff reads as files, hunks and numbered lines; `window.rs` copies that
   onto the window as `model.rs` words it;
   `ui/*.slint` draws it, and alone gives anything a size or a place: Rust

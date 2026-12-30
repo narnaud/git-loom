@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use chrono::{DateTime, Local};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::core::graph::{self, FileGroup};
@@ -17,11 +18,12 @@ use crate::gui::diff::{self, Change, Diff, Hunk, LineKind as DiffLine};
 use crate::gui::drag::{Hit, Role, Zone};
 use crate::gui::forms::{self, Form, Input};
 use crate::gui::hunks::HunkPick;
+use crate::gui::repositories::{Listed, Repositories};
 use crate::gui::state::State;
 use crate::gui::ui::{
     self, ChangeRow, Chip, Choice, Dialog, DialogInput, DiffHead, DiffKind, DiffRow, DragRole,
     FileStatus, HunkFile, LocalChanges, MenuEntry, Picking, Piece, PieceKind as Kind, Remote,
-    TextKind, TextRow, Tone,
+    RepositoryRow, TextKind, TextRow, Tone,
 };
 use crate::session::action::LogEntry;
 use crate::session::diff_text::expand_tabs;
@@ -674,6 +676,36 @@ pub(crate) fn worktrees(state: &State) -> Vec<MenuEntry> {
     state.worktrees().enumerate().map(entry).collect()
 }
 
+/// The list of repositories, as it reads at `now`.
+pub(crate) fn repositories(list: &Repositories, now: DateTime<Local>) -> Vec<RepositoryRow> {
+    let row = |listed: &Listed| {
+        let (name, dir) = listed.names();
+        RepositoryRow {
+            name: name.into(),
+            dir: dir.into(),
+            when: match listed.here {
+                true => "open here".into(),
+                false => opened(listed.entry.opened, now).into(),
+            },
+            here: listed.here,
+        }
+    };
+    list.entries.iter().map(row).collect()
+}
+
+/// How many days before `now` it was at `seconds` since the epoch.
+fn opened(seconds: i64, now: DateTime<Local>) -> String {
+    let Some(then) = DateTime::from_timestamp(seconds, 0) else {
+        return String::new();
+    };
+    let then = then.with_timezone(&now.timezone());
+    match (now.date_naive() - then.date_naive()).num_days() {
+        ..=0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        days => format!("{days} days ago"),
+    }
+}
+
 pub(crate) fn tone(level: Level) -> Tone {
     match level {
         Level::Success => Tone::Success,
@@ -916,9 +948,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("F1, ?", "This help"),
             ("Ctrl-L", "Stack the panes, or put them side by side"),
             (
-                "Worktree",
-                "Go to another one, from the name starting the bar",
+                "Ctrl-O",
+                "Open another repository, as the button starting the bar",
             ),
+            ("Worktree", "Go to another one, from its name in the bar"),
             ("Log", "What each command run here said"),
             ("Trace", "What the last command ran of git"),
             ("About", "Which git-loom this is, and what it is made with"),

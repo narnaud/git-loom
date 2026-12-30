@@ -9,15 +9,6 @@ use crate::gui::state::State;
 use crate::session;
 use crate::worktree::{self, Entry};
 
-/// What, set in the environment, every git the process starts follows to
-/// one repository, working tree or index, whatever directory it runs in.
-const HOLDING: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
-
-/// The first of [`HOLDING`] that `set` finds in the environment.
-pub(super) fn holding(set: impl Fn(&str) -> bool) -> Option<&'static str> {
-    HOLDING.into_iter().find(|name| set(name))
-}
-
 /// The directory of the worktree at `index`, led by as many of its parents
 /// as tell it from the others of that name.
 fn label(entries: &[Entry], index: usize) -> String {
@@ -104,12 +95,6 @@ impl State {
         if self.held() {
             return false;
         }
-        // Git would act on the worktree left, over the files of this one.
-        if let Some(variable) = self.held_on {
-            let why = format!("{variable} holds git on this worktree: start a window in {name}");
-            self.say(Level::Warn, &why);
-            return false;
-        }
         // The directory goes last: until the other worktree opened, every
         // command still acts on the one shown.
         let opened = session::open_at(path).and_then(|opened| {
@@ -118,7 +103,7 @@ impl State {
         });
         match opened {
             Ok(opened) => {
-                self.reopen(opened);
+                self.reopen(opened, self.layout());
                 true
             }
             Err(error) => {

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::core::layout::PaneLayout;
 use crate::core::test_helpers::TestRepo;
+use crate::gui::recent::Recent;
 use crate::gui::state::tests::{select, selected, state};
 use crate::session::action::LogEntry;
 use crate::session::paused::test_support::repo_with_a_paused_drop;
@@ -92,7 +93,7 @@ fn worktrees_of_one_directory_name_are_told_apart_by_their_parents() {
         repo.add_worktree(dir, &["-b", branch, "origin/main"]);
     }
 
-    let mut state = repo.in_dir(State::load).unwrap();
+    let state = repo.in_dir(State::load).unwrap();
 
     // Git lists the linked ones in no order of ours.
     let names = listed(&state);
@@ -100,12 +101,6 @@ fn worktrees_of_one_directory_name_are_told_apart_by_their_parents() {
     let mut linked = names[1..].to_vec();
     linked.sort();
     assert_eq!(linked, ["a/work", "b/work", "other"]);
-
-    state.held_on = Some("GIT_DIR");
-    let on_b = names.iter().position(|name| name == "b/work").unwrap();
-    pick(&repo, &mut state, on_b);
-    let (_, said) = state.status();
-    assert!(said.ends_with("start a window in b/work"), "{said}");
 }
 
 #[test]
@@ -166,7 +161,7 @@ fn a_worktree_picked_shows_as_a_window_started_on_it() {
 fn the_log_the_layout_and_the_counts_of_the_window_outlive_a_switch() {
     let (repo, _foo) = with_foo_worktree();
     let mut state = repo
-        .in_dir(|| State::load_with(Some(PaneLayout::Stacked)))
+        .in_dir(|| State::load_with(Some(PaneLayout::Stacked), Recent::default()))
         .unwrap();
     state.picks_opened = 3;
     state.worker.log.push(LogEntry {
@@ -218,46 +213,6 @@ fn the_commit_message_is_there_however_the_start_directory_was_spelled() {
     pick(&repo, &mut state, 0);
 
     assert_eq!(state.draft.message, "typed on work");
-}
-
-/// Started under `GIT_DIR`, as a `!` alias of git starts it in a linked
-/// worktree, every git of the window stays on that worktree: gone to
-/// another, a command would act on the first one's HEAD and index over the
-/// files of the second.
-#[test]
-fn a_window_whose_environment_holds_git_on_its_worktree_goes_to_no_other() {
-    let (repo, _foo) = with_foo_worktree();
-    let mut state = repo.in_dir(State::load).unwrap();
-    assert_eq!(state.held_on, None);
-    state.held_on = Some("GIT_DIR");
-
-    let (went, directory) = pick(&repo, &mut state, 1);
-
-    assert!(!went);
-    assert_eq!(state.heading(), "integration");
-    assert_eq!(canonical(&directory), canonical(&repo.workdir()));
-    assert_eq!(
-        state.status(),
-        (
-            Level::Warn,
-            "GIT_DIR holds git on this worktree: start a window in work-foo".to_string()
-        )
-    );
-}
-
-#[test]
-fn the_variables_that_place_git_hold_it_and_no_other() {
-    assert_eq!(holding(|_| false), None);
-    assert_eq!(holding(|name| name == "GIT_EDITOR"), None);
-    assert_eq!(
-        holding(|name| name == "GIT_INDEX_FILE"),
-        Some("GIT_INDEX_FILE")
-    );
-    assert_eq!(
-        holding(|name| name == "GIT_WORK_TREE"),
-        Some("GIT_WORK_TREE")
-    );
-    assert_eq!(holding(|_| true), Some("GIT_DIR"));
 }
 
 #[test]

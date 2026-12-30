@@ -172,6 +172,17 @@ export struct MenuEntry {
     checked: bool,
 }
 
+// A repository of the list the window opens them from.
+export struct RepositoryRow {
+    // The name of its folder, then where that is.
+    name: string,
+    dir: string,
+    // When the window was last on it, or what stands in for that.
+    when: string,
+    // The one the window is on.
+    here: bool,
+}
+
 // How the status bar says something; mirrors `core::ui::Level`.
 export enum Tone { plain, success, warn, error }
 
