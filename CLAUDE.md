@@ -70,6 +70,13 @@ keep it terse and normative, and do not duplicate rules, docs, or examples.
 | `specs/023-mtime.md` | Working-tree mtimes kept across a rebase for files whose bytes are unchanged |
 | `specs/024-gui.md` | GUI: the `git-loom-gui` window on the integration branch |
 
+## Scope and Effort
+
+Before designing a feature, a fix or a refactor, before acting on a review
+finding, and when reviewing, apply `.claude/skills/effort-vs-gain/SKILL.md`:
+the work is in scope, its gain is worth its cost, and it has the smallest
+size that meets the need.
+
 ## Commands
 
 `cargo build`; `cargo run`; `cargo test [name]`; `cargo clippy`; `cargo fmt`;
