@@ -224,7 +224,12 @@ pub fn run(
             is_branch_at_merge_base(&repo, &branch_name, info.upstream.merge_base_oid)?;
         let head_oid = repo::head_oid(&repo)?;
         let mut graph = Weave::from_repo_with_info(&repo, &info)?;
-        if branch_is_empty {
+        // A branch that landed upstream is at the merge-base with its section
+        // still in the weave: a second one would reset it to the base.
+        if branch_is_empty
+            && !graph.has_branch_section(&branch_name)
+            && !graph.is_inner_branch(&branch_name)
+        {
             graph.add_empty_branch_section(&branch_name);
         }
         graph.move_commit(head_oid, &branch_name)?;
