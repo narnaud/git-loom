@@ -569,6 +569,43 @@ fn commit_moves_to_correct_branch_in_topology() {
     assert_eq!(test_repo.branch_commit_summary("feature-b"), "B1");
 }
 
+/// A woven branch that landed upstream sits at the merge-base like an empty
+/// one, with its section still in the weave: given a second section, it was
+/// reset to the base and the new commit was left on no branch.
+///
+///   base ── A1 (feature-a, origin/main)
+///      ╲      ╲
+///       ────── merge (HEAD on integration)
+#[test]
+fn commit_to_a_branch_landed_upstream_lands_on_it() {
+    let test_repo = TestRepo::new_with_remote();
+    let base_oid = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("feature-a", &base_oid.to_string());
+    test_repo.switch_branch("feature-a");
+    let a1 = test_repo.commit("A1", "a1.txt");
+    test_repo.switch_branch("integration");
+    test_repo.merge_no_ff("feature-a");
+    test_repo.push_branch_to_remote_main("feature-a");
+    test_repo.write_file("new.txt", "content");
+
+    let result = test_repo.in_dir(|| {
+        run(
+            Some("feature-a".to_string()),
+            Some("A2".to_string()),
+            vec!["new.txt".to_string()],
+        )
+    });
+
+    assert!(result.is_ok(), "commit failed: {:?}", result);
+    let tip = test_repo.find_commit(test_repo.get_branch_target("feature-a"));
+    assert_eq!(tip.summary().unwrap().unwrap(), "A2");
+    assert_eq!(tip.parent_id(0).unwrap(), a1);
+    let head = test_repo.head_commit();
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(1).unwrap(), tip.id());
+    assert_eq!(test_repo.read_file("new.txt"), "content");
+}
+
 /// The target is a branch stacked inside another: the commit becomes its tip
 /// and the outer branch is replayed on top of it.
 #[test]
