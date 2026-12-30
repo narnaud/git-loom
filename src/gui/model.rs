@@ -941,6 +941,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Click a file of a diff",
                 "Close it onto its header, or open it again",
             ),
+            (
+                "Full, Remote",
+                "A branch, its commits and their files in full, or what changed since the push",
+            ),
         ],
     ),
 ];

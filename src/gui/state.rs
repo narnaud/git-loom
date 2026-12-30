@@ -19,6 +19,7 @@ use crate::gui::hunks::Pick;
 use crate::gui::worktrees;
 use crate::session;
 use crate::session::action::{self, Action, LogEntry, Summary};
+use crate::session::compare::{Comparisons, DiffView, Target};
 use crate::session::diff_text::{self, diff_text};
 use crate::session::paused::PausedOp;
 use crate::session::snapshot::{Snapshot, load_snapshot};
@@ -29,14 +30,17 @@ use crate::worktree;
 
 /// What the inspector shows of one row.
 pub(crate) struct Inspected<'a> {
-    /// The key of the row, which tells the window when to build the lines of
-    /// another diff.
+    /// The key of the row and which diff of it this is, which tell the window
+    /// when to build the lines of another diff.
     pub key: &'a str,
     pub title: String,
     /// The short ID of a card's commit, which its header shows beside the
     /// hash; empty for any other piece.
     pub id: String,
     pub diff: &'a str,
+    /// Which diff of the row this is, for a row with a pushed version: the
+    /// window offers the other.
+    pub view: Option<DiffView>,
 }
 
 /// What a read of the repository follows.
@@ -103,14 +107,17 @@ pub(crate) struct State {
     pub(super) cursor: Option<String>,
     /// The rows as the pieces of the board.
     board: Board,
-    /// The diff of each row the inspector has shown, by row key: git is
+    /// Each diff the inspector has shown, by [`Inspected::key`]: git is
     /// asked once.
     pub(super) diffs: HashMap<String, String>,
+    /// Which diff the rows with a pushed version show.
+    diff_view: DiffView,
+    compare: Comparisons,
     /// How many times the repository was read: the diff of a row the
     /// inspector still shows may have changed with it.
     pub(super) reads: u64,
-    /// The files closed in the diff of one row, by its key then their paths
-    /// as the diff has them, and how many times one closed or opened.
+    /// The files closed in one diff, by its [`Inspected::key`] then their
+    /// paths as the diff has them, and how many times one closed or opened.
     closed: (String, HashSet<String>),
     closes: u64,
     /// Spaces each tab of a diff shows as.
@@ -248,6 +255,8 @@ impl State {
             cursor: None,
             board: Board::default(),
             diffs: HashMap::new(),
+            diff_view: DiffView::default(),
+            compare: Comparisons::default(),
             reads: 0,
             closed: (String::new(), HashSet::new()),
             closes: 0,
@@ -578,7 +587,8 @@ impl State {
 
     /// The row the inspector shows, its diff read from git the first time:
     /// the one the selection was last put on while it is selected, else the
-    /// first selected one.
+    /// first selected one. A row with a pushed version shows the diff
+    /// [`State::show_diff`] chose.
     pub(crate) fn inspected(&mut self) -> Option<Inspected<'_>> {
         if self.paused.is_some() {
             return self.inspected_paused();
@@ -586,25 +596,45 @@ impl State {
         let selected = |index: &usize| self.is_selected(&self.rows[*index]);
         let last_put_on = self.cursor_index().filter(selected);
         let index = last_put_on.or_else(|| (0..self.rows.len()).find(selected))?;
+        let target = Target::of(&self.snapshot, &self.rows[index]);
+        let view = target.as_ref().map(|_| self.diff_view);
+        let remote = target.filter(|_| self.diff_view == DiffView::Remote);
         let row = &self.rows[index];
-        if !self.diffs.contains_key(&row.key) {
-            let diff = diff_text(&self.snapshot, row);
-            self.diffs.insert(row.key.clone(), diff);
+        let key = match remote {
+            Some(_) => format!("remote:{}", row.key),
+            None => row.key.clone(),
+        };
+        if !self.diffs.contains_key(&key) {
+            let diff = match &remote {
+                Some(target) => self.compare.text(&self.snapshot, row, target),
+                None => diff_text(&self.snapshot, row),
+            };
+            self.diffs.insert(key.clone(), diff);
         }
         let id = match row.kind {
             RowKind::Commit { .. } => row.sid.clone(),
             _ => String::new(),
         };
+        let (key, diff) = self.diffs.get_key_value(&key)?;
         Some(Inspected {
-            key: &row.key,
+            key,
             title: self.title(row),
             id,
-            diff: &self.diffs[&row.key],
+            diff,
+            view,
         })
     }
 
-    /// Close the file at `path` in the diff of the row `key`, or open it
-    /// again. The diff of another row starts with every file open.
+    /// Show the rows with a pushed version against it, or in full again;
+    /// not under what is over the panes, where `Tab` still reaches the switch.
+    pub(crate) fn show_diff(&mut self, view: DiffView) {
+        if !self.covered() {
+            self.diff_view = view;
+        }
+    }
+
+    /// Close the file at `path` in the diff `key`, an [`Inspected::key`], or
+    /// open it again. Another diff starts with every file open.
     pub(crate) fn diff_file_toggled(&mut self, key: &str, path: &str) {
         if self.closed.0 != key {
             self.closed = (key.to_string(), HashSet::new());
@@ -615,7 +645,7 @@ impl State {
         self.closes += 1;
     }
 
-    /// The paths of the files closed in the diff of the row `key`.
+    /// The paths of the files closed in the diff `key`.
     pub(crate) fn closed_files(&self, key: &str) -> HashSet<String> {
         match self.closed.0 == key {
             true => self.closed.1.clone(),

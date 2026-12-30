@@ -16,6 +16,7 @@ use crate::gui::hunks::HunkPick;
 use crate::gui::model::{self, model_of, update_model, update_pieces};
 use crate::gui::state::{Reader, State};
 use crate::gui::ui::{AppWindow, DiffRow, Theme};
+use crate::session::compare::DiffView;
 
 /// How often what the running command sent is taken in.
 const TICK: Duration = Duration::from_millis(100);
@@ -95,7 +96,7 @@ struct Gui {
     window: slint::Weak<AppWindow>,
     state: RefCell<State>,
     /// The diff the window holds the rows of: they are built when the
-    /// inspector turns to another row, the repository is read again or a
+    /// inspector turns to another diff, the repository is read again or a
     /// file of the diff closes, not at each sync.
     shown_diff: RefCell<Option<Shown>>,
     /// How many forms the window was given: each is filled in once.
@@ -112,8 +113,8 @@ struct Gui {
     top: Cell<Top>,
 }
 
-/// The diff of the row at `key`, as read when the repository had been read
-/// `reads` times.
+/// The diff `key`, an [`Inspected::key`](crate::gui::state::Inspected), as
+/// read when the repository had been read `reads` times.
 struct Shown {
     reads: u64,
     key: String,
@@ -259,6 +260,14 @@ impl Gui {
             if let Some((key, path)) = named {
                 gui.update(|state| state.diff_file_toggled(&key, &path));
             }
+        });
+        let gui = self.clone();
+        window.on_diff_view_picked(move |remote| {
+            let view = match remote {
+                true => DiffView::Remote,
+                false => DiffView::Full,
+            };
+            gui.update(|state| state.show_diff(view));
         });
         let gui = self.clone();
         window.on_dialog_accepted(move |text, choice, dest| {
@@ -465,6 +474,9 @@ impl Gui {
         let inspected = state.inspected();
         let title = inspected.as_ref().map_or("", |shown| shown.title.as_str());
         window.set_inspector_title(title.into());
+        let view = inspected.as_ref().and_then(|shown| shown.view);
+        window.set_diff_compares(view.is_some());
+        window.set_diff_remote(view == Some(DiffView::Remote));
         let at = inspected
             .as_ref()
             .map(|shown| (reads, shown.key.to_string()));

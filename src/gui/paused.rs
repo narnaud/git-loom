@@ -126,6 +126,7 @@ impl State {
             title,
             id,
             diff,
+            view: None,
         })
     }
 }
