@@ -182,6 +182,33 @@ for target in g-on-line "$sid"; do
     assert_eq "$before" "$(repo_snapshot)" "on_line_patch_untouched"
 done
 
+describe "commit to a branch fully merged upstream is refused until the update"
+setup_repo_with_remote
+write_file "one.txt" "one"
+gl commit -b g-landed -m "Landed work" one.txt > /dev/null
+write_file "two.txt" "two"
+gl commit -b h-open -m "Open work" two.txt > /dev/null
+# A fetch alone: upstream holds g-landed's tip, the weave is not rebased on it.
+git -C "$WORK" push -q origin "g-landed:$BASE_BRANCH"
+git -C "$WORK" fetch -q
+write_file "new.txt" "after"
+sid=$(branch_sid_from_status "g-landed")
+before=$(repo_snapshot)
+for target in g-landed "$sid"; do
+    gl_capture commit -b "$target" -m "After landing" new.txt
+    assert_exit_fail "$CODE" "merged_upstream_fail"
+    assert_contains "$OUT" "'g-landed' cannot take a commit: it is fully merged upstream" "merged_upstream_msg"
+    assert_contains "$OUT" "loom update" "merged_upstream_hint"
+    assert_eq "$before" "$(repo_snapshot)" "merged_upstream_untouched"
+done
+gl_capture_json commit --agent -m "After landing" new.txt
+assert_contains "$(json_line)" '"options":["h-open"]' "merged_upstream_not_offered"
+gl update -y > /dev/null
+gl commit -b g-landed -m "After landing" new.txt > /dev/null
+assert_exit_ok $? "merged_upstream_after_update_ok"
+assert_eq "After landing" "$(git -C "$WORK" log -1 --format=%s g-landed)" "merged_upstream_after_update_on_branch"
+assert_eq "Landed work" "$(git -C "$WORK" log -1 --format=%s g-landed~1)" "merged_upstream_after_update_parent"
+
 describe "a commit that cannot go on is undone with the index as it was"
 setup_repo_with_remote
 commit_file "Part" "part.txt"
