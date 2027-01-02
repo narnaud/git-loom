@@ -202,16 +202,16 @@ fn settle(repo: &Repository, merge: &Merge, new_tree: Oid) -> Result<Oid> {
         let settled = settle_file(repo, stages, result.unwrap_or_default())?;
         match settled {
             Some(text) if result.is_none() && (text.is_empty() || deleted) => {
-                update.remove(bytes);
+                update.remove(bytes)?;
             }
             Some(text) => {
-                update.upsert(bytes, repo.blob(&text)?, mode);
+                update.upsert(bytes, repo.blob(&text)?, mode)?;
             }
             None if deleted => {
-                update.remove(bytes);
+                update.remove(bytes)?;
             }
             None => {
-                update.upsert(bytes, oid, mode);
+                update.upsert(bytes, oid, mode)?;
             }
         }
     }

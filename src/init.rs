@@ -90,7 +90,7 @@ fn fork_of_origin(
     let (parent, default_branch) = lookup(workdir, &origin_repo)?;
     let remotes = repo.remotes().ok()?;
     // `extract_gh_repo` reads `owner/repo` off an scp-style URL on any host.
-    if remotes.iter().flatten().flatten().any(|name| {
+    if remotes.iter().flatten().any(|name| {
         remote::on_github_com(repo, name)
             && remote::extract_gh_repo(repo, name).is_some_and(|r| r.eq_ignore_ascii_case(&parent))
     }) {

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use git2::{Repository, StatusOptions};
+use git2::Repository;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -1563,7 +1563,7 @@ fn classify(sources: &[Target], target: &Target) -> Result<FoldOp> {
 
 /// Collect all file paths with staged or unstaged changes.
 fn collect_changed_files(repo: &Repository) -> Result<Vec<String>> {
-    let mut opts = StatusOptions::new();
+    let mut opts = repo::status_options();
     opts.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo.statuses(Some(&mut opts))?;
     let mut paths = Vec::new();

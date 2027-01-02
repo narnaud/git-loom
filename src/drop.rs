@@ -103,14 +103,14 @@ impl FileOp {
 fn plan_file(repo: &Repository, path: &str) -> Result<FileOp> {
     let workdir = repo::require_workdir(repo, "drop")?;
     if workdir.join(path).is_dir() {
-        let mut opts = git2::StatusOptions::new();
+        let mut opts = repo::status_options();
         opts.include_untracked(false)
             .recurse_untracked_dirs(false)
             .disable_pathspec_match(true);
         // `.` matches nothing as a pathspec, so the root takes the whole
         // status.
         if path != "." {
-            opts.pathspec(path);
+            opts.pathspec(path)?;
         }
         let has_tracked = !repo.statuses(Some(&mut opts))?.is_empty();
         return Ok(if has_tracked {
@@ -219,7 +219,7 @@ fn drop_files(repo: &Repository, paths: &[String], skip_confirm: bool) -> Result
 fn drop_all(repo: &Repository, skip_confirm: bool) -> Result<()> {
     let workdir = repo::require_workdir(repo, "drop")?;
 
-    let mut opts = git2::StatusOptions::new();
+    let mut opts = repo::status_options();
     opts.include_untracked(true).recurse_untracked_dirs(false);
     let statuses = repo.statuses(Some(&mut opts))?;
 

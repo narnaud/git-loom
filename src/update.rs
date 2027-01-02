@@ -87,7 +87,7 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
         )
     })?;
     let upstream_name = upstream
-        .name()?
+        .name()
         .context("Upstream branch name is not valid UTF-8")?
         .to_string();
 
@@ -762,7 +762,7 @@ fn find_branches_merged_upstream(
     let mut merged = Vec::new();
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
-        let Some(name) = branch.name()? else {
+        let Ok(name) = branch.name() else {
             continue;
         };
         if name == current_branch {
@@ -786,7 +786,7 @@ fn find_branches_with_gone_upstream(
     let mut gone = Vec::new();
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
-        let Some(name) = branch.name()? else {
+        let Ok(name) = branch.name() else {
             continue;
         };
         if name != current_branch

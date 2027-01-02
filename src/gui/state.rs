@@ -1219,9 +1219,11 @@ impl LineCounts {
         }
         // Only these paths are read: the whole tree is not walked again.
         let mut only = git2::DiffOptions::new();
-        only.disable_pathspec_match(true);
+        // The index is left alone, as by `repo::status_options`.
+        only.disable_pathspec_match(true).update_index(false);
         for change in &tracked {
-            only.pathspec(&change.path);
+            // Refused for a NUL alone, which no path of a status has.
+            let _ = only.pathspec(&change.path);
         }
         let head = repo.as_ref().filter(|_| !tracked.is_empty());
         let head = head.and_then(|repo| Some((repo, repo.head().ok()?.peel_to_tree().ok()?)));

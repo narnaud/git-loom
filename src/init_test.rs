@@ -21,7 +21,7 @@ fn init_creates_tracking_branch_with_default_name() {
         .find_branch("integration", git2::BranchType::Local)
         .expect("integration branch should exist");
     let upstream = branch.upstream().expect("should have upstream");
-    let upstream_name = upstream.name().unwrap().unwrap();
+    let upstream_name = upstream.name().unwrap();
     assert_eq!(upstream_name, "origin/main");
 }
 
@@ -115,7 +115,7 @@ fn init_detects_upstream_from_current_branch() {
         .find_branch("my-loom", git2::BranchType::Local)
         .expect("my-loom branch should exist");
     let upstream = branch.upstream().expect("should have upstream");
-    let upstream_name = upstream.name().unwrap().unwrap();
+    let upstream_name = upstream.name().unwrap();
     assert_eq!(upstream_name, "origin/main");
 }
 
@@ -155,7 +155,7 @@ fn init_prefers_upstream_remote_on_github() {
         .find_branch("integration", BranchType::Local)
         .expect("integration branch should exist");
     let upstream = branch.upstream().expect("should have upstream");
-    let upstream_name = upstream.name().unwrap().unwrap();
+    let upstream_name = upstream.name().unwrap();
     assert_eq!(upstream_name, "upstream/main");
 }
 
@@ -180,7 +180,7 @@ fn init_no_upstream_remote_uses_origin_on_github() {
         .find_branch("integration", BranchType::Local)
         .expect("integration branch should exist");
     let upstream = branch.upstream().expect("should have upstream");
-    let upstream_name = upstream.name().unwrap().unwrap();
+    let upstream_name = upstream.name().unwrap();
     assert_eq!(upstream_name, "origin/main");
 }
 
@@ -189,13 +189,7 @@ fn worktree_head_and_upstream(path: &std::path::Path) -> (String, String) {
     let head = repo.head().unwrap();
     let name = head.shorthand().unwrap().to_string();
     let branch = repo.find_branch(&name, BranchType::Local).unwrap();
-    let upstream = branch
-        .upstream()
-        .unwrap()
-        .name()
-        .unwrap()
-        .unwrap()
-        .to_string();
+    let upstream = branch.upstream().unwrap().name().unwrap().to_string();
     (name, upstream)
 }
 
