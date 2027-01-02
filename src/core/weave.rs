@@ -1149,7 +1149,11 @@ impl Weave {
 
         match (sec_a, sec_b, int_a, int_b) {
             (Some((si_a, pi_a)), Some((si_b, pi_b)), _, _) if si_a == si_b => {
-                self.branch_sections[si_a].commits.swap(pi_a, pi_b);
+                let commits = &mut self.branch_sections[si_a].commits;
+                commits.swap(pi_a, pi_b);
+                // An inner branch keeps its place, not its commit.
+                let refs = std::mem::take(&mut commits[pi_a].update_refs);
+                commits[pi_a].update_refs = std::mem::replace(&mut commits[pi_b].update_refs, refs);
                 Ok(())
             }
             (Some(_), Some(_), _, _) => {

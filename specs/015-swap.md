@@ -19,6 +19,7 @@ the same sequence: either the same branch section or the direct integration
 line. Loom exchanges their positions in the rebase todo, replays descendants,
 and updates affected branch refs. Other commits retain their relative order;
 commit content and messages are preserved; unrelated branches are unaffected.
+An inner branch ref keeps its position, not its commit.
 
 Successful immediate completion prints:
 
