@@ -9,6 +9,7 @@ use git2::Repository;
 
 use crate::core::agent_mode;
 use crate::core::changeid;
+use crate::core::foreign;
 use crate::core::gerrit;
 use crate::core::graph;
 use crate::core::hidden;
@@ -415,6 +416,7 @@ pub fn run(
         Some(b) => repo::resolve_woven_branch(&repo, &info, &b)?,
         None => pick_branch(&info, &hide_pattern)?,
     };
+    foreign::refuse_branch(&repo, &branch_name)?;
     refuse_hidden(&info, &branch_name, &hide_pattern)?;
     // Hidden branches leave the graph here, as they do in `loom status`. A
     // visible branch stacked above one goes with it: its parent link is gone,

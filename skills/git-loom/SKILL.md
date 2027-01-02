@@ -78,7 +78,8 @@ The `graph` fields:
 - `branches[]` — branch groups, top of stack first. `names[]` holds the
   co-located branches sharing one tip, each with `id`, `name` and `remote`
   (`synced` / `different` / `gone` / `null` when never pushed; on Gerrit,
-  `gone` means the change was merged or abandoned).
+  `gone` means the change was merged or abandoned). `foreign: true` marks
+  someone else's branch, which loom refuses to rewrite or push.
 - `stacked_on` — the branch directly below in the stack, or `null`. A stacked
   push includes it. Each group's `commits[]` already excludes what the branch
   below owns. `stacked_on_hidden: true` means the branch below is hidden:
@@ -111,6 +112,7 @@ The `graph` fields:
 | Create branch | Usually commit with `-b <new-name>`; empty branch: `git loom branch <name>`. `--on <branch>` starts it empty on that branch's tip, so its first commit stacks on it. `--on <commit>`: a commit inside a branch splits that branch into two stacked layers, the new one owning that commit and those below; a loose commit moves the loose commits up to it into the new branch. |
 | Merge/unmerge | `git loom merge <branch>` / `git loom unmerge <branch>`; `git loom merge --pr <number>` weaves a GitHub pull request, GitLab merge request or Gerrit change. A branch woven into another worktree's integration branch is refused: unmerge it there first. A branch built on a woven one is refused too, since one merge weaves a stack: unmerge the branches below (top one first), then merge the top one. If it starts below the tip of the branch underneath, it needs a raw `git rebase` onto that tip first, then a switch back to the integration branch: ask the user before running it. |
 | Pull-rebase | `git loom update -y`. `git loom update <branch>` first replaces a woven branch's commits with its remote branch's (another machine's or a teammate's push), whatever the local branch had; the report names the old tip. |
+| Someone else's branch | `git loom merge --foreign <branch>`: without it loom rebases its commits. Nothing can be stacked on it. For its new version: `git loom unmerge <branch>`, `git branch -f <branch> origin/<branch>`, merge it again. |
 | Push / PR | `git loom push <branch> [--title "<title>"] [--draft]` pushes and opens or updates its PR (see Pull requests); `--no-pr` skips PR/review creation. |
 | Diff/show | `git loom diff` / `git loom show`; short IDs work; Git options follow `--`. |
 | Changes since the push | `git loom diff --remote <branch-or-commit>`: local against what is pushed, without what a rebase brought in. |

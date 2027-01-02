@@ -222,6 +222,7 @@ _git-loom() {
                 '-a:Also show remote branches'
                 '--all:Also show remote branches'
                 '--pr:Merge a pull request'
+                '--foreign:Never rewrite or push the branch'
             ) ;;
         worktree)
             if [[ -z $nested ]]; then

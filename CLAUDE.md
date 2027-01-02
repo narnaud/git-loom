@@ -70,6 +70,7 @@ keep it terse and normative, and do not duplicate rules, docs, or examples.
 | `specs/022-worktree.md` | Worktrees, each holding its own integration branch |
 | `specs/023-mtime.md` | Working-tree mtimes kept across a rebase for files whose bytes are unchanged |
 | `specs/024-gui.md` | GUI: the `git-loom-gui` window on the integration branch |
+| `specs/025-foreign.md` | Foreign branches: someone else's, woven in and never rewritten or pushed |
 
 ## Scope and Effort
 

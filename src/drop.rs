@@ -3,6 +3,7 @@ use git2::Repository;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::core::foreign;
 use crate::core::msg;
 use crate::core::repo::{self, Target, TargetKind};
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
@@ -39,7 +40,7 @@ pub fn run(targets: Vec<String>, skip_confirm: bool) -> Result<()> {
     let resolved = targets
         .iter()
         .map(|target| {
-            repo::resolve_arg(
+            foreign::resolve_own_arg(
                 &repo,
                 target,
                 &[

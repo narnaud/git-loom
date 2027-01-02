@@ -366,6 +366,10 @@ enum Command {
         /// (Gerrit), fetched into a local `pr/<NUMBER>`
         #[arg(long, value_name = "NUMBER", conflicts_with_all = ["all", "branch"])]
         pr: Option<u64>,
+
+        /// The branch is someone else's: never rewrite or push it
+        #[arg(long, conflicts_with = "pr")]
+        foreign: bool,
     },
 
     /// Remove a branch from the integration branch (keeps the branch ref)
@@ -671,6 +675,12 @@ pub fn run() -> ! {
         Some(Command::Merge {
             pr: Some(number), ..
         }) => merge::run_pull_request(number),
+        Some(Command::Merge {
+            branch,
+            all,
+            foreign: true,
+            ..
+        }) => merge::run_foreign(branch, all),
         Some(Command::Merge { branch, all, .. }) => merge::run(branch, all),
         Some(Command::Unmerge { branch }) => unmerge::run(branch),
         Some(Command::Reword {

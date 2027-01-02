@@ -124,6 +124,8 @@ pub struct RenderOpts {
     pub theme: Theme,
     /// CWD prefix relative to repo root (empty string if at root).
     pub cwd_prefix: String,
+    /// Names of the foreign branches, marked as such (Spec 025).
+    pub foreign: Vec<String>,
 }
 
 /// A logical section in the rendered status output. Sections are built from
@@ -157,6 +159,7 @@ pub fn default_render_opts(theme: Theme, cwd_prefix: String) -> RenderOpts {
         terminal_width: crate::core::msg::human_stream_width(),
         theme,
         cwd_prefix,
+        foreign: Vec::new(),
     }
 }
 
@@ -577,8 +580,7 @@ pub(crate) fn render_sections(
                     next_stacked,
                     idx < last_idx,
                     ids,
-                    &opts.theme,
-                    &opts.cwd_prefix,
+                    opts,
                 );
             }
             Section::Loose(commits) => {
@@ -778,9 +780,9 @@ fn render_branch(
     next_stacked: bool,
     more_sections: bool,
     ids: &IdAllocator,
-    theme: &Theme,
-    cwd_prefix: &str,
+    opts: &RenderOpts,
 ) {
+    let theme = &opts.theme;
     for (i, (name, remote)) in names.iter().enumerate() {
         let branch_id = ids.get_branch(name);
         let connector = if i == 0 && !prev_stacked {
@@ -794,15 +796,21 @@ fn render_branch(
             Some(RemoteStatus::Gone) => format!(" {}", "✗".color(theme.remote_gone)),
             None => String::new(),
         };
+        let foreign = if opts.foreign.contains(name) {
+            format!(" {}", "foreign".color(theme.label))
+        } else {
+            String::new()
+        };
         writeln!(
             out,
-            "{} {} {}{}{}{}",
+            "{} {} {}{}{}{}{}",
             connector.color(theme.graph),
             branch_id.color(theme.shortid).underline(),
             "[".color(theme.dim),
             name.color(theme.branch).bold(),
             "]".color(theme.dim),
             remote_indicator,
+            foreign,
         )
         .unwrap();
     }
@@ -830,7 +838,7 @@ fn render_branch(
                 file_sid.color(theme.shortid).underline(),
                 file.index.to_string().color(theme.staged),
                 file.worktree.to_string().color(theme.unstaged),
-                display_path(&file.path, cwd_prefix)
+                display_path(&file.path, &opts.cwd_prefix)
             )
             .unwrap();
         }

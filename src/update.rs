@@ -9,6 +9,7 @@ use crate::core::remote;
 use crate::core::repo;
 
 use crate::core::agent_mode;
+use crate::core::foreign;
 use crate::core::gerrit;
 use crate::core::msg;
 use crate::core::transaction::{self, LoomState, Resumable, Rollback};
@@ -223,6 +224,10 @@ pub fn run(branch: Option<String>, skip_confirm: bool) -> Result<()> {
             if let Some(target) = &target {
                 bail!("Cannot update `{}`: {cause}", target.name);
             }
+            // It would replay a foreign branch's commits (Spec 025).
+            if !foreign::woven(&repo, &repo::gather_commit_graph(&repo)?)?.is_empty() {
+                bail!("Cannot update with a foreign branch woven: {e}");
+            }
             msg::warn(&format!(
                 "{cause}\nUpdating with git's own rebase instead: branches already \
                  merged upstream are not offered for removal"
@@ -425,13 +430,24 @@ fn post_update(workdir: &Path, repo: &git2::Repository, ctx: &UpdateContext) -> 
 
     // Propose removing local branches that are fully merged upstream or
     // whose remote tracking branch was pruned
-    let gone = find_branches_with_gone_upstream(repo, &ctx.branch_name)?;
+    let mut gone = find_branches_with_gone_upstream(repo, &ctx.branch_name)?;
+    // Deleting a foreign branch drops its mark, and its merge may still be there.
+    let marks = foreign::marks(repo)?;
+    gone.retain(|name| marks.iter().all(|f| f.name != *name));
+    // Nor a marked one while upstream lacks its pin, wherever its ref is.
+    let upstream = repo.revparse_single(&ctx.upstream_name)?.id();
+    let pin_kept = |name: &str| {
+        marks
+            .iter()
+            .any(|f| f.name == name && !repo::contains(repo, upstream, f.pin).unwrap_or(false))
+    };
     // The merged list predates the rebase; a branch may be gone by now
     // (deleted by hand during a conflict pause)
     let merged: Vec<String> = ctx
         .merged_branches
         .iter()
-        .filter(|name| !gone.contains(name) && repo.find_branch(name, BranchType::Local).is_ok())
+        .filter(|name| !gone.contains(name) && !pin_kept(name))
+        .filter(|name| repo.find_branch(name, BranchType::Local).is_ok())
         .cloned()
         .collect();
     // The tip each had when listed: the question may stay open for a while.
@@ -575,7 +591,7 @@ fn commit_blurb(repo: &Repository, spec: &str, was: Option<&str>) -> String {
 /// `arg`, a branch name or short ID, with its remote branch: refused without
 /// an upstream, or with a local one (remote `.`), which no fetch updates.
 fn resolve_target(repo: &Repository, arg: &str) -> Result<Target> {
-    let name = repo::resolve_arg(repo, arg, &[repo::TargetKind::Branch])?.expect_branch()?;
+    let name = foreign::resolve_own_arg(repo, arg, &[repo::TargetKind::Branch])?.expect_branch()?;
     let refname = format!("refs/heads/{name}");
     let text = |buf: Result<git2::Buf, git2::Error>| {
         buf.ok()
@@ -632,6 +648,15 @@ fn take_remote_version(
         }
         Err(e) => return Err(e.into()),
     };
+    let info = repo::gather_commit_graph(repo)?;
+    if let Some((foreign, _)) = foreign::below(repo, &info, remote_tip)? {
+        bail!(
+            "Cannot update `{name}`: `{}` is built on foreign branch `{1}`\n\
+             Unmerge `{1}` first",
+            target.remote,
+            foreign.name
+        );
+    }
     if graph.is_inner_branch(name) {
         let why = match graph.inner_branch_keeper(name) {
             Some(keeper) => format!("branch `{keeper}` is stacked on it"),

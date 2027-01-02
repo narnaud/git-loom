@@ -9,6 +9,7 @@ fn default_opts() -> RenderOpts {
         terminal_width: None,
         theme: Theme::dark(),
         cwd_prefix: String::new(),
+        foreign: vec![],
     }
 }
 
@@ -28,6 +29,7 @@ fn render_plain_with_width(info: RepoInfo, width: u16) -> String {
         terminal_width: Some(width),
         theme: Theme::dark(),
         cwd_prefix: String::new(),
+        foreign: vec![],
     };
     let ids = crate::core::shortid::IdAllocator::new(info.collect_entities());
     strip_ansi(&graph::render_sections(

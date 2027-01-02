@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use crate::core::diff;
+use crate::core::foreign;
 use crate::core::graph;
 use crate::core::hunk_select::{self, HunkArgs, Picker};
 use crate::core::hunks::FileEntry;
@@ -135,7 +136,7 @@ pub fn run(
     let resolved_sources: Vec<Target> = source_args
         .iter()
         .map(|s| {
-            repo::resolve_arg(
+            foreign::resolve_own_arg(
                 &repo,
                 s,
                 &[
@@ -147,7 +148,7 @@ pub fn run(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let resolved_target = repo::resolve_arg(
+    let resolved_target = foreign::resolve_own_arg(
         &repo,
         target_arg,
         &[
@@ -1004,6 +1005,9 @@ fn run_patch_fold_commit_to_commit(
     if !repo.graph_descendant_of(source_oid, target_oid)? {
         bail!("Source commit must be newer than target commit");
     }
+    // Before the picker: its rebase finds an unreachable target only after
+    // changes were set aside, which then do not go back.
+    Weave::from_repo(repo)?.require_commit(target_oid)?;
     // Before the picker: the snapshot below refuses it anyway, but not
     // before the hunks were picked for nothing.
     git::refuse_staged_deletions_on_disk(workdir)?;
