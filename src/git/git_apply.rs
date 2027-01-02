@@ -287,11 +287,11 @@ fn run_apply(
 /// non-zero. Left in the real one those read as `UU` with no merge in progress
 /// and — the apply being `--cached` — no markers in the files to resolve.
 ///
-/// An unmerged index is left alone: those stages are a merge the user has to
-/// finish, and writing over them would bury it. After a rebase they come from
-/// an autostash replay that conflicted, and git keeps that stash behind them;
-/// the guard's exits reach this having stashed nothing, so the parked patch is
-/// the staged side either way.
+/// Apart from [`restage_new_files`], an unmerged index is left alone: its
+/// stages are a merge the user has to finish, and writing over them would bury
+/// it. After a rebase they come from an autostash replay that conflicted, and
+/// git keeps that stash behind them; the guard's exits reach this having
+/// stashed nothing, so the parked patch is the staged side either way.
 ///
 /// Best-effort otherwise, and it must never fail its caller: the rebase
 /// callers run it once their own rewrite has landed, one of which deletes the
@@ -332,8 +332,8 @@ pub fn restore_staged_after_rebase(workdir: &Path, patch: &str) {
         }
         // The rehearsal kept the conflict out of the real index, which leaves
         // the patch the only copy of the staged side: a clean autostash replay
-        // put the *worktree* side back and then dropped the stash. It is all or
-        // nothing — one hunk that will not land parks the whole patch.
+        // put the *worktree* side back and then dropped the stash. `rest` is
+        // all or nothing — one hunk that will not land parks all of it.
         Ok(Err(e)) => {
             // Several callers restore before deleting their state file, so a
             // failed delete can bring them back here, and a re-apply is not
@@ -381,8 +381,15 @@ pub fn restore_staged_after_rebase(workdir: &Path, patch: &str) {
 ///
 /// Data safety: only an entry HEAD lacks and the working tree still matches is
 /// replaced, so the version that leaves the index is on disk.
+///
+/// `--ignore-submodules=dirty`: checking a submodule for dirt spawns a status
+/// in it, and the index holds only its commit.
 fn restage_new_files(workdir: &Path, patch: &str) -> Result<String> {
     let sections = split_patch(patch);
+    // Most patches create no file, and the status walks the whole tree.
+    if !sections.values().any(|s| new_file_entry(s).is_some()) {
+        return Ok(patch.to_string());
+    }
     let status = super::run_git_stdout(
         workdir,
         &[
@@ -391,6 +398,7 @@ fn restage_new_files(workdir: &Path, patch: &str) -> Result<String> {
             "-z",
             "--no-renames",
             "--untracked-files=no",
+            "--ignore-submodules=dirty",
         ],
     )?;
     let mut rest = patch.to_string();

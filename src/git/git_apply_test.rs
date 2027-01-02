@@ -348,6 +348,26 @@ fn restore_staged_after_rebase_keeps_a_new_file_the_worktree_lacks() {
     assert_eq!(std::fs::read_to_string(parked).unwrap(), patch);
 }
 
+/// `update-index --cacheinfo` takes an id it never looks up: over a pruned blob
+/// the index would name no object, with nothing parked.
+#[test]
+fn restore_staged_after_rebase_keeps_a_new_file_whose_staged_blob_is_gone() {
+    let (t, patch) = repo_with_new_file_edited_after_staging(BASE);
+    let workdir = t.workdir();
+    git::run_git(&workdir, &["prune", "--expire=now"]).unwrap();
+
+    git::restore_staged_after_rebase(&workdir, &patch);
+
+    assert_eq!(
+        git::run_git_stdout(&workdir, &["show", ":n.txt"]).unwrap(),
+        "v2\n"
+    );
+    let parked = git::git_path(&workdir, "loom")
+        .unwrap()
+        .join("unrestored-staged-0.patch");
+    assert_eq!(std::fs::read_to_string(parked).unwrap(), patch);
+}
+
 /// A held `index.lock` makes git fail; the caller still hears nothing.
 #[test]
 fn restore_staged_after_rebase_never_fails_the_caller() {

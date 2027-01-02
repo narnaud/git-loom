@@ -101,9 +101,10 @@ Every weave rebase runs with `--autostash`, whose replay reaches the working
 tree only: a staged *modification* comes back unstaged, on a rebase that
 completed as much as on one that was aborted. Every caller MUST therefore put
 the index back on both paths (Spec 014). The non-resumable
-`run_rebase_or_abort` does it for its own callers; a pre-flight refusal, an
-abort that left the rebase on disk, and an index left unmerged by a replay git
-could not finish are the exceptions — that index was never loom's to touch.
+`run_rebase_or_abort` does it for its own callers; a pre-flight refusal and an
+abort that left the rebase on disk are the exceptions — that index was never
+loom's to touch. Nor is an index left unmerged by a replay git could not
+finish, but for its staged new files (Spec 014).
 
 A staged deletion whose path is still on disk (`git rm --cached`) is refused
 in pre-flight: git's autostash refuses to reset over the file and leaves
