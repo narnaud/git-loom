@@ -1,5 +1,58 @@
 # Changelog
 
+## [1.5.0](https://github.com/narnaud/git-loom/compare/v1.4.0...v1.5.0) (2027-01-02)
+
+
+### Features ✨
+
+* **diff:** compare a branch with what is pushed of it ([58de27c](https://github.com/narnaud/git-loom/commit/58de27cc1e3b59fdb409771e2f0fe8f006205a7c))
+* **diff:** compare with the last patch set on Gerrit ([1dd1925](https://github.com/narnaud/git-loom/commit/1dd1925d6a2b96c3ed9942582b4c9d76d88ebe61)), refs [#591](https://github.com/narnaud/git-loom/issues/591)
+* **gui:** go to another worktree from the bar ([1ee6b7b](https://github.com/narnaud/git-loom/commit/1ee6b7be30d19a29cb6a776c834ced62de2395be))
+* **gui:** open another repository, from a start page or the bar ([8a61e7f](https://github.com/narnaud/git-loom/commit/8a61e7f5d4cbf9e10641eae6208ded307ccc9795))
+* **gui:** switch the inspector between the full and the remote diff ([1c7748f](https://github.com/narnaud/git-loom/commit/1c7748f630568c02558997e6b5cbdfeabec290ae))
+* **merge:** merge a GitHub pull request with --pr ([9bf3602](https://github.com/narnaud/git-loom/commit/9bf36022c5cfb8e7c154f5c6d3220a34f54d476a))
+* **merge:** merge GitLab merge requests and Gerrit changes with --pr ([989319e](https://github.com/narnaud/git-loom/commit/989319e32ed28f6cb0c05d4ad70eda6a20e7623d))
+* **tui:** drag the pane border to resize ([66d1bb4](https://github.com/narnaud/git-loom/commit/66d1bb45f8bfc4a7649ae1ff5a927dc7f07f4d8c))
+* **tui:** mark the pane border with a grip ([f71aa99](https://github.com/narnaud/git-loom/commit/f71aa9921a459be7913dc1215bef1bb399fa8ba4))
+* **tui:** scroll the diff sideways with the wheel ([99a672a](https://github.com/narnaud/git-loom/commit/99a672a7a290754c09f9711c1fd42440bfac5638))
+* **tui:** show what changed since the push in the diff pane ([486069f](https://github.com/narnaud/git-loom/commit/486069f7610be09301d26cde84c9b01f70db5f07))
+
+
+### Bug Fixes 🐞
+
+* **abort:** do not claim a restore when git already ended the operation ([3a2d030](https://github.com/narnaud/git-loom/commit/3a2d0306371b9cd79bec7ac4c262000a683dcf8b))
+* **commit:** explain a refused branch without weave terms ([fb5a250](https://github.com/narnaud/git-loom/commit/fb5a250bc3209fb3540c7084782e70ca4c66d02f))
+* **commit:** keep a commit made to a branch that landed upstream ([312cdaf](https://github.com/narnaud/git-loom/commit/312cdaf50dac2cfbb5014289199ed94c46e98092))
+* **commit:** refuse a branch that cannot take the commit ([5c6f7d8](https://github.com/narnaud/git-loom/commit/5c6f7d8ec5ba01ab3a0b11e44fb855d2dbcda2d5))
+* **deps:** bump openssl-sys to 0.9.118 to build with OpenSSL 4 ([2b25804](https://github.com/narnaud/git-loom/commit/2b2580402d2023f9b80a7ccc377c742fbecddefb))
+* **merge:** refuse a branch built on a woven one ([9cf0919](https://github.com/narnaud/git-loom/commit/9cf091923fe6f4ea77160650e2bc8ffe69d32e79))
+* **push:** leave out a branch that sits on the base ([2bfd230](https://github.com/narnaud/git-loom/commit/2bfd23074d25adb1ea443b24fbef1cb4d46ca942))
+* **push:** send GitLab no push options for an unchanged branch ([9a0029b](https://github.com/narnaud/git-loom/commit/9a0029b46c45b9d417e9b3f2c0ec9cd692d88642))
+* **swap:** keep both commits in the lower branch of a stack ([de5af0f](https://github.com/narnaud/git-loom/commit/de5af0fd34f6b795f9ac844b1ce978a92ccdff89))
+* **tui:** keep a diff wheel scroll to one axis ([2256872](https://github.com/narnaud/git-loom/commit/2256872cfbca0fb10a3c9870e4076409ea2b71cf))
+* **update:** keep the staged version of a new file edited since ([05a75cb](https://github.com/narnaud/git-loom/commit/05a75cb2fa78e22562023acc8eb506fa3413925f))
+* **update:** skip a merged or gone branch that moved since it was listed ([aeb0030](https://github.com/narnaud/git-loom/commit/aeb0030673338ac5fb4b547dea519157608faf44))
+* **worktree:** count a branch another worktree's rebase updates as checked out ([a6a60b8](https://github.com/narnaud/git-loom/commit/a6a60b88ef6f28d3be43c39dc0eadd340bece8af))
+* **worktree:** drop a worktree holding submodules ([1f5de85](https://github.com/narnaud/git-loom/commit/1f5de858030ced2a7d8938c04a2930049e252de6))
+
+
+### Performance Improvements ⚡
+
+* **staging:** ask git for the status only when a patch creates a file ([32d26b4](https://github.com/narnaud/git-loom/commit/32d26b473681fa2b3dad4d494f461160af49e071))
+
+
+### Changes
+
+* **tui:** clamp the split in one place ([9fd2fde](https://github.com/narnaud/git-loom/commit/9fd2fdeda67838f0178591ecf33c7e25162353e8))
+
+
+### Other
+
+* **claude:** add an effort-vs-gain skill, applied by code-reviewer ([1ce218d](https://github.com/narnaud/git-loom/commit/1ce218da75a115ff38d58cffcb80489b9da95901))
+* **claude:** Add notes about documenting raw git usage ([32acab7](https://github.com/narnaud/git-loom/commit/32acab7c84a4cca1a5ff3e1b73d9917ac3a7ca1f))
+* **deps:** bump chrono from 0.4.45 to 0.4.46 ([53f841e](https://github.com/narnaud/git-loom/commit/53f841e6368c018fa7d66ceefa10f4a3a98a15e7))
+* **deps:** bump serde from 1.0.229 to 1.0.230 ([77125b5](https://github.com/narnaud/git-loom/commit/77125b554c75a1c6ddbef513e77cb36665319052))
+
 ## [1.4.0](https://github.com/narnaud/git-loom/compare/v1.3.0...v1.4.0) (2026-12-13)
 
 
