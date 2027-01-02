@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Result, bail};
-use git2::{BranchType, Repository, StatusOptions};
+use git2::{BranchType, Repository};
 
 use crate::core::msg;
 use crate::core::repo;
@@ -34,7 +34,7 @@ pub fn run(branch: Option<String>) -> Result<()> {
 
 /// Fail if the working tree has staged or unstaged changes to tracked files.
 fn check_clean(repo: &Repository) -> Result<()> {
-    let mut opts = StatusOptions::new();
+    let mut opts = repo::status_options();
     opts.include_untracked(false);
     let statuses = repo.statuses(Some(&mut opts))?;
     if !statuses.is_empty() {
@@ -85,7 +85,7 @@ fn pick_branch(repo: &Repository) -> Result<(String, bool)> {
     // Local branches, skip the current branch; collect all names for deduplication
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
-        if let Some(name) = branch.name()? {
+        if let Ok(name) = branch.name() {
             local_names.insert(name.to_string());
             if Some(name) != current.as_deref() {
                 items.push((name.to_string(), false));
@@ -96,7 +96,7 @@ fn pick_branch(repo: &Repository) -> Result<(String, bool)> {
     // Remote-only branches (no local counterpart, skip /HEAD pointers)
     for branch_result in repo.branches(Some(BranchType::Remote))? {
         let (branch, _) = branch_result?;
-        if let Some(name) = branch.name()? {
+        if let Ok(name) = branch.name() {
             if name.ends_with("/HEAD") {
                 continue;
             }

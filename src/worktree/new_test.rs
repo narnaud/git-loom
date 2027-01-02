@@ -8,13 +8,7 @@ fn head_and_upstream(path: &Path) -> (String, String) {
     let repo = Repository::open(path).unwrap();
     let name = repo.head().unwrap().shorthand().unwrap().to_string();
     let branch = repo.find_branch(&name, BranchType::Local).unwrap();
-    let upstream = branch
-        .upstream()
-        .unwrap()
-        .name()
-        .unwrap()
-        .unwrap()
-        .to_string();
+    let upstream = branch.upstream().unwrap().name().unwrap().to_string();
     (name, upstream)
 }
 

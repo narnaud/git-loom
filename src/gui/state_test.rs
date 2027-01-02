@@ -466,6 +466,29 @@ fn a_local_change_counts_the_lines_it_adds_and_removes() {
     );
 }
 
+/// Auto-reload takes a rewrite of the index for a change (Spec 020).
+#[test]
+fn counting_a_staged_change_leaves_a_stale_index_alone() {
+    let repo = TestRepo::new_with_remote();
+    repo.write_file("a.txt", "one\n");
+    repo.stage_files(&["a.txt"]);
+    repo.commit_staged("One file");
+    repo.write_file("a.txt", "one\ntwo\n");
+    repo.stage_files(&["a.txt"]);
+    let index = repo.repo.path().join("index");
+    let modified = |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+    let written = modified(&index);
+    let touched = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let path = repo.workdir().join("a.txt");
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(touched).unwrap();
+
+    let state = repo.in_dir(State::load).unwrap();
+
+    assert_eq!(state.lines_changed("a.txt"), (1, 0));
+    assert_eq!(modified(&index), written);
+}
+
 /// Every read of the repository counted every change again, where the
 /// window draws: a hundred changed files held each reload a tenth of a
 /// second longer.

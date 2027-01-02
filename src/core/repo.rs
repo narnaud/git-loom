@@ -77,7 +77,7 @@ pub fn snapshot_branch_refs(repo: &Repository) -> Result<HashMap<String, git2::O
     let mut refs = HashMap::new();
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
-        if let Some(name) = branch.name()?
+        if let Ok(name) = branch.name()
             && let Some(oid) = branch.get().target()
         {
             refs.insert(name.to_string(), oid);
@@ -281,7 +281,7 @@ pub fn detect_upstream(repo: &Repository, main_branch: Option<&str>) -> Result<S
         && let Ok(branch_name) = head.shorthand()
         && let Ok(local_branch) = repo.find_branch(branch_name, BranchType::Local)
         && let Ok(upstream) = local_branch.upstream()
-        && let Ok(Some(upstream_name)) = upstream.name()
+        && let Ok(upstream_name) = upstream.name()
     {
         return Ok(upstream_name.to_string());
     }
@@ -315,7 +315,7 @@ pub fn detect_upstream(repo: &Repository, main_branch: Option<&str>) -> Result<S
 pub fn branch_upstream(repo: &Repository, branch: &str) -> Option<String> {
     let local = repo.find_branch(branch, BranchType::Local).ok()?;
     let upstream = local.upstream().ok()?;
-    upstream.name().ok().flatten().map(str::to_string)
+    upstream.name().ok().map(str::to_string)
 }
 
 /// On GitHub repositories with an "upstream" remote, find its default branch.
@@ -325,7 +325,7 @@ pub fn branch_upstream(repo: &Repository, branch: &str) -> Option<String> {
 fn try_github_upstream(repo: &Repository) -> Option<String> {
     // Check if any remote URL points to GitHub
     let remotes = repo.remotes().ok()?;
-    let is_github = remotes.iter().flatten().flatten().any(|name| {
+    let is_github = remotes.iter().flatten().any(|name| {
         repo.find_remote(name)
             .ok()
             .and_then(|r| r.url().ok().map(|u| u.contains("github.com")))
@@ -368,7 +368,7 @@ fn gather_remote_candidates(repo: &Repository) -> Result<Vec<String>> {
 
     let remotes = repo.remotes()?;
     for remote_name in remotes.iter() {
-        let Ok(Some(remote_name)) = remote_name else {
+        let Ok(remote_name) = remote_name else {
             continue;
         };
 
@@ -581,7 +581,7 @@ fn try_resolve_file(repo: &Repository, arg: &str) -> Result<Option<Target>> {
 fn try_resolve_branch(repo: &Repository, arg: &str) -> Result<Option<Target>> {
     if let Ok(branch) = repo.find_branch(arg, BranchType::Local) {
         let name = branch
-            .name()?
+            .name()
             .context("Branch name is not valid UTF-8")?
             .to_string();
         return Ok(Some(Target::Branch(name)));
@@ -1097,7 +1097,7 @@ fn gather(repo: &Repository, opts: GatherOpts) -> Result<RepoInfo> {
     })?;
 
     let upstream_name = upstream
-        .name()?
+        .name()
         .context("Upstream branch name is not valid UTF-8")?
         .to_string();
     let head_refname = head.name().context("HEAD ref name is not valid UTF-8")?;
@@ -1170,9 +1170,17 @@ fn gather(repo: &Repository, opts: GatherOpts) -> Result<RepoInfo> {
     })
 }
 
-pub fn path_has_changes(repo: &Repository, path: &str) -> Result<bool> {
+/// Options of a status that leaves the index alone: libgit2 would write the
+/// stat data it refreshed, which auto-reload takes for a change (Spec 020).
+pub(crate) fn status_options() -> StatusOptions {
     let mut opts = StatusOptions::new();
-    opts.pathspec(path)
+    opts.update_index(false);
+    opts
+}
+
+pub fn path_has_changes(repo: &Repository, path: &str) -> Result<bool> {
+    let mut opts = status_options();
+    opts.pathspec(path)?
         .include_untracked(true)
         .recurse_untracked_dirs(true);
 
@@ -1181,7 +1189,7 @@ pub fn path_has_changes(repo: &Repository, path: &str) -> Result<bool> {
 }
 
 pub fn get_staged_files(repo: &Repository) -> Result<Vec<String>> {
-    let mut opts = StatusOptions::new();
+    let mut opts = status_options();
     opts.include_untracked(false);
     let statuses = repo.statuses(Some(&mut opts))?;
     let mut paths = Vec::new();
@@ -1383,7 +1391,7 @@ fn find_branches_in_range(
     let mut branches = Vec::new();
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
-        let Some(name) = branch.name()? else {
+        let Ok(name) = branch.name() else {
             // Skip branches with non-UTF-8 names
             continue;
         };
@@ -1393,7 +1401,7 @@ fn find_branches_in_range(
         }
         // Skip branches that track the same upstream (e.g. main tracking origin/main)
         if let Ok(up) = branch.upstream()
-            && let Ok(Some(up_name)) = up.name()
+            && let Ok(up_name) = up.name()
             && up_name == upstream_name
         {
             continue;
@@ -1428,7 +1436,7 @@ fn detect_remote_status(
     tip_oid: git2::Oid,
 ) -> Option<RemoteStatus> {
     let Some(upstream) = resolve_upstream(repo, branch) else {
-        let name = branch.name().ok()??;
+        let name = branch.name().ok()?;
         // A Gerrit review push sets no upstream (Spec 001).
         let revision = repo.config().ok()?.get_string(&gerrit::key(name)).ok()?;
         return Some(if revision == gerrit::CLOSED {
@@ -1516,7 +1524,7 @@ pub(crate) fn get_working_changes_recurse(repo: &Repository) -> Result<Vec<FileC
 }
 
 fn get_working_changes_opts(repo: &Repository, recurse_untracked: bool) -> Result<Vec<FileChange>> {
-    let mut opts = StatusOptions::new();
+    let mut opts = status_options();
     opts.include_untracked(true)
         .recurse_untracked_dirs(recurse_untracked);
 

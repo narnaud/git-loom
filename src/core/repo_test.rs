@@ -1327,3 +1327,24 @@ fn describe_commit_keeps_the_hash_form_for_a_letter_shaped_hash_id() {
         format!("`{}`", &oid.to_string()[..7])
     );
 }
+
+/// Auto-reload takes a rewrite of the index for a change (Spec 020).
+#[test]
+fn a_status_leaves_a_stale_index_alone() {
+    let test_repo = TestRepo::new();
+    test_repo.write_file("f.txt", "a\n");
+    test_repo.stage_files(&["f.txt"]);
+    test_repo.commit_staged("f");
+    let index = test_repo.repo.path().join("index");
+    let modified = |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+    let written = modified(&index);
+    let touched = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let path = test_repo.workdir().join("f.txt");
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(touched).unwrap();
+
+    let changes = get_working_changes(&test_repo.repo).unwrap();
+
+    assert!(changes.is_empty());
+    assert_eq!(modified(&index), written);
+}

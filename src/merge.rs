@@ -593,7 +593,7 @@ fn pick_branch(
     // Local branches not woven and not the current branch
     for branch_result in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = branch_result?;
-        if let Some(name) = branch.name()?
+        if let Ok(name) = branch.name()
             && name != current_branch
             && !woven_names.contains(&name)
             && !others.iter().any(|o| o.branch == name)
@@ -609,14 +609,14 @@ fn pick_branch(
         let local_names: HashSet<String> = repo
             .branches(Some(BranchType::Local))?
             .filter_map(|b| b.ok())
-            .filter_map(|(b, _)| b.name().ok().flatten().map(|n| n.to_string()))
+            .filter_map(|(b, _)| b.name().ok().map(|n| n.to_string()))
             .collect();
 
         let upstream_label = &info.upstream.label;
 
         for branch_result in repo.branches(Some(BranchType::Remote))? {
             let (branch, _) = branch_result?;
-            if let Some(name) = branch.name()? {
+            if let Ok(name) = branch.name() {
                 // Skip the upstream branch (e.g. origin/main)
                 if name == upstream_label {
                     continue;
