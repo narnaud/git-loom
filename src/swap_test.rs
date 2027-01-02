@@ -48,6 +48,30 @@ fn swap_commits_in_branch_section() {
 }
 
 #[test]
+fn swap_keeps_both_commits_in_the_lower_branch_of_a_stack() {
+    let test_repo = TestRepo::new_with_remote();
+    let main_oid = test_repo.find_remote_branch_target("origin/main");
+    test_repo.create_branch_at("lower", &main_oid.to_string());
+    test_repo.switch_branch("lower");
+    let l1_oid = test_repo.commit("L1", "l1.txt");
+    let l2_oid = test_repo.commit("L2", "l2.txt");
+    test_repo.create_branch_at("upper", &l2_oid.to_string());
+    test_repo.switch_branch("upper");
+    test_repo.commit("U1", "u1.txt");
+    test_repo.switch_branch("integration");
+    test_repo.commit("Int", "int.txt");
+    test_repo.merge_no_ff("upper");
+
+    super::swap_two_commits(&test_repo.repo, l1_oid.to_string(), l2_oid.to_string()).unwrap();
+
+    let lower = test_repo.find_commit(test_repo.get_branch_target("lower"));
+    assert_eq!(lower.summary().unwrap().unwrap(), "L1");
+    assert_eq!(lower.parent(0).unwrap().summary().unwrap().unwrap(), "L2");
+    let upper = test_repo.find_commit(test_repo.get_branch_target("upper"));
+    assert_eq!(upper.parent_id(0).unwrap(), lower.id());
+}
+
+#[test]
 fn swap_commits_across_sections_errors() {
     let test_repo = TestRepo::new_with_remote();
     let base_oid = test_repo.find_remote_branch_target("origin/main");
